@@ -23,6 +23,7 @@ from email import policy
 from email.errors import MessageError
 from email.message import EmailMessage
 from email.parser import BytesParser
+from email.utils import getaddresses
 from pathlib import Path
 
 from record import (
@@ -50,6 +51,8 @@ REVISION = re.compile(r"\bv(\d+)\b")
 # Where a letter's text ends: the --- line above b4's trailers, or the signature.
 END = re.compile(r"^---\n(?:base-commit|change-id):|^-- +$", re.MULTILINE)
 CHANGE_ID = re.compile(r"^change-id: *(\S+)[ \t]*$", re.MULTILINE)
+# A mailing list in MAINTAINERS, which may have a note after its address.
+LIST = re.compile(r"^L:[ \t]*(\S+)", re.MULTILINE)
 DATE = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -229,14 +232,16 @@ def patches_of(root: EmailMessage, thread: Sequence[EmailMessage]) -> set[str]:
     return patches
 
 
-def posted_as(file: Path | None, commits: Sequence[Json]) -> tuple[str, Json | None]:
-    """Return the Message-ID of the root of an mbox's thread, and its cover letter.
+def posted_as(
+    file: Path | None, commits: Sequence[Json]
+) -> tuple[str, Json | None, list[str]]:
+    """Return the root of an mbox's thread: its Message-ID, letter and recipients.
 
     A file that is not there holds no message, and a thread whose patches
     are not the commits is of another series: a work tree keeps its mbox.
     """
     if file is None or not file.exists():
-        return "", None
+        return "", None, []
     try:
         thread = thread_of(file)
         need(thread, f"{file} holds no message")
@@ -247,14 +252,29 @@ def posted_as(file: Path | None, commits: Sequence[Json]) -> tuple[str, Json | N
         subjects = (" ".join(commit["subject"].split()) for commit in commits)
         if not all(subject in patches for subject in subjects):
             sys.stderr.write(f"no mbox: {file} is of another series, {name}\n")
-            return "", None
+            return "", None, []
         cover = letter_of(root)
+        fields = [
+            str(one) for header in ("To", "Cc") for one in root.get_all(header, [])
+        ]
+        recipients = [address.lower() for _, address in getaddresses(fields)]
     except (OSError, mailbox.Error, MessageError, LookupError, ValueError) as error:
         why = f"{file} cannot be read: {error}"
         raise NoRecordError(why) from error
     message_id = name.removeprefix("<").removesuffix(">")
     need(MESSAGE.fullmatch(message_id), f"{name or file} is no Message-ID")
-    return message_id, cover
+    return message_id, cover, recipients
+
+
+def lists_of(base: str, recipients: Sequence[str]) -> list[str]:
+    """Return the recipients the base's MAINTAINERS names as mailing lists.
+
+    An address alone does not tell a list from a person, and each project
+    names its own lists on its L: lines.
+    """
+    maintainers = run("git", "show", f"{base}:MAINTAINERS")
+    known = {address.lower() for address in LIST.findall(maintainers)}
+    return sorted(known.intersection(recipients))
 
 
 def books_of(files: Sequence[str], tip: str) -> list[str]:
@@ -281,7 +301,7 @@ def series_of(range_: str, project: str, mbox: Path | None = None) -> tuple[str,
         del commits[0]
     need(commits, f"{range_} holds no commit")
     # The letter the tree holds is its own, and one posted is of its time.
-    message_id, posted = posted_as(mbox, commits)
+    message_id, posted, recipients = posted_as(mbox, commits)
     cover = cover or posted
     ref = last
     if last in ("", "HEAD"):
@@ -295,7 +315,7 @@ def series_of(range_: str, project: str, mbox: Path | None = None) -> tuple[str,
     series |= {"sources": [file for file in files if file.endswith((".c", ".h"))]}
     series |= {"docs": books_of(files, tip)}
     series |= {"added": changed(base, tip, "--no-renames", "--diff-filter=A")}
-    return named(tip, project), series | {"lists": []}
+    return named(tip, project), series | {"lists": lists_of(base, recipients)}
 
 
 def write_series(args: argparse.Namespace) -> None:

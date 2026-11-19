@@ -31,6 +31,11 @@ BODY = f"{TEXT}\n---\n{STAT}\n---\n{TRAILERS}\n\nBest regards,\n-- \nA Developer
 # The subjects of the range's commits, and the header of a reply.
 PATCHES = ("init: add files", "init: change a file")
 REPLY = "In-Reply-To"
+# The base's lists, one with the note MAINTAINERS may add, and a person.
+MAINTAINERS = (
+    "BLOCK LAYER\nM:\tA Maintainer <m@example.org>\nL:\tlinux-block@example.org\n\n"
+    "NVM EXPRESS DRIVER\nL:\tLinux-NVMe@example.org (moderated for non-subscribers)\n"
+)
 FILES = {
     "init/main.c": "int main;\n",
     "include/example.h": "",
@@ -63,7 +68,8 @@ class SeriesTest(unittest.TestCase):
         self.records.mkdir()
         self.sent = 0
         self.git("init", "--quiet")
-        self.base = self.commit("init: example", {"old.c": "", "kept.c": ""})
+        base = {"old.c": "", "kept.c": "", "MAINTAINERS": MAINTAINERS}
+        self.base = self.commit("init: example", base)
         self.git("tag", "v1.2")
         # A public tree and a local one, each with a branch that holds the base.
         for remote, url in (("public", URL), ("local", str(self.root / "bare"))):
@@ -270,6 +276,36 @@ class SeriesTest(unittest.TestCase):
         self.assertEqual(written["message_id"], POSTED)
         self.assertEqual(written["cover"], wanted)
         self.assertEqual(len(written["commits"]), 2)
+
+    def test_a_series_names_the_lists_of_its_base(self) -> None:
+        to = "A Maintainer <m@example.org>, Block <LINUX-block@example.org>"
+        cc = "linux-nvme@example.org, linux-block@example.org, other@example.org"
+        written = self.posted("[PATCH 0/2] A topic", To=to, Cc=cc)
+        wanted = ["linux-block@example.org", "linux-nvme@example.org"]
+        self.assertEqual(written["lists"], wanted)
+
+    def test_a_first_patch_names_the_lists_without_a_letter(self) -> None:
+        first, second = (f"[PATCH {n}/2] {patch}" for n, patch in enumerate(PATCHES, 1))
+        root = self.message(first, Cc="linux-block@example.org")
+        self.write("--range=v1.2..", self.box(root, self.reply(second)))
+        written = self.read(f"v1.2-2-g{self.second[:12]}")
+        self.assertEqual(written["lists"], ["linux-block@example.org"])
+
+    def test_a_list_the_base_does_not_name_is_no_list(self) -> None:
+        # A series that adds a list names it in MAINTAINERS after its base.
+        self.git("switch", "--quiet", "--create", "lists", "v1.2")
+        added = f"{MAINTAINERS}\nNEW\nL:\tnew@example.org\n"
+        patch = self.commit("init: change a file", {"MAINTAINERS": added})
+        cc = "new@example.org, linux-block@example.org"
+        self.write("--range=v1.2..", self.mail("[PATCH] init: change a file", Cc=cc))
+        written = self.read(f"v1.2-1-g{patch[:12]}")
+        self.assertEqual(written["lists"], ["linux-block@example.org"])
+        # A base without MAINTAINERS names no list.
+        self.git("rm", "--quiet", "MAINTAINERS")
+        base = self.commit("init: drop MAINTAINERS", {})
+        patch = self.commit("init: change a file", {"kept.c": "int;\n"})
+        self.write(f"--range={base}..", self.mail("[PATCH] init: change a file", Cc=cc))
+        self.assertEqual(self.read(f"v1.2-3-g{patch[:12]}")["lists"], [])
 
     def test_an_mbox_that_is_not_there_is_no_message(self) -> None:
         self.write("--range=v1.2..", f"--mbox={self.root / 'none.mbx'}")
