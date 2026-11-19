@@ -225,6 +225,37 @@ its hash. Each further run is one more invocation of the same entry, and
 a run filed already, by its producer, run and start, adds nothing. A
 line of the file that is not as above leaves no record, with the reason.
 
+Committing records
+==================
+
+A tree of records kept in Git takes one commit for each series, with
+the base staged beside it, if any, or for one commit with no series.
+``krecord message`` prints the message of that commit, from what the
+index of ``--records`` stages. In the tree of records:
+
+.. code-block:: console
+
+   $ git add linux/2026/11/15/20261114-nvme-v1-0-0123456789ab@example.org \
+       linux/v7.4/v7.4-rc2-470-g7e1392a42ea2
+   $ krecord message --records .
+   linux: 2026/11/15/20261114-nvme-v1-0-0123456789ab
+
+   [PATCH 0/2] nvme: a topic
+   <20261114-nvme-v1-0-0123456789ab@example.org>
+
+   Applied as v7.4-rc2-472-gc05380122469 on v7.4-rc2-470-g7e1392a42ea2.
+   With the base v7.4-rc2-470-g7e1392a42ea2.
+   $ krecord message --records . | git commit --signoff --file -
+
+The subject is the project and the series' directory under it, without
+the domain of the Message-ID, and at most 75 characters. With no series
+staged it names the commit's directory, as
+``linux: v7.4/v7.4-rc2-470-g7e1392a42ea2``. The message has no trailer:
+``--signoff`` adds the committer's. ``krecord message`` exits 1 with the
+reason when nothing is staged, when the paths staged span two series, or
+two commits and no series, or when one lies outside the days and
+releases of a project.
+
 Checking records
 ================
 

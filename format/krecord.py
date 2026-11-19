@@ -9,9 +9,9 @@
     krecord [SUBCOMMAND] OPTION...
 
 Without a subcommand the options are run's: the ExecStopPost= of a unit
-names none. `krecord SUBCOMMAND --help` says what a subcommand writes and
-the options it takes. Exit with the subcommand's status, or 2 for a word
-that names none.
+names none. `krecord SUBCOMMAND --help` says what a subcommand writes or
+prints, and the options it takes. Exit with the subcommand's status, or 2
+for a word that names none.
 """
 
 import importlib
@@ -26,6 +26,7 @@ SUBCOMMANDS = {
     "blktests": "blktests",
     "lore": "lore",
     "sample": "sample",
+    "message": "message",
 }
 
 
