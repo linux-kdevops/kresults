@@ -296,6 +296,7 @@ td.num, th.num { text-align: right; }
 .warn { color: var(--status-inreview); } .none { color: var(--text-dim); }
 .error { color: var(--status-error); }
 .suite { white-space: nowrap; margin-right: 8px; }
+.nowrap { white-space: nowrap; }
 dl { display: grid; grid-template-columns: 120px 1fr; gap: 4px 8px; margin: 0; }
 dt { font-weight: 600; color: var(--text-muted); }
 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -837,8 +838,30 @@ class Unreadable:
 
 
 type Entry = Record | Unreadable
-# A tree by its project, commit and build.
-type Key = tuple[str, str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class Build:
+    """A build as an entry names it."""
+
+    # A make target, or the profiles merged into the .config.
+    configuration: tuple[str, ...]
+    arch: str
+    compiler: str
+
+    @property
+    def parts(self) -> tuple[str, str, str]:
+        """Its directories under its commit's on the site."""
+        return (JOIN.join(self.configuration), self.arch, self.compiler)
+
+    @property
+    def label(self) -> str:
+        """It in words, as a title names it: tinyconfig for x86_64 with clang."""
+        return f"{', '.join(self.configuration)} for {self.arch} with {self.compiler}"
+
+
+# A tree by its project, commit and build; None for no build.
+type Key = tuple[str, str, Build | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -930,9 +953,8 @@ class Tree:
     # The commit's directory: its name, which ends in DIRTY for a tree with
     # changes not committed.
     commit: str
-    # Its configuration, ARCH and compiler, as a path; NO_BUILD for the
-    # commit's entries of tools that read no build.
-    build: str
+    # None for the commit's entries of tools that read no build.
+    build: Build | None
     records: Mapping[str, Entry]
     series: Series | Unreadable | None
     # The .config of the build's latest run that its commit keeps.
@@ -953,21 +975,23 @@ class Tree:
     @property
     def parts(self) -> tuple[str, ...]:
         """Its directories under the site, with no day, release or series in them."""
-        build = (NO_BUILD_DIR,) if self.build == NO_BUILD else self.build.split("/")
+        build = self.build.parts if self.build else (NO_BUILD_DIR,)
         return (self.project, self.commit, *build)
 
     @property
     def named(self) -> str:
-        """Its build as a page names it: under no build, its configure's targets.
+        """Its build in words: under no build, its configure's targets.
 
         Those of the configure that passed last, or failing one, that ran last.
         """
+        if self.build:
+            return self.build.label
         found = [
             (entry.status is Status.PASSED, entry.started, match[1])
             for entry in self.runs.get("configure", ())
             if (match := TARGET_LIST.match(entry.command))
         ]
-        return max(found)[2] if self.build == NO_BUILD and found else self.build
+        return max(found)[2] if found else NO_BUILD
 
 
 class Applier(Enum):
@@ -1197,16 +1221,15 @@ class Subject:
     range: str | None = None
 
 
-def parse_build(data: object) -> str:
-    """A build as an entry names it, as the directories of its pages."""
+def parse_build(data: object) -> Build:
+    """A build as an entry names it, which the directories of a page can hold."""
     fields = json_object(data, "build is not a JSON object")
     configuration = strings(fields, "configuration")
     if not configuration:
         raise RecordError("configuration is empty")
     if not all(PROFILE.fullmatch(name) for name in configuration):
         raise RecordError("configuration names what is no profile")
-    joined = JOIN.join(configuration)
-    if len(joined.encode()) > NAME_MAX:
+    if len(JOIN.join(configuration).encode()) > NAME_MAX:
         raise RecordError(f"configuration is longer than {NAME_MAX} bytes")
     arch = want(fields, "arch", str, "a string")
     if arch not in ARCHES:
@@ -1214,13 +1237,13 @@ def parse_build(data: object) -> str:
     compiler = want(fields, "compiler", str, "a string")
     if compiler not in COMPILERS:
         raise RecordError("compiler is not clang or gcc")
-    return f"{joined}/{arch}/{compiler}"
+    return Build(configuration, arch, compiler)
 
 
-def build_of(data: object) -> str:
-    """The build an entry names, as the directories of its pages; NO_BUILD for none."""
+def build_of(data: object) -> Build | None:
+    """The build an entry names; None for none."""
     fields = json_object(data, "an entry is not a JSON object")
-    return parse_build(fields["build"]) if "build" in fields else NO_BUILD
+    return parse_build(fields["build"]) if "build" in fields else None
 
 
 def parse_subject(data: object) -> Subject:
@@ -1511,11 +1534,11 @@ def commit_files(commit: Path) -> list[Path]:
 type Built = tuple[Record, ...] | Unreadable
 
 
-def by_build(records: Path, file: Path) -> dict[str, Built]:
-    """The entries of a record file by the build each names, NO_BUILD for none.
+def by_build(records: Path, file: Path) -> dict[Build | None, Built]:
+    """The entries of a record file by the build each names, None for none.
 
     A build any of whose entries cannot be read has the file unreadable, and
-    so does NO_BUILD of a file whose builds cannot be read.
+    so does None of a file whose builds cannot be read.
     """
     where = file.relative_to(records).as_posix()
     try:
@@ -1523,10 +1546,10 @@ def by_build(records: Path, file: Path) -> dict[str, Built]:
         subject = parse_subject(member(fields, "subject"))
         entries = items(fields, "entries", empty=False)
     except RecordError as error:
-        return {NO_BUILD: Unreadable(where, str(error))}
-    found: dict[str, list[Record] | Unreadable] = {}
+        return {None: Unreadable(where, str(error))}
+    found: dict[Build | None, list[Record] | Unreadable] = {}
     for number, data in enumerate(entries, 1):
-        build = NO_BUILD
+        build = None
         try:
             build = build_of(data)
             entry = parse_entry(data, subject)
@@ -1572,8 +1595,8 @@ def load_tree(
     """A build's records, with the .config and the objects of its latest run.
 
     directory is the commit's, and found the build's records by name. Of
-    NO_BUILD, the commit's entries that name no build. With the tree, the
-    paths under the commit of the files it was read from.
+    no build, the commit's entries that name none. With the tree, the paths
+    under the commit of the files it was read from.
     """
     project, commit, build = key
     runs = {name: one for name, one in found.items() if not isinstance(one, Unreadable)}
@@ -1584,7 +1607,7 @@ def load_tree(
     files = [f"{name}.json" for name in found]
     series = came.series
     config = None
-    if build != NO_BUILD:
+    if build:
         digests = kept_by(runs)
         if file := kept_file(directory, CONFIGS, digests):
             config = read_config(file)
@@ -1659,7 +1682,7 @@ def load(records: Path, history: Mapping[tuple[str, ...], Recorded]) -> list[Tre
         for commit in directories(project):
             if is_message(commit.name):
                 continue
-            builds: dict[str, dict[str, Built]] = {}
+            builds: dict[Build | None, dict[str, Built]] = {}
             for file in commit_files(commit):
                 name = file.relative_to(commit).with_suffix("").as_posix()
                 for build, found in by_build(records, file).items():
@@ -1667,9 +1690,8 @@ def load(records: Path, history: Mapping[tuple[str, ...], Recorded]) -> list[Tre
             if not builds:
                 continue
             came = load_came(records, commit)
-            for build in sorted(
-                builds, key=lambda one: (one != NO_BUILD, one.split("/"))
-            ):
+            # By their directories, no build first.
+            for build in sorted(builds, key=lambda one: one.parts if one else ()):
                 key = (project.name, commit.name, build)
                 tree, files = load_tree(records, commit, key, builds[build], came)
                 recorded = last_of(history, tree, files)
@@ -1690,7 +1712,7 @@ def fold_earlier(trees: list[Tree]) -> list[Tree]:
         if isinstance(series := tree.series, Series) and series.commits:
             bases.add((tree.project, series.base_name, tree.build))
             for commit in series.commits[:-1]:
-                earlier[tree.project, tree.build, commit.commit] = tree.key
+                earlier[tree.project, commit.commit, tree.build] = tree.key
     folded: dict[Key, dict[str, Entry]] = {}
     kept: list[Tree] = []
     for tree in trees:
@@ -1698,7 +1720,7 @@ def fold_earlier(trees: list[Tree]) -> list[Tree]:
         own = isinstance(came, Series) and not came.commits
         clean = not tree.commit.endswith(DIRTY)
         commit = came.commit if isinstance(came, Series) else ""
-        key = earlier.get((tree.project, tree.build, commit)) if own and clean else None
+        key = earlier.get((tree.project, commit, tree.build)) if own and clean else None
         build = tree.records.get(BUILD)
         if key is None or tree.key in bases or not build:
             kept.append(tree)
@@ -2565,6 +2587,44 @@ def tree_link(root: str, tree: Tree, text: str, *, main: bool = False) -> str:
     return f'<a href="{escape(href)}" class="{kind}">{escape(text)}</a>'
 
 
+def configuration_html(build: Build) -> str:
+    """Its profiles, or its make target, a line breaking only between two."""
+    return ", ".join(
+        f'<span class="mono nowrap">{escape(name)}</span>'
+        for name in build.configuration
+    )
+
+
+def build_texts(tree: Tree) -> tuple[str, str, str]:
+    """Its build's configuration, arch and compiler; of no build, its name alone."""
+    if (build := tree.build) is None:
+        return escape(tree.named), "", ""
+    return configuration_html(build), mono(build.arch), mono(build.compiler)
+
+
+BUILD_HEAD = "<th>Configuration</th><th>Arch</th><th>Compiler</th>"
+
+
+def build_cells(root: str, tree: Tree) -> str:
+    """A row's cells under BUILD_HEAD, the first holding its main link.
+
+    The page of no build spans the three with its name.
+    """
+    href = escape(url(root, *tree.parts, "index.html"))
+    configuration, arch, compiler = build_texts(tree)
+    link = f'<a href="{href}" class="mono {ROW_LINK}">{configuration}</a>'
+    if tree.build is None:
+        return f'<td colspan="3">{link}</td>'
+    return f"<td>{link}</td><td>{arch}</td><td>{compiler}</td>"
+
+
+def build_words(tree: Tree) -> tuple[str, ...]:
+    """What a search finds its build by: each profile, its arch and its compiler."""
+    if (build := tree.build) is None:
+        return (tree.named,)
+    return (*build.configuration, build.arch, build.compiler)
+
+
 def overview_link(
     root: str, overview: Overview, text: str, *, main: bool = False
 ) -> str:
@@ -3085,7 +3145,7 @@ def series_row(
         series.base_name,
         series.base,
         *(f"{commit.subject} {commit.author}" for commit in series.commits),
-        *(page.tree.named for page in overview.builds),
+        *(word for page in overview.builds for word in build_words(page.tree)),
     )
     strip = versions_html(marks.versions, overview.parts, "")
     row = (
@@ -3108,14 +3168,15 @@ def search_attr(*fields: str) -> str:
 
 def base_row(overview: Overview, *, dated: bool) -> str:
     trees = [page.tree for page in overview.builds]
-    builds = ", ".join(
-        f"{tree_link('', tree, tree.named)} {failing_html(tree)}".rstrip()
-        for tree in trees
+    # A line each, since commas separate a build's profiles.
+    shown = (
+        f"{tree_link('', tree, tree.named)} {failing_html(tree)}" for tree in trees
     )
+    builds = "".join(f"<div>{line.rstrip()}</div>" for line in shown)
     found = all_producers(trees)
     words = search_attr(
         overview.commit,
-        *(tree.named for tree in trees),
+        *(word for tree in trees for word in build_words(tree)),
         *(producer.label for producer in found),
     )
     row = (
@@ -3774,18 +3835,20 @@ def stat_card(title: str, value: int) -> str:
     )
 
 
-def stats_cells(tag: str, cells: Sequence[str]) -> str:
-    """A row of cells, all but the first numbers."""
+def stats_cells(tag: str, cells: Sequence[str], text: int) -> str:
+    """A row of cells, the first text of them words and the rest numbers."""
     return "".join(
-        f'<{tag}{' class="num"' if n else ""}>{cell}</{tag}>'
+        f'<{tag}{' class="num"' if n >= text else ""}>{cell}</{tag}>'
         for n, cell in enumerate(cells)
     )
 
 
-def stats_table(head: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
-    body = "".join(f"<tr>{stats_cells('td', row)}</tr>" for row in rows)
+def stats_table(
+    head: Sequence[str], rows: Iterable[Sequence[str]], *, text: int = 1
+) -> str:
+    body = "".join(f"<tr>{stats_cells('td', row, text)}</tr>" for row in rows)
     return (
-        f'<div class="scroll"><table><thead><tr>{stats_cells("th", head)}</tr>'
+        f'<div class="scroll"><table><thead><tr>{stats_cells("th", head, text)}</tr>'
         f"</thead><tbody>{body}</tbody></table></div>"
     )
 
@@ -3885,10 +3948,12 @@ def legend(items: Iterable[tuple[str, str]], *, dot: bool = False) -> str:
     )
 
 
-def table_view(head: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
+def table_view(
+    head: Sequence[str], rows: Iterable[Sequence[str]], *, text: int = 1
+) -> str:
     return (
         '<details class="table-view"><summary>Table</summary>'
-        f"{stats_table(head, rows)}</details>"
+        f"{stats_table(head, rows, text=text)}</details>"
     )
 
 
@@ -4145,12 +4210,12 @@ def lists_chart(facts: Sequence[Facts], search: str) -> str:
 TARGETS = re.compile(r"(?:tiny|def|all(?:no|yes|mod|def)|rand)config|\w+_defconfig")
 
 
-def family_of(build: str) -> tuple[str, str, str]:
-    """The configuration family of a build, by its configuration's directory."""
-    configuration = build.partition("/")[0]
-    if configuration == "allmodconfig":
+def family_of(build: Build | None) -> tuple[str, str, str]:
+    """The configuration family of a build, by its configuration."""
+    configuration = build.configuration if build else ()
+    if configuration == ("allmodconfig",):
         return FAMILIES[1]
-    if TARGETS.fullmatch(configuration):
+    if len(configuration) == 1 and TARGETS.fullmatch(configuration[0]):
         return OTHER_FAMILY
     return FAMILIES[0]
 
@@ -4268,7 +4333,8 @@ def dots_chart(
     body = f'{grid}<g class="marks">{"".join(dots)}</g>{"".join(months)}'
     table = [
         [
-            escape(f"{t.tree.commit} {t.tree.named}"),
+            escape(t.tree.commit),
+            *build_texts(t.tree),
             escape(kind_of(t)[2]),
             f"{t.minutes:.1f}",
             escape(t.took),
@@ -4282,11 +4348,12 @@ def dots_chart(
         if undated
         else ""
     )
+    head = ["Commit", "Configuration", "Arch", "Compiler", column, "Minutes", "Took"]
     return (
         legend(kinds, dot=True)
         + svg(height, label, body)
         + note
-        + table_view(["Build", column, "Minutes", "Took", "Date (UTC)"], table)
+        + table_view([*head, "Date (UTC)"], table, text=4)
     )
 
 
@@ -4457,15 +4524,14 @@ def series_overview(
     when = "<th>Recorded</th>" if dated else ""
     rows = (
         covered(
-            f"<tr><td>{tree_link(root, page.tree, page.tree.named, main=True)}</td>"
-            f"<td>{suite_findings(page)}</td>"
+            f"<tr>{build_cells(root, page.tree)}<td>{suite_findings(page)}</td>"
             f"{recorded_td(page.tree.recorded, dated=dated)}"
             f"<td>{producers_html(producers(page.tree))}</td></tr>",
             escape(url(root, *page.tree.parts, "index.html")),
         )
         for page in overview.builds
     )
-    head = f"<th>Build</th><th>Findings</th>{when}<th>Producer</th>"
+    head = f"{BUILD_HEAD}<th>Findings</th>{when}<th>Producer</th>"
     return f"""
 {back_link(root, site.page("index.html"))}
 <section><h1>{escape(title_of(cover, series))}</h1>
@@ -4509,7 +4575,7 @@ def plain_builds(overview: Overview, root: str, *, dated: bool) -> str:
     when = "<th>Recorded</th>" if dated else ""
     rows = (
         covered(
-            f"<tr><td>{tree_link(root, tree, tree.named, main=True)}</td>"
+            f"<tr>{build_cells(root, tree)}"
             f'<td class="num">{len(tree.records)}</td>'
             f'<td class="num">{failing_html(tree) or "0"}</td>'
             f"{recorded_td(tree.recorded, dated=dated)}"
@@ -4519,7 +4585,7 @@ def plain_builds(overview: Overview, root: str, *, dated: bool) -> str:
         for tree in (page.tree for page in overview.builds)
     )
     head = (
-        '<th>Build</th><th class="num">Records</th><th class="num">Failing</th>'
+        f'{BUILD_HEAD}<th class="num">Records</th><th class="num">Failing</th>'
         f"{when}<th>Producer</th>"
     )
     return builds_table(head, rows)
@@ -4644,16 +4710,30 @@ def machines(tree: Tree) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def tail_items(tree: Tree, how: Configured | None = None) -> list[tuple[str, str]]:
+def build_items(tree: Tree, how: Configured | None = None) -> list[tuple[str, str]]:
+    """Its build in a page's header, the .config under its configuration.
+
+    The page of no build has none of them, and its name instead.
+    """
+    if (build := tree.build) is None:
+        return [("Build", mono(tree.named))]
+    configuration = configuration_html(build)
+    if tree.config is not None:
+        configuration += f'<br><a href="./{CONFIG}">.config</a>{configured_html(how)}'
+    return [
+        ("Configuration", configuration),
+        ("Arch", mono(build.arch)),
+        ("Compiler", mono(build.compiler)),
+    ]
+
+
+def tail_items(tree: Tree) -> list[tuple[str, str]]:
     """What both kinds of page end their header with."""
     items: list[tuple[str, str]] = []
     if found := producers(tree):
         items.append(("Producer", producers_html(found)))
     if found := machines(tree):
         items.append(("Machine", "<br>".join(map(escape, found))))
-    if tree.config is not None:
-        link = f'<a href="./{CONFIG}">.config</a>'
-        items.append(("Configuration", link + configured_html(how)))
     if tree.recorded:
         subject = muted(tree.recorded.subject)
         items.append(("Recorded", f"{escape(stamp(tree.recorded.when))} {subject}"))
@@ -4695,11 +4775,11 @@ def series_head(page: Page, series: Series, root: str) -> str:
         *ref_items(series),
         ("Patches", str(len(series.commits))),
         ("Base", f"{base_html(page, series, root)} {base_commit}"),
-        ("Build", mono(tree.named)),
+        *build_items(tree, page.configured),
     ]
     if series.unbuilt:
         items.append(("Not built", escape(", ".join(series.unbuilt))))
-    items.extend(tail_items(tree, page.configured))
+    items.extend(tail_items(tree))
     return f"""
 <section><h1>{escape(title_of(tree.cover, series))}</h1>
 <p class="muted">{back_html(tree, root)}</p></section>
@@ -4739,7 +4819,7 @@ def own_commit_html(tree: Tree, series: Series) -> str:
 
 
 def base_head(tree: Tree, root: str) -> str:
-    items = [("Project", escape(tree.project)), ("Build", mono(tree.named))]
+    items = [("Project", escape(tree.project)), *build_items(tree)]
     if isinstance(tree.series, Unreadable):
         items.append(("Series", unreadable_html(tree.series)))
     elif tree.series:
@@ -5140,10 +5220,10 @@ def tree_page(page: Page, footer: str) -> str:
     root = "../" * len(tree.parts)
     if page.series:
         head = series_head(page, page.series, root)
-        title = f"{title_of(tree.cover, page.series)} {tree.named}"
+        title = f"{title_of(tree.cover, page.series)} ({tree.named})"
     else:
         head = base_head(tree, root)
-        title = f"{tree.commit} {tree.named}"
+        title = f"{tree.commit} ({tree.named})"
     keys = list(page.comparisons if page.series else tree.records)
     keys.sort(key=lambda key: not prominent(page, key))
     ids = anchors(keys)
@@ -5266,6 +5346,11 @@ def report_headers(subject: str, message_id: str) -> str:
     return "".join(policy.default.fold(name, value) for name, value in fields) + MIME
 
 
+def report_name(tree: Tree) -> str:
+    """Its build as the report names it, by its page's directories."""
+    return "/".join(tree.build.parts) if tree.build else tree.named
+
+
 def build_summary(page: Page) -> str:
     """A build and what the HTML findings line counts of it, in words."""
     if not page.series:
@@ -5278,7 +5363,7 @@ def build_summary(page: Page) -> str:
         said = said or ["nothing introduced"]
         if page.configured is Configured.DIFFERENT:
             said.insert(0, Configured.DIFFERENT.value)
-    return prose(f"{page.tree.named}: {', '.join(said)}", "  ", "    ")
+    return prose(f"{report_name(page.tree)}: {', '.join(said)}", "  ", "    ")
 
 
 def printed(comparison: Comparison, record: Record) -> list[str]:
@@ -5413,7 +5498,7 @@ def report_head(
     as named and with its build.
     """
     comparison = page.comparisons[key]
-    head = [RULE, prose(f"{key}, {page.tree.named}")]
+    head = [RULE, prose(f"{key}, {report_name(page.tree)}")]
     head += [prose(", ".join([comparison.label, *comparison.notes]))]
     head += [*filter(None, [link]), *fetch, "$ " + verbatim(record.command_line)]
     tools = ", ".join(f"{tool.named} ({tool.build})" for tool in record.tools)
@@ -5444,7 +5529,7 @@ def report_sections(page: Page, address: str | None, seen: dict[str, str]) -> li
         if configured:
             fetch = []
         rows = printed(comparison, record)
-        name = f"{key}, {page.tree.named}"
+        name = f"{key}, {report_name(page.tree)}"
         sections.append("\n".join(head) + "\n\n" + quoted(rows, seen, name))
     return sections
 

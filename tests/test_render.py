@@ -133,7 +133,7 @@ def parsed(status: str = "pass", output: str = "") -> render.Record:
 
 
 def tree(records: dict[str, render.Entry], commit: str = "c") -> render.Tree:
-    return render.Tree("p", commit, "b", records, None, None, None)
+    return render.Tree("p", commit, as_build(B), records, None, None, None)
 
 
 def commit(subject: str = "s", author: str = "A <a@x>", **extra: str) -> dict[str, str]:
@@ -184,6 +184,16 @@ def build_of(build: str) -> dict[str, object]:
         "arch": arch,
         "compiler": compiler,
     }
+
+
+def as_build(build: str) -> render.Build:
+    """A build a page's address names, as render holds it."""
+    return render.parse_build(build_of(build))
+
+
+def label(build: str) -> str:
+    """A build a page's address names, in the words of a title."""
+    return as_build(build).label
 
 
 def put_built(commit: Path, name: str, data: object, build: str = B) -> None:
@@ -694,7 +704,7 @@ class Unstable(unittest.TestCase):
         self.assertEqual(
             render.applied_state(overview), "2 records, 1 finding, 1 unstable"
         )
-        self.assertIn("b: 1 unstable", render.build_summary(page))
+        self.assertIn(f"{B}: 1 unstable", render.build_summary(page))
         facts = render.applied_facts(overview, SERIES)
         self.assertIs(facts.outcome, render.Outcome.CLEAN)
 
@@ -1233,7 +1243,14 @@ class ConfiguredSite(unittest.TestCase):
     def test_differ(self) -> None:
         page = self.make("A=y\nB=y\nC=0x1000000\n", "A=y\nB=m\nC=0x2000000\n")
         note = '<span class="badge warn">configured differently from its base</span>'
-        self.assertIn(f'<a href="./config.txt">.config</a> {note}', page)
+        self.assertIn(
+            '<dt>Configuration</dt><dd><span class="mono nowrap">b</span><br>'
+            f'<a href="./config.txt">.config</a> {note}</dd>'
+            '<dt>Arch</dt><dd><span class="mono">x86_64</span></dd>'
+            '<dt>Compiler</dt><dd><span class="mono">clang</span></dd>',
+            page,
+        )
+        self.assertNotIn("<dt>Build</dt>", page)
         self.assertIn("<h2>Configuration against the base</h2>", page)
         self.assertIn(f'href="../../../../../p/v1/{B}/config.txt"', page)
         self.assertIn(
@@ -2072,7 +2089,7 @@ class Links(unittest.TestCase):
 
 
 def linux(commit: str) -> render.Tree:
-    return render.Tree("linux", commit, "b", {}, None, None, None)
+    return render.Tree("linux", commit, as_build(B), {}, None, None, None)
 
 
 class CodeLinks(unittest.TestCase):
@@ -2195,22 +2212,24 @@ class SeriesPage(unittest.TestCase):
         index = self.page()
         self.assertEqual(index.count('href="./linux/v1-1-gabc/index.html"'), 1)
         self.assertIn(
-            f'<div><a href="./linux/v1-1-gabc/{B1}/index.html" class="mono">{B1}</a>'
+            f'<div><a href="./linux/v1-1-gabc/{B1}/index.html" class="mono">'
+            f"{label(B1)}</a>"
             f' <span class="suite">make {CHECK}</span>'
             ' <span class="suite">sparse <b class="fail" title="1 introduced">1</b>'
             ' <span class="muted" title="1 line new">+1</span></span></div>',
             index,
         )
         self.assertIn(
-            f'<div><a href="./linux/v1-1-gabc/{B2}/index.html" class="mono">{B2}</a>'
+            f'<div><a href="./linux/v1-1-gabc/{B2}/index.html" class="mono">'
+            f"{label(B2)}</a>"
             ' <span class="suite">make'
             ' <b class="none" title="1 without a base record">1</b></span>',
             index,
         )
         self.assertIn(
             '<a href="./linux/v1/index.html" class="mono row-link">v1</a></td><td>'
-            f'<a href="./linux/v1/{B1}/index.html" class="mono">{B1}</a>'
-            ' <span class="badge fail">1 failing</span></td>',
+            f'<div><a href="./linux/v1/{B1}/index.html" class="mono">{label(B1)}</a>'
+            ' <span class="badge fail">1 failing</span></div></td>',
             self.root("bases.html"),
         )
 
@@ -2268,11 +2287,12 @@ class SeriesPage(unittest.TestCase):
         index = uncovered(raw[("index.html",)])
         self.assertIn('<table class="fixed rows">', index)
         self.assertIn(
-            f'<a href="./linux/v1-1-gabc/{B1}/index.html" class="mono">{B1}</a>', index
+            f'<a href="./linux/v1-1-gabc/{B1}/index.html" class="mono">{label(B1)}</a>',
+            index,
         )
         self.assertIn(
             f'<a href="../../linux/v1-1-gabc/{B1}/index.html" class="mono row-link">'
-            f"{B1}</a>",
+            '<span class="mono nowrap">b1</span></a>',
             raw[("linux", "v1-1-gabc", "index.html")],
         )
         for rule in (
@@ -2369,13 +2389,20 @@ class SeriesPage(unittest.TestCase):
             index,
         )
         self.assertIn(
-            f'class="mono">{B}</a>'
+            f'class="mono">{label(B)}</a>'
             ' <span class="suite">clang <b class="fail" title="1 introduced">1</b>'
             ' <span class="muted" title="1 line new">+1</span></span>',
             index,
         )
+        # No build has a row of its own, its name across the three columns.
+        self.assertIn(
+            '<tr><td colspan="3"><a href="../../p/v1-1-gx/-/index.html"'
+            ' class="mono row-link">no build</a></td><td><span class="suite">',
+            self.page("p", "v1-1-gx"),
+        )
         page = self.page("p", "v1-1-gx", render.NO_BUILD_DIR)
         self.assertIn('<dt>Build</dt><dd><span class="mono">no build</span></dd>', page)
+        self.assertNotIn("<dt>Arch</dt>", page)
         self.assertIn(
             '<details id="r-checkpatch.pl" open><summary>'
             '<span class="mono">checkpatch.pl</span>'
@@ -2419,7 +2446,7 @@ class SeriesPage(unittest.TestCase):
         put(released(self.records, "p", "v2") / "checkpatch.pl.json", record())
         render.make_site(self.records, self.output)
         page = self.page("qemu", "v2", render.NO_BUILD_DIR)
-        self.assertIn("<title>v2 x86_64-softmmu", page)
+        self.assertIn("<title>v2 (x86_64-softmmu)</title>", page)
         self.assertIn(
             '<dt>Build</dt><dd><span class="mono">x86_64-softmmu</span></dd>', page
         )
@@ -2429,7 +2456,7 @@ class SeriesPage(unittest.TestCase):
         entries[0] |= {"status": "fail", "exit": 1}
         put(released(self.records, "qemu", "v2") / "configure.json", configure)
         kernel, qemu = sorted(render.load(self.records, {}), key=lambda t: t.project)
-        self.assertEqual((qemu.named, qemu.build), ("x86_64-softmm", render.NO_BUILD))
+        self.assertEqual((qemu.named, qemu.build), ("x86_64-softmm", None))
         self.assertEqual(qemu.parts[2:], (render.NO_BUILD_DIR,))
         self.assertEqual(kernel.named, render.NO_BUILD)
         page = self.page("p", "v2", render.NO_BUILD_DIR)
@@ -2445,7 +2472,11 @@ class SeriesPage(unittest.TestCase):
         series = self.page("linux", "v1-1-gabc")
         self.assertIn('<p class="muted mono">v1-1-gabc</p>', series)
         self.assertIn('href="../../linux/v1/index.html" class="mono">v1</a>', series)
-        self.assertIn("<th>Build</th><th>Findings</th><th>Producer</th>", series)
+        self.assertIn(
+            "<th>Configuration</th><th>Arch</th><th>Compiler</th><th>Findings</th>"
+            "<th>Producer</th>",
+            series,
+        )
         self.assertIn(f'href="../../linux/v1-1-gabc/{B2}/index.html"', series)
         self.assertNotIn("<dt>Ref</dt>", series)
         base = self.page("linux", "v1")
@@ -2465,6 +2496,44 @@ class SeriesPage(unittest.TestCase):
         self.assertIn(
             "(no records of this build)",
             self.page("linux", "v1-1-gabc", *B2.split("/")),
+        )
+
+    def test_build_columns(self) -> None:
+        """A table of builds names each by its configuration, arch and compiler."""
+        self.make(cover=False, link=None, revision=None)
+        head = "<th>Configuration</th><th>Arch</th><th>Compiler</th>"
+        for commit, after in (
+            ("v1-1-gabc", "<th>Findings</th>"),
+            ("v1", '<th class="num">Records</th>'),
+        ):
+            with self.subTest(commit=commit):
+                overview = self.page("linux", commit)
+                self.assertIn(f"<thead><tr>{head}{after}", overview)
+                self.assertNotIn("<th>Build</th>", overview)
+                self.assertIn(
+                    f'<tr><td><a href="../../linux/{commit}/{B1}/index.html"'
+                    ' class="mono row-link"><span class="mono nowrap">b1</span></a>'
+                    '</td><td><span class="mono">x86_64</span></td>'
+                    '<td><span class="mono">clang</span></td><td',
+                    overview,
+                )
+
+    def test_build_header(self) -> None:
+        """A build's page names its configuration, arch and compiler apart."""
+        self.make(cover=False, link=None, revision=None)
+        build = self.page("linux", "v1-1-gabc", *B1.split("/"))
+        self.assertIn(
+            '<dt>Configuration</dt><dd><span class="mono nowrap">b1</span></dd>'
+            '<dt>Arch</dt><dd><span class="mono">x86_64</span></dd>'
+            '<dt>Compiler</dt><dd><span class="mono">clang</span></dd>',
+            build,
+        )
+        self.assertNotIn("<dt>Build</dt>", build)
+        self.assertIn("<title>nvme: x (b1 for x86_64 with clang)</title>", build)
+        self.assertIn(
+            'class="mono">v1-1-gabc</a> <span class="mono">b1 for x86_64 with'
+            " clang</span></p>",
+            build,
         )
 
     def test_ref_and_trees(self) -> None:
@@ -2651,11 +2720,12 @@ class SeriesPage(unittest.TestCase):
             "lkml",
             "b" * 40,
             "nvme: x",
-            B2,
+            # A build by each of its profiles, its arch and its compiler.
+            " b2 x86_64 clang",
         ):
             self.assertIn(word, found)
         self.assertEqual(found, found.lower())
-        self.assertIn(f'<tr data-search="v1 {B1} ', index)
+        self.assertIn('<tr data-search="v1 b1 x86_64 clang ', index)
         self.assertEqual((self.output / "search.js").read_text(), render.SEARCH)
         self.assertNotIn("search.js", self.page("linux", "v1-1-gabc"))
 
@@ -2684,7 +2754,7 @@ class Layout(unittest.TestCase):
         in_series = dated(self.records, "linux", "m@x")
         put_built(in_series, "b4.json", record())
         commit_tree, *trees = render.load(self.records, {})
-        self.assertEqual(commit_tree.build, render.NO_BUILD)
+        self.assertIsNone(commit_tree.build)
         self.assertEqual(commit_tree.parts[2:], (render.NO_BUILD_DIR,))
         self.assertEqual(
             list(commit_tree.records), ["a/x86_64/clang/make/all", "notes/x"]
@@ -2693,11 +2763,11 @@ class Layout(unittest.TestCase):
         self.assertEqual(
             [tree.build for tree in trees],
             [
-                "block-layer/x86_64/clang",
-                "block-layer+nvm-express-driver/x86_64/clang",
-                "fstests/arm64/gcc",
-                "tinyconfig/x86_64/clang",
-                "x86_64/x86_64/gcc",
+                render.Build(("block-layer",), "x86_64", "clang"),
+                render.Build(("block-layer", "nvm-express-driver"), "x86_64", "clang"),
+                render.Build(("fstests",), "arm64", "gcc"),
+                render.Build(("tinyconfig",), "x86_64", "clang"),
+                render.Build(("x86_64",), "x86_64", "gcc"),
             ],
         )
         self.assertEqual(
@@ -2731,7 +2801,7 @@ class Layout(unittest.TestCase):
             with self.subTest(build=build):
                 put(commit_dir / f"{name}.json", record(build=build))
                 (tree,) = render.load(self.records, {})
-                self.assertEqual(tree.build, render.NO_BUILD)
+                self.assertIsNone(tree.build)
                 found = tree.records[name]
                 self.assertIsInstance(found, render.Unreadable)
                 self.assertIn(f"entry 1: {reason}", str(found))
@@ -2750,9 +2820,18 @@ class Layout(unittest.TestCase):
         output = self.dir / "public"
         render.make_site(self.records, output)
         page = f"/linux/{commit}/index.html"
-        links = re.findall(r'href="([^"]*a%2Bb[^"]*)"', (output / page[1:]).read_text())
+        overview = (output / page[1:]).read_text()
+        links = re.findall(r'href="([^"]*a%2Bb[^"]*)"', overview)
         wanted = f"../../linux/{commit}/a%2Bb/x86_64/gcc/index.html"
         self.assertEqual(set(links), {wanted})
+        profiles = (
+            '<span class="mono nowrap">a</span>, <span class="mono nowrap">b</span>'
+        )
+        self.assertIn(f'class="mono row-link">{profiles}</a></td>', overview)
+        build = output.joinpath("linux", commit, "a+b", "x86_64", "gcc", "index.html")
+        self.assertIn(f"<dt>Configuration</dt><dd>{profiles}</dd>", build.read_text())
+        bases = (output / "bases.html").read_text()
+        self.assertIn(f'<tr data-search="{commit.lower()} a b x86_64 gcc ', bases)
         files = functools.partial(SimpleHTTPRequestHandler, directory=output)
         with (
             contextlib.redirect_stderr(io.StringIO()),
@@ -2766,7 +2845,7 @@ class Layout(unittest.TestCase):
                         site.request("GET", urljoin(page, link))
                         got = site.getresponse()
                         self.assertEqual(got.status, HTTPStatus.OK)
-                        title = f"<title>{commit} a+b/x86_64/gcc</title>"
+                        title = f"<title>{commit} (a, b for x86_64 with gcc)</title>"
                         self.assertIn(title, got.read().decode())
                         site.close()
             finally:
@@ -3373,7 +3452,7 @@ class Index(unittest.TestCase):
             ("allmodconfig+block-layer/x86_64/clang", "profile"),
         ):
             with self.subTest(build=build):
-                self.assertEqual(render.family_of(build)[0], family)
+                self.assertEqual(render.family_of(as_build(build))[0], family)
         for token in (
             "--series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;",
             "--series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;",
@@ -3458,7 +3537,18 @@ class Machines(unittest.TestCase):
                 (f"./linux/s3/{B}/index.html", "s2"),
             ],
         )
-        self.assertIn(f"<title>s1 {B} ({RYZEN}): 20.0 minutes,", chart)
+        self.assertIn(f"<title>s1 {label(B)} ({RYZEN}): 20.0 minutes,", chart)
+        self.assertIn(
+            "<th>Commit</th><th>Configuration</th><th>Arch</th><th>Compiler</th>"
+            '<th class="num">Machine</th>',
+            chart,
+        )
+        self.assertIn(
+            '<tr><td>s1</td><td><span class="mono nowrap">b</span></td>'
+            '<td><span class="mono">x86_64</span></td>'
+            f'<td><span class="mono">clang</span></td><td class="num">{RYZEN}</td>',
+            chart,
+        )
         page = self.output.joinpath("linux", "s1", B, "index.html").read_text()
         self.assertIn(f"<dt>Machine</dt><dd>{RYZEN}</dd>", page)
         self.assertIn(f'<span class="muted" title="on {RYZEN}">1200 s</span>', page)
@@ -3487,7 +3577,7 @@ class Machines(unittest.TestCase):
                 ("s3", "Other (2 machine types)"),
             ],
         )
-        self.assertIn(f"<title>s30 {B} (C3, 2 CPUs, 1 GiB): ", chart)
+        self.assertIn(f"<title>s30 {label(B)} (C3, 2 CPUs, 1 GiB): ", chart)
 
 
 class BaseLinks(unittest.TestCase):
@@ -4183,7 +4273,7 @@ class Git(unittest.TestCase):
 class Builds:
     """The builds a report's series has, and the .config of each."""
 
-    names: tuple[str, ...] = ("b1",)
+    names: tuple[str, ...] = (B1,)
     config: bytes | None = None
 
 
@@ -4215,7 +4305,7 @@ def mailed(
         render.Tree(
             "linux",
             "v1",
-            build,
+            as_build(build),
             {key: parsed("pass", base) for key in printed},
             None,
             None,
@@ -4224,7 +4314,9 @@ def mailed(
         for build in builds.names
     ]
     news = [
-        render.Tree("linux", "v1-1-gabc", build, found, on, builds.config, None, cover)
+        render.Tree(
+            "linux", "v1-1-gabc", as_build(build), found, on, builds.config, None, cover
+        )
         for build in builds.names
     ]
     overview = render.overviews_of(render.pages_of([*olds, *news]))[1]
@@ -4311,11 +4403,11 @@ class Report(unittest.TestCase):
         text = mailed("old\nnew\n", "old\n")
         self.assertIn("\nnew\n", text)
         self.assertNotIn("\nold\n", text)
-        self.assertIn("\nsparse/x, b1\nintroduced, +1 -0\n", text)
+        self.assertIn(f"\nsparse/x, {B1}\nintroduced, +1 -0\n", text)
         self.assertIn(f"\n$ ARCH=x86_64 LLVM=1 make -s\n{WITH}\n\nnew\n", text)
         both = render.compare_records(parsed("fail", "a\nb\n"), parsed("fail", "c\n"))
         self.assertTrue(render.prose(both.label).isascii())
-        self.assertIn("  b1: 1 introduced\n", text)
+        self.assertIn(f"  {B1}: 1 introduced\n", text)
 
     def test_cut(self) -> None:
         text = mailed("".join(f"line {n}\n" for n in range(render.CUT + 10)))
@@ -4325,13 +4417,14 @@ class Report(unittest.TestCase):
     def test_clean(self) -> None:
         commit = render.Commit("c" * 40, "nvme: x", "A <a@x>")
         on = render.Series("b" * 40, "v1", (commit,), ())
-        old = render.Tree("linux", "v1", "b1", {"build": parsed()}, None, None, None)
+        built = as_build(B1)
+        old = render.Tree("linux", "v1", built, {"build": parsed()}, None, None, None)
         new = render.Tree(
-            "linux", "v1-1-gabc", "b1", {"build": parsed()}, on, None, None
+            "linux", "v1-1-gabc", built, {"build": parsed()}, on, None, None
         )
         overview = render.overviews_of(render.pages_of([old, new]))[1]
         text = render.report(overview, on)
-        self.assertIn("\n  b1: nothing introduced\n", text)
+        self.assertIn(f"\n  {B1}: nothing introduced\n", text)
         self.assertNotIn(render.RULE, text)
         self.assertTrue(
             text.endswith("\n\n-- \n" + render.SIGNATURE.split("\n")[1] + "\n")
@@ -4343,7 +4436,7 @@ class Report(unittest.TestCase):
             "\nFull results:\nhttps://e.org/r/linux/v1-1-gabc/index.html\n", text
         )
         self.assertIn(
-            "\nhttps://e.org/r/linux/v1-1-gabc/b1/index.html#r-sparse-x\n", text
+            f"\nhttps://e.org/r/linux/v1-1-gabc/{B1}/index.html#r-sparse-x\n", text
         )
         bare = mailed("w\n")
         self.assertNotIn("e.org", bare)
@@ -4394,7 +4487,7 @@ class Report(unittest.TestCase):
         new = render.Tree(
             "linux",
             "v1-1-gabc",
-            "b1",
+            as_build(B1),
             {"a": named, "b": older},
             on,
             None,
@@ -4419,9 +4512,9 @@ class Report(unittest.TestCase):
     def test_config_fetched_once_per_build(self) -> None:
         outputs = {"sparse/x": "a\n", "sparse/y": "b\n", "sparse/z": "c\n"}
         address = "https://e.org/r"
-        builds = Builds(("b1", "b2"), b"CONFIG_X=y\n")
+        builds = Builds((B1, B2), b"CONFIG_X=y\n")
         text = mailed(outputs, address=address, builds=builds)
-        for build in ("b1", "b2"):
+        for build in (B1, B2):
             curl = (
                 "$ curl --create-dirs --output build/.config \\\n"
                 f"    {address}/linux/v1-1-gabc/{build}/config.txt\n"
@@ -4448,22 +4541,24 @@ class Report(unittest.TestCase):
             "sparse/y": "same\ntotal: 2\nnew\n",
             "sparse/z": "same\nnew\n",
         }
-        text = mailed(outputs, builds=Builds(("b1", "b2")))
+        text = mailed(outputs, builds=Builds((B1, B2)))
         sections = text.split(render.RULE + "\n")[1:]
         self.assertTrue(sections[0].endswith("\n\nsame\ntotal: 1\n\n"))
         self.assertTrue(
             sections[1].endswith(
-                "\n\n[1 line as quoted above for sparse/x, b1]\ntotal: 2\nnew\n\n"
+                f"\n\n[1 line as quoted above for sparse/x, {B1}]\ntotal: 2\nnew\n\n"
             )
         )
         self.assertTrue(
             sections[2].endswith(
-                "\n\n[1 line as quoted above for sparse/x, b1]\n"
-                "[1 line as quoted above for sparse/y, b1]\n\n"
+                f"\n\n[1 line as quoted above for sparse/x, {B1}]\n"
+                f"[1 line as quoted above for sparse/y, {B1}]\n\n"
             )
         )
         self.assertTrue(
-            sections[3].endswith("\n\n[2 lines as quoted above for sparse/x, b1]\n\n"),
+            sections[3].endswith(
+                f"\n\n[2 lines as quoted above for sparse/x, {B1}]\n\n"
+            ),
             sections[3],
         )
         self.assertEqual(len(sections), 6)
@@ -4804,7 +4899,21 @@ class Format(unittest.TestCase):
             ("linux", self.DIRTY, *self.HOST.split("/")), [t.parts for t in trees]
         )
         build = self.page("linux", self.DIRTY, self.HOST, "index.html")
-        self.assertIn(f'<dt>Build</dt><dd><span class="mono">{self.HOST}</span>', build)
+        self.assertIn(
+            '<dt>Configuration</dt><dd><span class="mono nowrap">tinyconfig</span><br>'
+            '<a href="./config.txt">.config</a></dd>'
+            '<dt>Arch</dt><dd><span class="mono">x86</span></dd>'
+            '<dt>Compiler</dt><dd><span class="mono">gcc</span></dd>',
+            build,
+        )
+        self.assertIn(
+            f"<title>{self.DIRTY} (tinyconfig for x86 with gcc)</title>", build
+        )
+        self.assertIn(
+            f'class="mono">{self.DIRTY}</a> <span class="mono">tinyconfig for x86 with'
+            " gcc</span>: records",
+            build,
+        )
         self.assertIn('<p class="step muted mono">$ make</p>', build)
         self.assertIn('<a href="./config.txt">.config</a>', build)
         config = self.output.joinpath("linux", self.DIRTY, self.HOST, "config.txt")

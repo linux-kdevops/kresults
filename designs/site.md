@@ -183,6 +183,17 @@ About is Octicons', under MIT.
   with none passed that ran last. QEMU's make did build, so "no build" is
   wrong for it; a kernel commit's checkpatch keeps it. Only the name
   changes, and the page's path stays `-`.
+- A build shows its configuration, arch and compiler apart: a column each
+  in a table of builds, a row each in its page's header, and the profiles
+  of a configuration separated by commas. A title names it in words, as
+  `tinyconfig for x86_64 with clang`. Joined as its address joins them, a
+  build of four profiles read as one path of 56 characters,
+  `blktests+block-layer+guest+nvm-express-driver/x86_64/gcc`. Addresses
+  and the report, in plain text, keep that path. The page of no build has
+  none of the three: its name spans the columns, and its header keeps a
+  Build row.
+- A build's `.config` links from its Configuration row, not from a second
+  row of that name.
 - A recipient is a mailing list when its series' `series.json` lists
   it. Taking every address without a display name listed maintainers as
   lists (`designs/format.md`).
@@ -210,7 +221,8 @@ About is Octicons', under MIT.
   the commit kept on one line. At a fixed 170 pixels the Producer column
   held about 19 characters and broke `kdevops-ng 571cb7d-dirty` in two,
   five producers into ten lines, beside a Builds column left mostly
-  empty.
+  empty. Each build there has a line of its own, since commas separate
+  a build's profiles.
 - A page's parts stack in block flow. WebKit does not always lay a
   grid's rows out again when a `details` element in one changes height,
   and drew one section over another.
