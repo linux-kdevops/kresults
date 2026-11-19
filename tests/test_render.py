@@ -659,6 +659,25 @@ class Unstable(unittest.TestCase):
             page.index('id="r-blktests-b"'), page.index('id="r-blktests-a"')
         )
 
+    def test_fixed_closed(self) -> None:
+        # The side that failed printed a line the other's did not.
+        passes, fails = ran(repeated("pass", 3, 1)), ran(repeated("fail", 2, 1))
+        shown = {"blktests/a": (passes, fails), "blktests/b": (fails, passes)}
+        found = {key: self.compare(*runs) for key, runs in shown.items()}
+        self.assertEqual(
+            [(comparison.change, comparison.gone) for comparison in found.values()],
+            [(Change.FIXED, 1), (Change.INTRODUCED, 0)],
+        )
+        records: dict[str, render.Entry] = {
+            key: render.representative(mine) for key, (mine, _) in shown.items()
+        }
+        page = render.tree_page(render.Page(tree(records), SERIES, None, found), "")
+        self.assertIn('<details id="r-blktests-a"><summary>', page)
+        self.assertIn('<details id="r-blktests-b" open><summary>', page)
+        self.assertLess(
+            page.index('id="r-blktests-b"'), page.index('id="r-blktests-a"')
+        )
+
 
 class Representative(unittest.TestCase):
     def test_latest_invocation(self) -> None:
@@ -1533,7 +1552,8 @@ class Findings(unittest.TestCase):
             ' <span class="suite">zz'
             ' <b class="none" title="1 without a series record">1</b></span>',
         )
-        self.assertTrue(render.prominent(page, "kernel-doc/e"))
+        opened = [key for key in comparisons if render.prominent(page, key)]
+        self.assertEqual(opened, ["sparse/a", "sparse/b", "kernel-doc/e"])
 
     def test_own_records(self) -> None:
         c, own, added = (
@@ -1556,14 +1576,18 @@ class Findings(unittest.TestCase):
             "check/w1/b.o": c(Change.PASSES_ON_BOTH, 2, own=added),
             "check/w1/a.o": c(Change.NO_BASE),
         }
-        page = render.Page(tree({}), SERIES, None, found)
+        page = render.Page(tree({"check/w1/a.o": parsed("fail")}), SERIES, None, found)
         self.assertEqual(
             render.suite_findings(page),
             '<span class="suite">check <b class="fail" title="2 introduced">2</b>'
             ' <b class="none" title="1 without a base record">1</b>'
             ' <span class="muted" title="3 lines new">+3</span></span>',
         )
-        self.assertEqual([render.prominent(page, key) for key in found], [True] * 4)
+        self.assertEqual(
+            [render.prominent(page, key) for key in found], [True, True, False, True]
+        )
+        passed = render.Page(tree({"check/w1/a.o": parsed()}), SERIES, None, found)
+        self.assertFalse(render.prominent(passed, "check/w1/a.o"))
         introduced = render.Page(
             tree({}), SERIES, None, {"make/all": c(Change.INTRODUCED)}
         )
@@ -4430,7 +4454,7 @@ class Format(unittest.TestCase):
             index,
         )
         self.assertIn("ARCH=x86_64 LLVM=1 make -s C=2 init/main.o", build)
-        self.assertIn('<details id="r-sparse-init-main.o" open>', build)
+        self.assertIn('<details id="r-sparse-init-main.o"><summary>', build)
         self.assertIn("<dt>Machine</dt><dd>Example, 4 CPUs, 8 GiB</dd>", build)
         self.assertIn(
             'Run <span class="mono">run-1</span> at <span class="mono">lab-a</span>',

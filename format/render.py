@@ -1774,6 +1774,10 @@ KIND = {
 }
 # What a series' own record shows, beside its own, when it changed.
 OWN_CHANGES = frozenset({Change.INTRODUCED, Change.ERRORS})
+# A finding of the series' own failure or error, which its page opens.
+FAILURES = frozenset(
+    {Change.INTRODUCED, Change.NEW_LINES, Change.FAILS_BASE_SKIPS, Change.ERRORS}
+)
 # What a comparison says when the base's run it is set against differs.
 CONFIGURED_DIFFERENTLY = "configured differently"
 RAN_DIFFERENTLY = "ran differently"
@@ -4784,23 +4788,18 @@ def anchors(keys: Iterable[str]) -> dict[str, str]:
 
 
 def prominent(page: Page, key: str) -> bool:
-    """Whether a series' record opens first: it is introduced, or differs.
+    """Whether a series' record opens, and first: the series failed in it.
 
-    One labelled no base record, unreadable, or with no verdict, opens too,
-    and an unstable one never does.
+    That is one of FAILURES, or no base record and a verdict of fail or
+    error. Any other stays closed whatever its diff (designs/site.md).
     """
     comparison = page.comparisons.get(key)
-    if comparison is None or comparison.change is Change.UNSTABLE:
+    if comparison is None:
         return False
-    opens = {
-        Change.INTRODUCED,
-        Change.NO_BASE,
-        Change.UNREADABLE,
-        Change.UNREADABLE_BASE,
-        Change.ERRORS,
-        Change.BASE_ERRORS,
-    }
-    return comparison.change in opens or bool(comparison.new or comparison.gone)
+    if comparison.change is Change.NO_BASE:
+        entry = page.tree.records.get(key)
+        return isinstance(entry, Record) and verdict_of(entry)[0] in {"fail", "error"}
+    return comparison.change in FAILURES
 
 
 def base_href(page: Page, key: str, root: str, ids: Mapping[str, str]) -> str | None:

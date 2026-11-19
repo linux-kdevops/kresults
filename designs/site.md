@@ -81,8 +81,12 @@ About is Octicons', under MIT.
   blktests test passed 3 times and failed twice on a series, and passed
   4 times and failed once on its base. Set last run against last run,
   it read as fixed.
-- An unstable record stays closed, whatever its diff. Its runs disagree,
-  so its output says nothing its label does not.
+- A record opens, and comes first, only where the series failed: a
+  failure its base did not have, new lines in one it had, an error, or a
+  failure with no base record. What is open is what to read first. A fix
+  or an unstable test is a label to note, and stays closed whatever its
+  diff. A blktests test a series fixed, nvme/035, opened beside its
+  failures because its output differed.
 
 ### The pages
 
