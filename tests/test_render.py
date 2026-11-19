@@ -637,6 +637,28 @@ class Unstable(unittest.TestCase):
         facts = render.applied_facts(overview, SERIES)
         self.assertIs(facts.outcome, render.Outcome.CLEAN)
 
+    def test_closed(self) -> None:
+        # Each last run failed and printed a line its base's did not.
+        passes = ran(repeated("pass", 3, 1))
+        shown = {
+            "blktests/a": ran(repeated("pass", 3, 1), repeated("fail", 2, 2)),
+            "blktests/b": ran(repeated("fail", 2, 1)),
+        }
+        found = {key: self.compare(runs, passes) for key, runs in shown.items()}
+        self.assertEqual(
+            [(comparison.change, comparison.new) for comparison in found.values()],
+            [(Change.UNSTABLE, 1), (Change.INTRODUCED, 1)],
+        )
+        records: dict[str, render.Entry] = {
+            key: render.representative(runs) for key, runs in shown.items()
+        }
+        page = render.tree_page(render.Page(tree(records), SERIES, None, found), "")
+        self.assertIn('<details id="r-blktests-a"><summary>', page)
+        self.assertIn('<details id="r-blktests-b" open><summary>', page)
+        self.assertLess(
+            page.index('id="r-blktests-b"'), page.index('id="r-blktests-a"')
+        )
+
 
 class Representative(unittest.TestCase):
     def test_latest_invocation(self) -> None:

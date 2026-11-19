@@ -81,6 +81,8 @@ About is Octicons', under MIT.
   blktests test passed 3 times and failed twice on a series, and passed
   4 times and failed once on its base. Set last run against last run,
   it read as fixed.
+- An unstable record stays closed, whatever its diff. Its runs disagree,
+  so its output says nothing its label does not.
 
 ### The pages
 

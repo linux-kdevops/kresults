@@ -4787,10 +4787,11 @@ def anchors(keys: Iterable[str]) -> dict[str, str]:
 def prominent(page: Page, key: str) -> bool:
     """Whether a series' record opens first: it is introduced, or differs.
 
-    One labelled no base record, unreadable, or with no verdict, opens too.
+    One labelled no base record, unreadable, or with no verdict, opens too,
+    and an unstable one never does.
     """
     comparison = page.comparisons.get(key)
-    if comparison is None:
+    if comparison is None or comparison.change is Change.UNSTABLE:
         return False
     opens = {
         Change.INTRODUCED,
