@@ -33,6 +33,7 @@ from record import (
     add_tree,
     build_under,
     built,
+    commit_under,
     configuration_of,
     digest_of,
     exit_of,
@@ -215,7 +216,7 @@ def file_results(args: argparse.Namespace) -> None:
     settings = config.read_bytes()
     subject, name = placed(None, commit, args.project)
     subject["build"] = names = built(config, settings, str(configuration_of(args)))
-    directory = args.records / args.project / name
+    directory = commit_under(args.records / args.project, name)
     build = build_under(directory, names)
     ran: Json = {"tools": [installed("blktests", facts)]}
     ran["tools"] += [qemu_of(args.qemu)] if args.qemu else []

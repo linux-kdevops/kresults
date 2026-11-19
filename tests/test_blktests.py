@@ -30,7 +30,7 @@ CONFIG = (
     "CONFIG_CC_IS_GCC=y\n"
     "CONFIG_X86_64=y\n"
 )
-BUILD = "linux/v1.2/block-layer/x86_64/gcc"
+BUILD = "linux/v1.2/v1.2/block-layer/x86_64/gcc"
 VERSION = "v2026.10.01-3-g0123456789ab"
 # The facts of the machine under test, as the run copies them.
 MACHINE = {
@@ -136,7 +136,7 @@ class BlktestsTest(unittest.TestCase):
         self.result("loop/tmpdir.loop.001.qIt/img", "")
         said = self.file()
         written = (f"{BUILD}/blktests/nodev/loop/001.json", f"{BUILD}/config")
-        written += ("linux/v1.2/series.json",)
+        written += ("linux/v1.2/v1.2/series.json",)
         expected = "".join(f"record: {self.records / path}\n" for path in written)
         self.assertEqual(said, expected)
         record = self.read("blktests/nodev/loop/001.json")

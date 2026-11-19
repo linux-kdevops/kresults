@@ -104,10 +104,11 @@ About is Octicons', under MIT.
   yet sent. Without a letter there, the page shows what the series' own
   `series.json`, under its Message-ID, says of the message it was posted
   as, and its text. A date is shown in UTC, as both files keep it.
-- A series' page keeps its address, `<project>/<message-id>/`, whatever
-  directory the records keep the series in. `series/` is the tree's own
-  level: a page's address names what a viewer follows, a project and a
-  series.
+- A series' page keeps its address, `<project>/<message-id>/`, and a
+  commit's `<project>/<describe>/`, whatever directories the records
+  keep them in. The day and the release are the tree's own levels: a
+  page's address names what a viewer follows, a project and a series or
+  a commit.
 - A series no commit came from shows no mailing lists. A list is told
   from a person by the base's `MAINTAINERS`, and it has no base yet.
 - An entry names its tools on one line: each by name, the version it

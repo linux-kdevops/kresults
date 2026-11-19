@@ -66,6 +66,7 @@ class ObjectsTest(unittest.TestCase):
             "GIT_CONFIG_GLOBAL": str(gitconfig),
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.root),
+            "GIT_COMMITTER_DATE": "2026-11-15T12:00:00Z",
         }
         self.enterContext(mock.patch.dict(os.environ, environ, clear=True))
         self.tree.mkdir()
@@ -75,6 +76,10 @@ class ObjectsTest(unittest.TestCase):
         self.git("tag", "v1.2")
         self.head = self.commit("block: add files", dict.fromkeys(FILES, ""))
         self.name = f"v1.2-1-g{self.head[:12]}"
+        # A series lies under the day of its tip's commit, a base under its
+        # release.
+        self.series = self.records.joinpath("linux", "2026", "11", "15", self.name)
+        self.base = self.records.joinpath("linux", "v1.2", self.name)
         for name, text in {".config": CONFIG, **COMMANDS}.items():
             (self.build / name).parent.mkdir(parents=True, exist_ok=True)
             (self.build / name).write_text(text)
@@ -112,7 +117,7 @@ class ObjectsTest(unittest.TestCase):
 
     def test_a_build_of_a_series(self) -> None:
         # A file that is there is replaced, whatever order the profiles came in.
-        place = self.records / "linux" / self.name / "block" / "nvme" / "x86_64" / "gcc"
+        place = self.series / "block" / "nvme" / "x86_64" / "gcc"
         place.mkdir(parents=True)
         (place / "objects.json").write_text("{}\n")
         before = self.records.stat().st_mtime_ns
@@ -136,11 +141,11 @@ class ObjectsTest(unittest.TestCase):
         (self.build / ".config").write_text(CONFIG + "CONFIG_CC_IS_CLANG=y\n")
         (self.build / ".config.name").write_text("defconfig\n")
         said = self.write("--configuration-file=build/.config.name")
-        place = self.records / "linux" / self.name / "defconfig" / "x86_64" / "clang"
+        place = self.series / "defconfig" / "x86_64" / "clang"
         self.assertTrue(said.endswith(f"objects: {place / 'objects.json'}\n"))
 
     def test_a_commit_without_a_series_is_refused(self) -> None:
-        directory = self.records / "linux" / self.name
+        directory = self.base
         said = self.write("--configuration=defconfig", status=1, named=False)
         file = directory / "series.json"
         wanted = f"no objects: {file} does not exist: krecord series writes it\n"
@@ -158,7 +163,7 @@ class ObjectsTest(unittest.TestCase):
         (self.build / ".vmlinux.o.cmd").unlink()
         said = self.write("--configuration=defconfig", status=1)
         self.assertEqual(said, "no objects: build is not built\n")
-        directory = self.records / "linux" / self.name
+        directory = self.series
         self.assertEqual(list(directory.iterdir()), [directory / "series.json"])
 
 

@@ -90,14 +90,17 @@ a line, and the record's
 command is ``--command`` with each after it, quoted where a shell needs
 it. ``--message-id-file`` names a file that holds the Message-ID
 of the series a tool took, and the record lies under the Message-ID,
-not the tree's commit. ``--mbox`` then names the thread the tool saved, as
-``b4 mbox`` does, and ``krecord`` writes the series' own ``series.json``
-from the message of that Message-ID in it: the subject, the author, the
-date. An mbox without the message leaves the record alone.
+not the tree's commit, in the day the series was posted. ``--mbox`` then
+names the thread the tool saved, as ``b4 mbox`` does, and ``krecord``
+writes the series' own ``series.json`` from the message of that
+Message-ID in it: the subject, the author, the date, which names the
+day. An mbox without the message leaves that file alone. A later run
+finds the day where the first one filed the series.
 
 A run the format cannot file leaves no record: ``krecord`` says why in one
 line and exits 0. That is a run with no lab named, outside a Git work
-tree, whose ``--config`` file is missing, or that a signal ended.
+tree, whose ``--config`` file is missing, that a signal ended, or of a
+series by its Message-ID that no mbox and no run before it dates.
 
 ``krecord series`` writes the ``series.json`` of a range of commits. Run it at
 the top of the tree with their range, ``BASE..TIP``, or ``BASE..`` for the
@@ -108,9 +111,12 @@ tree's ``HEAD``:
    $ krecord series --range v7.3..xfs-fix
 
 It names the base, the commits the base lacks and the files they change
-under the tip's directory, in place of the ``series.json`` ``krecord run``
-left there. It takes ``--project`` and ``--records`` as ``krecord run`` does,
-and exits 1 with the reason when the range names no such commits.
+in the tip's directory, under the day the series was posted: the date of
+its first message, or of the tip's commit for a series that came from no
+message. What ``krecord run`` filed of the tip before, under its release,
+moves there, and the ``series.json`` it left is replaced. It takes
+``--project`` and ``--records`` as ``krecord run`` does, and exits 1 with
+the reason when the range names no such commits.
 
 For commits applied from a mailing list, ``--mbox`` names the thread
 they were posted as, an mbox that ``b4 mbox`` wrote:
@@ -161,8 +167,9 @@ names the QEMU of the machine as a second tool. A result filed already
 is left as it is.
 
 ``krecord lore`` files the :term:`series <Series>` of a maildir that
-lorefetch fills, each under its Message-ID. Run it once lorefetch has added the
-threads that match a query, with the maildir and that query:
+lorefetch fills, each under its Message-ID in the day it was posted. Run it
+once lorefetch has added the threads that match a query, with the maildir
+and that query:
 
 .. code-block:: console
 

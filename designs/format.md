@@ -3,8 +3,8 @@
 # The format: decisions
 
 `format/README.md` is the format as it stands. No records of version 1
-are published yet, so a decision changes it in place, as the level for
-series and the thread left out of the records did. Once a tree is
+are published yet, so a decision changes it in place, as the days and
+releases and the thread left out of the records did. Once a tree is
 public, a change raises the version (`format/CHANGES.md`).
 
 ## Decided
@@ -111,14 +111,24 @@ public, a change raises the version (`format/CHANGES.md`).
   `subject.message_id` and lies under the Message-ID, with no commit's
   `series.json`: the series is recorded before it applies to any commit,
   and one that did not apply has no commit to lie under.
-- A project's series lie under one directory, `series`, and not beside
-  its commits. One MAINTAINERS entry watched for a month filed 104
-  series beside 3 commits, which a listing of the project lost among
-  them. No commit takes the name, which no tag that starts with `v` and
-  a digit has and no hash spells, so a path still tells the two apart,
-  by its place and not by an `@` in a name. A project may have any name,
-  `series` too: it is the first directory of a path, and the level the
-  second.
+- A series lies under the day it was posted, `YYYY/MM/DD` in UTC, beside
+  the commit it became. A commit whose `series.json` lists none lies
+  under its release. GitHub caps a directory at 3,000 entries, and a
+  project's series or commits in one directory grow without bound: one
+  MAINTAINERS entry, NVMe, fetched 104 series in 31 days, at most 9 on a
+  day. A day holds what one day brought, and a series lies with the
+  commit it became. A base is shared by every series on it. It is
+  recorded once, under the release its name starts with: a base that
+  many series use costs one run. A release also bounds a base's
+  directory to one release cycle. This rules out a copy of a base under
+  each day that uses it. A series from no message takes its tip's
+  committer date, when the branch last changed. Every Message-ID holds
+  an `@` and no commit's name does, so a day tells the two apart by
+  name.
+- A record of a series by its Message-ID lies under the day of its
+  first message, which an mbox gives or a directory filed before names.
+  With neither, the run leaves no record: nothing at hand dates the
+  series, and a guess would file it on a day it was not posted.
 - The thread of a series is no part of the records. What a reader shows
   of it is in the series' own `series.json`: the subject, author and
   date of its first message, its revision, how many patches it has, and

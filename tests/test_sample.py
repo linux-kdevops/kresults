@@ -29,7 +29,7 @@ CONFIG = (
     "CONFIG_CC_IS_GCC=y\n"
     "CONFIG_X86_64=y\n"
 )
-BUILD = "linux/v1.2/block-layer/x86_64/gcc"
+BUILD = "linux/v1.2/v1.2/block-layer/x86_64/gcc"
 RECORD = "fio/nvme0n1/atomic-merge.json"
 VERSION = "fio-3.41-12-g0123456789ab"
 JOB = "[merge]\nrw=write\nbs=4k\n"
@@ -122,7 +122,11 @@ class SampleTest(unittest.TestCase):
     def test_a_run_with_its_numbers(self) -> None:
         options = (f"--metrics={self.home / 'metrics'}", "--job=atomic-merge.fio")
         said = self.file(*options, "--env=TEST_DEVS")
-        written = (f"{BUILD}/{RECORD}", f"{BUILD}/config", "linux/v1.2/series.json")
+        written = (
+            f"{BUILD}/{RECORD}",
+            f"{BUILD}/config",
+            "linux/v1.2/v1.2/series.json",
+        )
         expected = "".join(f"record: {self.records / path}\n" for path in written)
         self.assertEqual(said, expected)
         (entry,) = self.read()["entries"]

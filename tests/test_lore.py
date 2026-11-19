@@ -44,6 +44,8 @@ ENTRY: Json = {
 }
 COVER, SINGLE = "cover@example.org", "single@example.org"
 SENT = "Tue, 17 Nov 2026 19:00:00 +0100"
+# The day in UTC the series were posted, which they lie under.
+DAY = ("linux", "2026", "11", "17")
 POSTED: Json = {
     "schema": 1,
     "message_id": COVER,
@@ -112,18 +114,18 @@ class LoreTest(unittest.TestCase):
 
     def read(self, name: str) -> Json:
         self.assertEqual(list(validate.check(self.records)), [])
-        filed = self.records / "linux" / "series" / name / "b4" / "mbox.json"
+        filed = self.records.joinpath(*DAY, name, "b4", "mbox.json")
         return json.loads(filed.read_text("utf-8"))
 
     def posted(self, name: str) -> Json:
         """Return the series.json of a series, what its first message says of it."""
-        own = self.records / "linux" / "series" / name / "series.json"
+        own = self.records.joinpath(*DAY, name, "series.json")
         return json.loads(own.read_text("utf-8"))
 
     def test_a_series_and_what_it_was_posted_as(self) -> None:
         self.series()
         said = self.file()
-        series = self.records / "linux" / "series"
+        series = self.records.joinpath(*DAY)
         written = [
             f"{kind}: {series / name / file}\n"
             for name in (COVER, SINGLE)
@@ -169,7 +171,7 @@ class LoreTest(unittest.TestCase):
         escape = lore.Mail(Path(), "a\x1b[31m@example.org", "[PATCH] x", ())
         self.assertEqual(lore.left_out(escape), lore.NO_NAME)
         self.read(COVER)
-        filed = (self.records / "linux" / "series").iterdir()
+        filed = self.records.joinpath(*DAY).iterdir()
         names = sorted(series.name for series in filed)
         self.assertEqual(names, [COVER, SINGLE])
         # Nothing is written outside the records.
@@ -199,7 +201,7 @@ class LoreTest(unittest.TestCase):
         self.series()
         self.file()
         before = self.read(COVER)
-        own = self.records / "linux" / "series" / COVER / "series.json"
+        own = self.records.joinpath(*DAY, COVER, "series.json")
         own.unlink()
         said = self.file("--run=run-2").splitlines()
         self.assertEqual(said[0], f"series: {own}")

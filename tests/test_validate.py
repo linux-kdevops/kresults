@@ -24,10 +24,13 @@ type Files = dict[str, Json | str]
 TIP = "0123456789ab" + 28 * "c"
 OTHER = "fedcba987654" + 28 * "d"
 BASE = 40 * "b"
-COMMIT = "linux/v1.2-3-g0123456789ab"
+# The day the series was posted, which the commit it became lies under too.
+DAY = "linux/2026/01/02"
+COMMIT = f"{DAY}/v1.2-3-g0123456789ab"
 SERIES = f"{COMMIT}/series.json"
-# The base's directory is a tag, which tells nothing of its commit.
-BASE_SERIES = "linux/v1.2/series.json"
+# The base's directory is a tag, which tells nothing of its commit, under
+# its release.
+BASE_SERIES = "linux/v1.2/v1.2/series.json"
 CHECKPATCH = f"{COMMIT}/checkpatch.pl.json"
 HTMLDOCS = f"{COMMIT}/make/htmldocs/filesystems.json"
 KERNEL_DOC = f"{COMMIT}/kernel-doc/init/main.c.json"
@@ -41,8 +44,8 @@ GUEST = "fstests/xfs-filesystem/x86_64/clang"
 TEST = f"{COMMIT}/{GUEST}/fstests/xfs_4k/generic/001.json"
 APPLIED = "20260102-topic-v1-0-0123456789ab@example.org"
 UNAPPLIED = "20260103030405.1234-1-dev@example.org"
-SHAZAM = f"linux/series/{UNAPPLIED}/b4/shazam.json"
-POSTED = f"linux/series/{APPLIED}/series.json"
+SHAZAM = f"linux/2026/01/03/{UNAPPLIED}/b4/shazam.json"
+POSTED = f"{DAY}/{APPLIED}/series.json"
 CONFIG = "sha256:" + 64 * "1"
 OTHER_CONFIG = "sha256:" + 64 * "2"
 CLANG = {"ARCH": "x86_64", "LLVM": "1"}
@@ -129,20 +132,25 @@ COVER: Json = {
 }
 
 
-def posted(message_id: str, **shazam: object) -> Files:
-    """Return the files of a series, whose b4 shazam passed unless shazam says."""
+def posted(message_id: str, day: str, **shazam: object) -> Files:
+    """Return the files of a series, whose b4 shazam passed unless shazam says.
+
+    It was posted on day, YYYY/MM/DD, which its directory lies under.
+    """
     subject = {"message_id": message_id}
     fetch = f"b4 mbox --single-message {message_id}"
+    directory = f"linux/{day}/{message_id}"
     return {
-        f"linux/series/{message_id}/series.json": {
+        f"{directory}/series.json": {
             "schema": 1,
             "message_id": message_id,
             **COVER,
+            "date": f"{day.replace('/', '-')}T03:04:05Z",
             "subject": "[PATCH 0/1] A topic",
             "patches": 1,
         },
-        f"linux/series/{message_id}/b4/mbox.json": record(subject, entry(fetch)),
-        f"linux/series/{message_id}/b4/shazam.json": record(
+        f"{directory}/b4/mbox.json": record(subject, entry(fetch)),
+        f"{directory}/b4/shazam.json": record(
             subject, entry(f"b4 shazam {message_id}", **shazam)
         ),
     }
@@ -175,8 +183,14 @@ def good() -> Files:
         SPARSE: built(TINY, sparse, file="init/main.o"),
         NESTED: built(PROFILES, entry("make -s", GCC, config=CONFIG)),
         TEST: built(GUEST, check, test="generic/001"),
-        **posted(APPLIED),
-        **posted(UNAPPLIED, status="fail", exit=1, output="error: patch failed\n"),
+        **posted(APPLIED, "2026/01/02"),
+        **posted(
+            UNAPPLIED,
+            "2026/01/03",
+            status="fail",
+            exit=1,
+            output="error: patch failed\n",
+        ),
     }
 
 
@@ -479,9 +493,9 @@ class Validate(unittest.TestCase):
         at(files, SHAZAM)["subject"]["message_id"] = APPLIED
         self.assert_problem(files, SHAZAM, f"lies under {UNAPPLIED}/, not {APPLIED}/")
 
-    def test_series_beside_the_commits(self) -> None:
-        """A series beside the commits, and not under series/, is one of them."""
-        path = SHAZAM.replace("/series/", "/")
+    def test_series_under_a_release(self) -> None:
+        """A series under a release, and not under a day, is a commit there."""
+        path = f"linux/v1.2/{UNAPPLIED}/b4/shazam.json"
         found = dict(problems(moved(SHAZAM, path)))
         self.assertIn("its subject is a series", found[path])
 
@@ -503,21 +517,109 @@ class Validate(unittest.TestCase):
                 self.assert_problem(files, POSTED, problem)
 
     def test_described_directory(self) -> None:
-        files, path = refiled("linux/v1.2-3-gfedcba987654", OTHER)
+        files, path = refiled(f"{DAY}/v1.2-3-gfedcba987654", OTHER)
         self.assert_problem(files, path, f"does not name {TIP}")
 
     def test_abbreviated_directory(self) -> None:
-        files, _ = refiled("linux/0123456789ab", TIP)
+        files, _ = refiled(f"{DAY}/0123456789ab", TIP)
         self.assertEqual(problems(files), [])
-        files, path = refiled("linux/fedcba987654", OTHER)
+        files, path = refiled(f"{DAY}/fedcba987654", OTHER)
         self.assert_problem(files, path, f"does not name {TIP}")
 
     def test_tag_directory(self) -> None:
-        files, _ = refiled("linux/v1.3", TIP)
+        files, _ = refiled(f"{DAY}/v1.3", TIP)
         self.assertEqual(problems(files), [])
 
+    # Days and releases.
+
+    def test_commits_listed_under_a_release(self) -> None:
+        path = "linux/v1.2/v1.2-4-gfedcba987654/series.json"
+        files = good()
+        files[path] = series(OTHER, "", OTHER)
+        self.assert_problem(files, path, "lists commits, and lies under a release")
+
+    def test_base_under_a_day(self) -> None:
+        path = f"{DAY}/v1.3/series.json"
+        files = good()
+        files[path] = series(BASE, "")
+        self.assert_problem(files, path, "lists no commits, and lies under a day")
+
+    def test_base_under_another_release(self) -> None:
+        for home, name, release in (
+            ("v1.3", "v1.4", "v1.4"),
+            ("v1.3", "v1.3.1-2-gbbbbbbbbbbbb", "v1.3.1"),
+            ("v1.3", "bbbbbbbbbbbb", "untagged"),
+            ("untagged", "v1.3-rc1", "v1.3"),
+        ):
+            with self.subTest(home=home, name=name):
+                files = good()
+                files[f"linux/{home}/{name}/series.json"] = series(BASE, "")
+                problem = f"lies under {home}/, and its name's release is {release}"
+                self.assert_problem(files, f"linux/{home}/{name}", problem)
+
+    def test_base_under_its_release(self) -> None:
+        files = good()
+        for path in (
+            "v1.2/v1.2-rc2-470-g7e1392a42ea2",
+            "v1.2/v1.2-12-g7e1392a42ea2-dirty",
+            "v1.2.3/v1.2.3-5-g7e1392a42ea2",
+            "v11.1.0/v11.1.0-rc2-13-g7e1392a42ea2",
+            "untagged/7e1392a42ea2",
+            "untagged/7e1392a42ea2-dirty",
+        ):
+            whole = "7e1392a42ea2" + 28 * "e"
+            files[f"linux/{path}/series.json"] = series(whole, "") | {"base": whole}
+        self.assertEqual(problems(files), [])
+
+    def test_no_day(self) -> None:
+        for day in ("2026/02/30", "2026/13/01", "2026/1/02", "2026/01/00"):
+            with self.subTest(day=day):
+                files = good()
+                files[f"linux/{day}/{TIP}/series.json"] = series(TIP, "", TIP)
+                problem = "is no day of the calendar, YYYY/MM/DD"
+                self.assert_problem(files, f"linux/{day}", problem)
+
+    def test_stray_directory_of_a_project(self) -> None:
+        for top in ("series", "v1.2-rc1", "v1.2-3-g0123456789ab", "2026-01-02"):
+            with self.subTest(top=top):
+                files = good()
+                files[f"linux/{top}/{TIP}/series.json"] = series(TIP, "", TIP)
+                wanted = (f"linux/{top}", "is no year, release or untagged")
+                self.assertEqual(problems(files)[0], wanted)
+
+    def test_posted_on_another_day(self) -> None:
+        files = good()
+        at(files, POSTED)["date"] = "2026-01-01T23:59:59Z"
+        problem = "was posted on 2026/01/01/, and lies under 2026/01/02/"
+        self.assert_problem(files, POSTED, problem)
+
+    def test_series_on_another_day_than_its_message(self) -> None:
+        files = good()
+        later = f"linux/2026/01/04/{APPLIED}"
+        for path in [path for path in files if path.startswith(f"{DAY}/{APPLIED}/")]:
+            files[path.replace(f"{DAY}/{APPLIED}", later)] = files.pop(path)
+        at(files, f"{later}/series.json")["date"] = "2026-01-04T00:00:00Z"
+        self.assert_problem(files, SERIES, "which lies under 2026/01/04/")
+
+    def test_series_whose_message_has_no_directory(self) -> None:
+        mine = f"{DAY}/{APPLIED}/"
+        files = {path: data for path, data in good().items() if mine not in path}
+        self.assertEqual(problems(files), [])
+
+    def test_commit_in_two_places(self) -> None:
+        copy = f"linux/2026/01/05/{COMMIT.rpartition('/')[2]}"
+        found = dict(problems(copied(SERIES, f"{copy}/series.json")))
+        self.assertIn(f"which {COMMIT}/ holds as well", found[copy])
+        self.assertIn("which lies under 2026/01/02/", found[f"{copy}/series.json"])
+
     def test_file_above_a_commit(self) -> None:
-        stray = ("README", "linux/README", "linux/series.json", "linux/series/x.json")
+        stray = (
+            "README",
+            "linux/README",
+            "linux/series.json",
+            "linux/v1.2/x.json",
+            "linux/2026/01/02/x.json",
+        )
         for path in stray:
             with self.subTest(path=path):
                 files = good()
@@ -530,7 +632,7 @@ class Validate(unittest.TestCase):
             (SERIES, POSTED),
             (POSTED, SERIES),
             (OBJECTS, f"{COMMIT}/objects.json"),
-            (OBJECTS, f"linux/series/{APPLIED}/{TINY}/objects.json"),
+            (OBJECTS, f"{DAY}/{APPLIED}/{TINY}/objects.json"),
         ):
             with self.subTest(path=path):
                 found = problems(copied(file, path))
@@ -635,7 +737,7 @@ class Validate(unittest.TestCase):
             (HTMLDOCS, f"{COMMIT}/make/allconfig/filesystems.json"),
             (MAKE, f"{COMMIT}/{TINY}/make/modules.json"),
             (SPARSE, f"{COMMIT}/{TINY}/lint/init/main.o.json"),
-            (SHAZAM, f"linux/series/{UNAPPLIED}/b4/am.json"),
+            (SHAZAM, SHAZAM.replace("shazam", "am")),
         ):
             with self.subTest(to=to):
                 self.assertEqual(problems(moved(path, to)), [(to, UNKNOWN)])
@@ -644,20 +746,21 @@ class Validate(unittest.TestCase):
         files = good()
         commit = {"project": "qemu", "commit": TIP}
         configure = entry("configure --target-list=x86_64-softmmu", {"CC": "clang"})
-        files[f"qemu/{TIP}/series.json"] = series(TIP, "", TIP)
-        files[f"qemu/{TIP}/configure.json"] = record(commit, configure)
+        tip = f"qemu/2026/01/02/{TIP}"
+        files[f"{tip}/series.json"] = series(TIP, "", TIP)
+        files[f"{tip}/configure.json"] = record(commit, configure)
         # An ARCH names no build where there is none.
-        files[f"qemu/{TIP}/make/all.json"] = record(commit, entry("make", GCC))
+        files[f"{tip}/make/all.json"] = record(commit, entry("make", GCC))
         self.assertEqual(problems(files), [])
         # Each project has its own commands.
-        path = f"qemu/{TIP}/sparse/init/main.o.json"
+        path = f"{tip}/sparse/init/main.o.json"
         files[path] = record(commit, entry("make -s C=2 init/main.o"))
         self.assertEqual(problems(files), [(path, UNKNOWN)])
 
     def test_unknown_project(self) -> None:
         files = good()
-        path = f"xen/{TIP}/make/all.json"
-        files[f"xen/{TIP}/series.json"] = series(TIP, "", TIP)
+        path = f"xen/2026/01/02/{TIP}/make/all.json"
+        files[f"xen/2026/01/02/{TIP}/series.json"] = series(TIP, "", TIP)
         files[path] = record({"project": "xen", "commit": TIP}, entry("make"))
         self.assertEqual(problems(files), [(path, NO_PROJECT)])
 
@@ -676,7 +779,7 @@ class Validate(unittest.TestCase):
         cases: tuple[tuple[str, Json, str, str], ...] = (
             (f"{COMMIT}/{TINY}/checkpatch.pl.json", patch, "a build", "the commit"),
             (
-                f"linux/series/{APPLIED}/checkpatch.pl.json",
+                f"{DAY}/{APPLIED}/checkpatch.pl.json",
                 sent,
                 "a series",
                 "the commit",
@@ -822,9 +925,9 @@ class Validate(unittest.TestCase):
             f"{COMMIT}/{TINY}/make/config",
             f"{COMMIT}/{TINY}/.config",
             f"{COMMIT}/{TINY}/b4/mbox.mbx",
-            f"linux/series/{APPLIED}/b4/mbox.mbx",
-            f"linux/series/{APPLIED}/config",
-            f"linux/series/{APPLIED}/{TINY}/config",
+            f"{DAY}/{APPLIED}/b4/mbox.mbx",
+            f"{DAY}/{APPLIED}/config",
+            f"{DAY}/{APPLIED}/{TINY}/config",
         ):
             with self.subTest(path=path):
                 files = good()

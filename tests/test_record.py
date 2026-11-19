@@ -32,9 +32,9 @@ GCC = (
     "CONFIG_X86_64=y\n"
 )
 CLANG = GCC.replace("GCC", "CLANG")
-BUILD = "linux/v1.2/tinyconfig/x86_64/gcc"
+BUILD = "linux/v1.2/v1.2/tinyconfig/x86_64/gcc"
 MAKE = f"{BUILD}/make/all.json"
-CHECKPATCH = "linux/v1.2/checkpatch.pl.json"
+CHECKPATCH = "linux/v1.2/v1.2/checkpatch.pl.json"
 # The programs record runs, but for git, as scripts at the front of PATH.
 FAKES = {
     # The manager's answer for the unit, the last word asked of it.
@@ -55,6 +55,23 @@ FAKES = {
     ),
     "lscpu": "echo 'Architecture:  x86_64'\necho 'Model name:    Example CPU'\n",
 }
+
+
+# The thread b4 mbox fetched of a series, its first message dated on the
+# day before in UTC.
+THREAD = (
+    "From mboxrd@z Thu Jan  1 00:00:00 1970\n"
+    "Message-ID: <patch@example.org>\nIn-Reply-To: <topic@example.org>\n"
+    "Subject: [PATCH v2 1/3] init: example\n"
+    "Date: Fri, 2 Jan 2026 03:04:06 +0000\n"
+    "From: A Developer <dev@example.org>\n\nA patch.\n\n"
+    "From mboxrd@z Thu Jan  1 00:00:00 1970\n"
+    "Message-ID: <topic@example.org>\nSubject: [PATCH v2 0/3]  A topic\n"
+    "From: A Developer <dev@example.org>\n"
+    "Date: Fri, 2 Jan 2026 00:04:05 +0100\n\n"
+    "What the series is for.\n\n---\nbase-commit: 0123\n"
+    "change-id: 20260101-topic-0123456789ab\n"
+)
 
 
 def tool(name: str, version: str) -> Json:
@@ -109,6 +126,28 @@ RESOURCES = {
     },
     "tasks": {"peak": 17},
 }
+
+
+class Layout(unittest.TestCase):
+    def test_release_of_a_commit(self) -> None:
+        for name, release in {
+            "v7.4-rc2-470-g7e1392a42ea2": "v7.4",
+            "v7.4": "v7.4",
+            "v7.4-rc2": "v7.4",
+            "v7.4-12-g7e1392a42ea2": "v7.4",
+            "v7.3.2-5-g7e1392a42ea2": "v7.3.2",
+            "v11.1.0-rc2-13-g7a34f7b8794b": "v11.1.0",
+            "v7.4-rc2-470-g7e1392a42ea2-dirty": "v7.4",
+            "v7.4-dirty": "v7.4",
+            "7e1392a42ea2": "untagged",
+            "7e1392a42ea2-dirty": "untagged",
+        }.items():
+            with self.subTest(name=name):
+                self.assertEqual(record.release_of(name), release)
+
+    def test_day_of_a_time(self) -> None:
+        self.assertEqual(record.day_of("2026-11-15T02:15:37Z"), "2026/11/15")
+        self.assertEqual(record.day_of("2026-11-14T23:30:00-05:00"), "2026/11/15")
 
 
 @unittest.skipUnless(shutil.which("git"), "record reads the tree with git")
@@ -224,7 +263,7 @@ class RecordTest(unittest.TestCase):
 
     def test_a_pass_without_output(self) -> None:
         said = self.make()
-        written = (MAKE, f"{BUILD}/config", "linux/v1.2/series.json")
+        written = (MAKE, f"{BUILD}/config", "linux/v1.2/v1.2/series.json")
         expected = "".join(f"record: {self.records / path}\n" for path in written)
         self.assertEqual(said, expected)
         build = {"configuration": ["tinyconfig"], "arch": "x86_64", "compiler": "gcc"}
@@ -252,12 +291,34 @@ class RecordTest(unittest.TestCase):
 
     def test_series_of_a_commit_from_no_message(self) -> None:
         self.make()
-        series = self.read("linux/v1.2/series.json")
+        series = self.read("linux/v1.2/v1.2/series.json")
         self.assertEqual(series["commit"], self.commit)
         self.assertEqual(series["base"], self.commit)
         self.assertEqual(series["base_name"], "v1.2")
         self.assertEqual(series["commits"], [])
         self.assertEqual(series["lists"], [])
+
+    def test_a_series_keeps_its_records_under_its_day(self) -> None:
+        # krecord series filed the commit as a series under the day it came.
+        day = "linux/2026/01/02/v1.2"
+        author = "User <user@example.org>"
+        commits = [{"commit": self.commit, "subject": "init: example"}]
+        commits[0] |= {"author": author, "link": ""}
+        series: Json = {"schema": 1, "commit": self.commit, "message_id": ""}
+        series |= {"ref": "", "trees": [], "base": 40 * "b", "base_name": "v1.1"}
+        series |= {"base_trees": [], "commits": commits, "sources": [], "docs": []}
+        series |= {"added": [], "lists": []}
+        (self.records / day).mkdir(parents=True)
+        (self.records / day / "series.json").write_text(json.dumps(series))
+        said = self.make()
+        build = f"{day}/tinyconfig/x86_64/gcc"
+        written = "".join(
+            f"record: {self.records / build / path}\n"
+            for path in ("make/all.json", "config")
+        )
+        self.assertEqual(said, written)
+        self.assertEqual(len(self.entries(f"{build}/make/all.json")), 1)
+        self.assertFalse((self.records / "linux" / "v1.2").exists())
 
     def test_a_fail_with_output(self) -> None:
         said = self.make(
@@ -320,7 +381,7 @@ class RecordTest(unittest.TestCase):
         )
         self.file(printed("ERROR: trailing whitespace"), options=options)
         name = f"v1.2-1-g{tip[:12]}"
-        path = f"linux/{name}/checkpatch.pl.json"
+        path = f"linux/v1.2/{name}/checkpatch.pl.json"
         (entry,) = self.entries(path)
         command = f"scripts/checkpatch.pl --strict --git {base}..{tip}"
         self.assertEqual(entry["command"], command)
@@ -339,7 +400,7 @@ class RecordTest(unittest.TestCase):
             "--project=qemu",
         )
         self.file(options=options)
-        path = f"qemu/v1.2-1-g{tip[:12]}/checkpatch.pl.json"
+        path = f"qemu/v1.2/v1.2-1-g{tip[:12]}/checkpatch.pl.json"
         self.entries(path)
         subject = {"project": "qemu", "commit": tip, "range": f"{base}..{tip}"}
         self.assertEqual(self.read(path)["subject"], subject)
@@ -357,7 +418,7 @@ class RecordTest(unittest.TestCase):
         )
         self.file(options=options)
         tip = self.git("rev-parse", "HEAD~1")
-        path = f"linux/v1.2-1-g{tip[:12]}/checkpatch.pl.json"
+        path = f"linux/v1.2/v1.2-1-g{tip[:12]}/checkpatch.pl.json"
         self.entries(path)
         subject = {"project": "linux", "commit": tip}
         subject |= {"range": f"{self.commit}..{tip}"}
@@ -377,7 +438,7 @@ class RecordTest(unittest.TestCase):
         self.git("commit", "--quiet", "--allow-empty", "--message", "init: another")
         base, tip = self.git("rev-parse", "HEAD~1"), self.git("rev-parse", "HEAD")
         self.file(options=self.checkpatch("HEAD~1.."))
-        path = f"linux/v1.2-1-g{tip[:12]}/checkpatch.pl.json"
+        path = f"linux/v1.2/v1.2-1-g{tip[:12]}/checkpatch.pl.json"
         (entry,) = self.entries(path)
         self.assertEqual(entry["command"], f"scripts/checkpatch.pl --git {base}..{tip}")
         self.assertEqual(self.read(path)["subject"]["range"], f"{base}..{tip}")
@@ -392,7 +453,7 @@ class RecordTest(unittest.TestCase):
         for message in ("init: another", "init: one more"):
             self.git("commit", "--quiet", "--allow-empty", "--message", message)
         middle, tip = self.git("rev-parse", "HEAD~1"), self.git("rev-parse", "HEAD")
-        path = f"linux/v1.2-2-g{tip[:12]}/checkpatch.pl.json"
+        path = f"linux/v1.2/v1.2-2-g{tip[:12]}/checkpatch.pl.json"
         for base in ("HEAD~2", "HEAD~1", "HEAD~1"):
             self.file(options=self.checkpatch(f"{base}.."))
         (entry,) = self.entries(path)
@@ -411,7 +472,7 @@ class RecordTest(unittest.TestCase):
             "--output=check-uapi.sh.json",
         )
         self.file(options=options)
-        path = f"linux/v1.2-1-g{tip[:12]}/check-uapi.sh.json"
+        path = f"linux/v1.2/v1.2-1-g{tip[:12]}/check-uapi.sh.json"
         (entry,) = self.entries(path)
         self.assertEqual(entry["command"], f"scripts/check-uapi.sh -b HEAD -p {base}")
         subject = {"project": "linux", "commit": tip, "range": f"{base}..{tip}"}
@@ -425,8 +486,13 @@ class RecordTest(unittest.TestCase):
             "--message-id-file=build/.message-id",
             "--output=b4/mbox.json",
         )
+        # Nothing gives the day it was posted until its mbox is filed.
+        said = self.file(printed(f"Looking up {posted} in lore"), options=options)
+        why = f"no day holds {posted}, and no mbox gives its date: file its mbox first"
+        self.assert_no_record(said, why)
+        series = f"linux/2026/01/02/{posted}"
+        (self.records / series).mkdir(parents=True)
         self.file(printed(f"Looking up {posted} in lore"), options=options)
-        series = f"linux/series/{posted}"
         path = f"{series}/b4/mbox.json"
         (entry,) = self.entries(path)
         self.assertEqual(
@@ -451,54 +517,57 @@ class RecordTest(unittest.TestCase):
             "--output=b4/mbox.json",
         )
         said = self.file(options=options)
-        series = self.records / "linux" / "series" / "topic@example.org"
-        self.assertIn(f"record: {series / 'b4' / 'mbox.json'}\n", said)
+        # The day the series was posted, in UTC.
+        series = self.records / "linux" / "2026" / "01" / "01" / "topic@example.org"
         return said, series
 
     def test_a_thread_fetched_says_what_its_series_was_posted_as(self) -> None:
-        said, series = self.fetch(
-            "From mboxrd@z Thu Jan  1 00:00:00 1970\n"
-            "Message-ID: <patch@example.org>\nIn-Reply-To: <topic@example.org>\n"
-            "Subject: [PATCH v2 1/3] init: example\n"
-            "Date: Fri, 2 Jan 2026 03:04:06 +0000\n"
-            "From: A Developer <dev@example.org>\n\nA patch.\n\n"
-            "From mboxrd@z Thu Jan  1 00:00:00 1970\n"
-            "Message-ID: <topic@example.org>\nSubject: [PATCH v2 0/3]  A topic\n"
-            "From: A Developer <dev@example.org>\n"
-            "Date: Fri, 2 Jan 2026 04:04:05 +0100\n\n"
-            "What the series is for.\n\n---\nbase-commit: 0123\n"
-            "change-id: 20260101-topic-0123456789ab\n"
-        )
+        said, series = self.fetch(THREAD)
+        self.assertIn(f"record: {series / 'b4' / 'mbox.json'}\n", said)
         self.assertIn(f"series: {series / 'series.json'}\n", said)
         posted = {
             "schema": 1,
             "message_id": "topic@example.org",
             "subject": "[PATCH v2 0/3] A topic",
             "author": "A Developer <dev@example.org>",
-            "date": "2026-01-02T03:04:05Z",
+            "date": "2026-01-01T23:04:05Z",
             "change_id": "20260101-topic-0123456789ab",
             "revision": 2,
             "text": "What the series is for.",
             "patches": 3,
         }
         self.assertEqual(
-            self.read("linux/series/topic@example.org/series.json"), posted
+            self.read("linux/2026/01/01/topic@example.org/series.json"), posted
         )
 
-    def test_a_run_that_left_no_thread_of_its_series_keeps_its_record(self) -> None:
+    def test_a_run_that_left_no_thread_of_its_series(self) -> None:
         other = (
             "From mboxrd@z Thu Jan  1 00:00:00 1970\n"
             "Message-ID: <other@example.org>\nSubject: [PATCH] init: another\n\n"
         )
         thread = self.tree / "build" / "thread.mbx"
-        for left, why in (
+        cases = (
             (None, f"{Path('build/thread.mbx')} does not exist"),
             (other, "build/thread.mbx holds no message topic@example.org"),
-        ):
+        )
+        # With no day to file it under, it leaves no record.
+        for left, why in cases:
+            thread.unlink(missing_ok=True)
+            said, series = self.fetch(left)
+            dated = "no day holds topic@example.org, and no mbox gives its date"
+            self.assertEqual(
+                said, f"no series: {why}\nno record: {dated}: file its mbox first\n"
+            )
+            self.assertFalse(self.records.exists())
+        # Once a fetch filed it, the record stands whatever the thread holds.
+        said, series = self.fetch(THREAD)
+        filed = (series / "series.json").read_bytes()
+        for left, why in cases:
             thread.unlink(missing_ok=True)
             said, series = self.fetch(left)
             self.assertIn(f"no series: {why}\n", said)
-            self.assertFalse((series / "series.json").exists())
+            self.assertIn(f"record: {series / 'b4' / 'mbox.json'}\n", said)
+            self.assertEqual((series / "series.json").read_bytes(), filed)
             self.assertEqual(list(validate.check(self.records)), [])
 
     def test_a_thread_of_no_series_named_is_an_error(self) -> None:
@@ -554,7 +623,7 @@ class RecordTest(unittest.TestCase):
                 "--file=init/main.o",
                 "--output={compiler}/{file}.json",
             )
-            build = f"linux/v1.2/tinyconfig/x86_64/{compiler}"
+            build = f"linux/v1.2/v1.2/tinyconfig/x86_64/{compiler}"
             path = f"{build}/{compiler}/init/main.o.json"
             self.assertEqual(len(self.entries(path)), 1)
 
@@ -565,7 +634,7 @@ class RecordTest(unittest.TestCase):
             "--output=kernel-doc/{file}.json",
         )
         self.file(options=options)
-        path = "linux/v1.2/kernel-doc/init/main.c.json"
+        path = "linux/v1.2/v1.2/kernel-doc/init/main.c.json"
         (entry,) = self.entries(path)
         command = "scripts/kernel-doc --none --wall --werror init/main.c"
         self.assertEqual(entry["command"], command)
@@ -614,7 +683,7 @@ class RecordTest(unittest.TestCase):
     def test_the_config_names_the_machine_not_the_run(self) -> None:
         self.config.write_text(CLANG)
         self.make(ARCH="arm64", LLVM="1")
-        (entry,) = self.entries("linux/v1.2/tinyconfig/x86_64/clang/make/all.json")
+        (entry,) = self.entries("linux/v1.2/v1.2/tinyconfig/x86_64/clang/make/all.json")
         tools = [tool("make", "4.4.1"), tool("clang", "19.1.7")]
         self.assertEqual(entry["tools"], tools)
         self.assertEqual(
@@ -624,7 +693,7 @@ class RecordTest(unittest.TestCase):
     def test_a_config_of_the_other_word_size(self) -> None:
         self.config.write_text(GCC.replace("CONFIG_X86_64=y", "CONFIG_X86_32=y"))
         self.make()
-        i386 = "linux/v1.2/tinyconfig/i386/gcc/make/all.json"
+        i386 = "linux/v1.2/v1.2/tinyconfig/i386/gcc/make/all.json"
         self.assertEqual(len(self.entries(i386)), 1)
 
     def test_a_compiler_named_as_a_tool_is_there_once(self) -> None:
@@ -646,7 +715,8 @@ class RecordTest(unittest.TestCase):
         self.make()
         name = f"v1.2-1-g{self.git('rev-parse', 'HEAD')[:12]}-dirty"
         self.assertEqual(
-            len(self.entries(f"linux/{name}/tinyconfig/x86_64/gcc/make/all.json")), 1
+            len(self.entries(f"linux/v1.2/{name}/tinyconfig/x86_64/gcc/make/all.json")),
+            1,
         )
 
     def test_started_is_now_when_the_manager_names_no_time(self) -> None:
@@ -812,7 +882,7 @@ class RecordTest(unittest.TestCase):
         (self.tree / "build" / "name").write_text("b+a\n")
         names = ("--output=make/all.json", "--command=make {configuration}")
         self.make("--configuration-file=build/name", *names)
-        build = "linux/v1.2/a/b/x86_64/gcc"
+        build = "linux/v1.2/v1.2/a/b/x86_64/gcc"
         (entry,) = self.entries(f"{build}/make/all.json")
         self.assertEqual(entry["command"], "make b+a")
         subject = self.read(f"{build}/make/all.json")["subject"]
@@ -887,7 +957,7 @@ class RecordTest(unittest.TestCase):
         (self.tree / "configure").write_text("#!/bin/sh\nexit 1\n")
         command = "--command=configure --target-list=x86_64-softmmu"
         said = self.file(options=("--project=qemu", command), CC="clang", LLVM="1")
-        configure = "qemu/v1.2/configure.json"
+        configure = "qemu/v1.2/v1.2/configure.json"
         self.assertIn(f"record: {self.records / configure}\n", said)
         self.file(options=("--project=qemu", "--command=make"), LLVM="1")
         (entry,) = self.entries(configure)
@@ -896,13 +966,13 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(entry["env"], {"CC": "clang"})
         subject = {"project": "qemu", "commit": self.commit}
         self.assertEqual(self.read(configure)["subject"], subject)
-        (entry,) = self.entries("qemu/v1.2/make/all.json")
+        (entry,) = self.entries("qemu/v1.2/v1.2/make/all.json")
         self.assertEqual(entry["env"], {})
         # The kernel's make reads a build, and its record under the commit
         # is refused.
         self.file(options=("--command=make",))
         problem = "lies under the commit, and commands.json has it under a build"
-        problems = [("linux/v1.2/make/all.json", problem)]
+        problems = [("linux/v1.2/v1.2/make/all.json", problem)]
         self.assertEqual(list(validate.check(self.records)), problems)
 
     def test_no_record_of_a_project_the_list_lacks(self) -> None:
@@ -912,7 +982,7 @@ class RecordTest(unittest.TestCase):
     def test_a_tool_given_follows_the_first(self) -> None:
         self.without = ("--config", "--configuration")
         self.make("--tool=gcc", "--tool=make", "--tool=clang", "--tool=gcc")
-        (entry,) = self.read("linux/v1.2/make/all.json")["entries"]
+        (entry,) = self.read("linux/v1.2/v1.2/make/all.json")["entries"]
         tools = [tool("make", "4.4.1"), tool("gcc", "14.2.0"), tool("clang", "19.1.7")]
         self.assertEqual(entry["tools"], tools)
 
@@ -924,7 +994,9 @@ class RecordTest(unittest.TestCase):
         self.make(**set_)
         self.without = ()
         self.make("--env=EXAMPLE", "--env=LLVM", **set_)
-        first, second = self.entries("linux/v1.2/tinyconfig/x86_64/clang/make/all.json")
+        first, second = self.entries(
+            "linux/v1.2/v1.2/tinyconfig/x86_64/clang/make/all.json"
+        )
         listed = {"LLVM": "1", "KCFLAGS": "-O1"}
         self.assertEqual(list(first["env"].items()), list(listed.items()))
         self.assertEqual(second["env"], first["env"] | {"EXAMPLE": "y"})

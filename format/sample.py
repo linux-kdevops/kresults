@@ -38,6 +38,7 @@ from record import (
     add_tree,
     build_under,
     built,
+    commit_under,
     configuration_of,
     digest_of,
     env_of,
@@ -102,7 +103,7 @@ def file_sample(args: argparse.Namespace) -> None:
     settings = config.read_bytes()
     subject, name = placed(None, commit, args.project)
     subject["build"] = names = built(config, settings, str(configuration_of(args)))
-    directory = args.records / args.project / name
+    directory = commit_under(args.records / args.project, name)
     build = build_under(directory, names)
     # A tool in the tree is named without its directory (README.md, "Tools").
     first = Path(args.command.partition(" ")[0]).name

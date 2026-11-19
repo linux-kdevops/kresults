@@ -48,7 +48,7 @@ from statistics import median
 from typing import TypeIs
 from urllib.parse import quote, unquote, urlsplit
 
-from record import ARCHES, COMPILERS, SERIES, unmoved
+from record import ARCHES, COMPILERS, YEAR, is_message, unmoved
 
 SCHEMA = 1
 # A record's first directory is the tool that ran; make's, the build, comes
@@ -934,7 +934,7 @@ class Tree:
 
     @property
     def parts(self) -> tuple[str, ...]:
-        """Its directories under the site, and but for NO_BUILD under the records."""
+        """Its directories under the site, which no day or release is part of."""
         build = (NO_BUILD_DIR,) if self.build == NO_BUILD else self.build.split("/")
         return (self.project, self.commit, *build)
 
@@ -1485,7 +1485,8 @@ def load_came(records: Path, commit: Path) -> Came:
         return Came(Unreadable(file.relative_to(records).as_posix(), str(error)))
     if not series.message_id:
         return Came(series, cover)
-    own = f"{SERIES}/{series.message_id}"
+    # A series lies beside the commit it became, under one day.
+    own = series.message_id
     posted = inside(commit.parent, f"{own}/{SERIES_JSON}")
     shazam = inside(commit.parent, f"{own}/b4/shazam.json")
     # The letter the commit holds is the tree's own; one posted is of its time.
@@ -1503,15 +1504,20 @@ def commit_files(commit: Path) -> list[Path]:
 
 
 def load_tree(
-    records: Path, key: Key, history: Mapping[tuple[str, ...], Recorded], came: Came
+    records: Path,
+    directory: Path,
+    key: Key,
+    history: Mapping[tuple[str, ...], Recorded],
+    came: Came,
 ) -> Tree:
     """A build's records, its objects.json read into its series'.
 
-    Of NO_BUILD, the commit's records that lie under no build.
+    directory is the commit's. Of NO_BUILD, the commit's records that lie
+    under no build.
     """
     project, commit, build = key
     under = () if build == NO_BUILD else tuple(build.split("/"))
-    path = records.joinpath(project, commit, *under)
+    path = directory.joinpath(*under)
     entries: dict[str, Entry] = {}
     runs: dict[str, tuple[Record, ...]] = {}
     series = came.series
@@ -1545,15 +1551,29 @@ def projects(records: Path) -> list[Path]:
     return [path for path in subdirs(records) if not path.name.startswith(".")]
 
 
+def directories(project: Path) -> list[Path]:
+    """The directories of a project's commits and series, by name.
+
+    They lie under its days, YYYY/MM/DD, and its releases.
+    """
+    found: list[Path] = []
+    for top in subdirs(project):
+        homes = [top]
+        if YEAR.fullmatch(top.name):
+            homes = [day for month in subdirs(top) for day in subdirs(month)]
+        found += [path for home in homes for path in subdirs(home)]
+    return sorted(found, key=lambda path: path.name)
+
+
 def load(records: Path, history: Mapping[tuple[str, ...], Recorded]) -> list[Tree]:
     """Every commit's records, under no build first, then of each of its builds.
 
-    The directory of a project's series is no commit.
+    The directory of a series, its Message-ID, is no commit.
     """
     trees: list[Tree] = []
     for project in projects(records):
-        for commit in subdirs(project):
-            if commit.name == SERIES:
+        for commit in directories(project):
+            if is_message(commit.name):
                 continue
             builds = ["/".join(build) for build in builds_of(commit)]
             if commit_files(commit):
@@ -1562,7 +1582,9 @@ def load(records: Path, history: Mapping[tuple[str, ...], Recorded]) -> list[Tre
                 continue
             came = load_came(records, commit)
             trees.extend(
-                load_tree(records, (project.name, commit.name, build), history, came)
+                load_tree(
+                    records, commit, (project.name, commit.name, build), history, came
+                )
                 for build in builds
             )
     return trees
@@ -1623,8 +1645,11 @@ def load_unapplied(
     }
     found: list[Unapplied] = []
     for project in projects(records):
-        for directory in subdirs(project / SERIES):
-            if (project.name, directory.name) in named:
+        for directory in directories(project):
+            if (
+                not is_message(directory.name)
+                or (project.name, directory.name) in named
+            ):
                 continue
             for applier, key in APPLIERS:
                 file = inside(directory, f"{key}.json")
@@ -1689,11 +1714,14 @@ def tree_of(parts: Sequence[str]) -> tuple[str, ...] | None:
 
     A series is its project and Message-ID; a build its project, commit and
     build; the records of a commit under no build its project and commit.
+    The day or the release they lie under is no part of a page's address.
     """
-    match parts:
-        case [project, "series", *below]:
-            return (project, below[0]) if below[1:] else None
-        case [project, commit, *below] if below and below != [SERIES_JSON]:
+    project, *rest = parts
+    rest = rest[3:] if rest and YEAR.fullmatch(rest[0]) else rest[1:]
+    match rest:
+        case [name, *below] if below and is_message(name):
+            return (project, name)
+        case [commit, *below] if below and below != [SERIES_JSON]:
             end = build_end(below)
             if end is None:
                 return (project, commit) if below[-1].endswith(".json") else None

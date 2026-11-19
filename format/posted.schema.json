@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Posted",
-  "description": "A series as it was posted: what the message that starts it says of it, as PROJECT/series/MESSAGE-ID/series.json (format/README.md).",
+  "description": "A series as it was posted: what the message that starts it says of it, as PROJECT/YYYY/MM/DD/MESSAGE-ID/series.json (format/README.md).",
   "type": "object",
   "additionalProperties": false,
   "required": [

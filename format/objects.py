@@ -23,6 +23,7 @@ from record import (
     add_tree,
     build_under,
     built,
+    commit_under,
     configuration_of,
     exit_of,
     need,
@@ -72,7 +73,7 @@ def objects_of(args: argparse.Namespace) -> tuple[Path, Json]:
     need(config.is_file(), f"{config} does not exist")
     commit = whole("HEAD")
     need(commit, "the working directory is no Git work tree")
-    directory = args.records / args.project / named(commit, args.project)
+    directory = commit_under(args.records / args.project, named(commit, args.project))
     sources = sources_of(directory / "series.json")
     need((config.parent / ".vmlinux.o.cmd").is_file(), f"{config.parent} is not built")
     build = built(config, config.read_bytes(), str(configuration_of(args)))

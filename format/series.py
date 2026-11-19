@@ -7,8 +7,8 @@ Run at the top of the Git work tree that holds them:
 
 BASE.. ends at the tree's HEAD. FILE is the mbox of the thread the
 commits were posted as; one that is not there, or whose patches are not
-the commits, names none. Print the file written and exit 0, or why there
-is none and exit 1.
+the commits, names none. Print the directory moved, if any, and the file
+written and exit 0, or why there is none and exit 1.
 """
 
 import argparse
@@ -31,10 +31,14 @@ from record import (
     Json,
     NoRecordError,
     add_tree,
+    commit_under,
+    dated_in,
+    day_of,
     exit_of,
     need,
     parser_of,
     placed,
+    release_of,
     run,
     touch,
     whole,
@@ -137,21 +141,28 @@ def letter_of(message: EmailMessage) -> Json | None:
     return told_by(message, subject, prefixes[0])
 
 
-def told_by(message: EmailMessage, subject: str, prefixes: str) -> Json:
-    """Return what a message says of its series, as a cover letter names it."""
-    sender, sent = message["From"], message["Date"]
-    need(sender and sender.addresses, "the message it starts with names no author")
+def sent_of(message: EmailMessage) -> str:
+    """Return when a message was sent, in UTC, as series.json keeps a date."""
+    sent = message["Date"]
     need(sent and sent.datetime, "the message it starts with has no date")
     # A date without a zone is in UTC.
     when = sent.datetime
     when = (when if when.tzinfo else when.replace(tzinfo=UTC)).astimezone(UTC)
+    return when.strftime(DATE)
+
+
+def told_by(message: EmailMessage, subject: str, prefixes: str) -> Json:
+    """Return what a message says of its series, as a cover letter names it."""
+    sender = message["From"]
+    need(sender and sender.addresses, "the message it starts with names no author")
+    sent = sent_of(message)
     part = message.get_body(("plain",))
     body = "\n".join(part.get_content().splitlines()) if part else ""
     change = CHANGE_ID.search(body)
     end = END.search(body)
     name, address = sender.addresses[0].display_name, sender.addresses[0].addr_spec
     cover: Json = {"subject": subject, "author": f"{name} <{address}>".strip()}
-    cover |= {"date": when.strftime(DATE), "change_id": change[1] if change else ""}
+    cover |= {"date": sent, "change_id": change[1] if change else ""}
     cover |= {"revision": revision_of(prefixes)}
     return cover | {"text": body[: end.start() if end else None].strip("\n")}
 
@@ -179,14 +190,13 @@ def thread_of(file: Path) -> list[EmailMessage]:
         return [parser.parsebytes(box.get_bytes(key)) for key in box.iterkeys()]
 
 
-def write_posted(directory: Path, mbox: Path) -> None:
-    """Write a series' own series.json from the thread a tool fetched of it.
+def posted_in(mbox: Path, name: str) -> Json:
+    """Return a series' own series.json from the thread a tool fetched of it.
 
-    The directory is named for the Message-ID the tool took, and the
-    message of that name starts the series. A tool that failed left no
-    thread, or that of the series a tree held before, which names another.
+    The tool took the Message-ID name, and the message of that name starts
+    the series. A tool that failed left no thread, or that of the series a
+    tree held before, which names another.
     """
-    name = directory.name
     need(mbox.exists(), f"{mbox} does not exist")
     try:
         thread = thread_of(mbox)
@@ -197,7 +207,7 @@ def write_posted(directory: Path, mbox: Path) -> None:
     except (OSError, mailbox.Error, MessageError, LookupError, ValueError) as error:
         why = f"{mbox} cannot be read: {error}"
         raise NoRecordError(why) from error
-    write(directory / "series.json", posted, "series")
+    return posted
 
 
 def revision_of(prefixes: str) -> int:
@@ -234,14 +244,15 @@ def patches_of(root: EmailMessage, thread: Sequence[EmailMessage]) -> set[str]:
 
 def posted_as(
     file: Path | None, commits: Sequence[Json]
-) -> tuple[str, Json | None, list[str]]:
-    """Return the root of an mbox's thread: its Message-ID, letter and recipients.
+) -> tuple[str, Json | None, list[str], str]:
+    """Return the root of an mbox's thread.
 
-    A file that is not there holds no message, and a thread whose patches
-    are not the commits is of another series: a work tree keeps its mbox.
+    That is its Message-ID, letter, recipients and date. A file that is not
+    there holds no message, and a thread whose patches are not the commits
+    is of another series: a work tree keeps its mbox.
     """
     if file is None or not file.exists():
-        return "", None, []
+        return "", None, [], ""
     try:
         thread = thread_of(file)
         need(thread, f"{file} holds no message")
@@ -252,8 +263,9 @@ def posted_as(
         subjects = (" ".join(commit["subject"].split()) for commit in commits)
         if not all(subject in patches for subject in subjects):
             sys.stderr.write(f"no mbox: {file} is of another series, {name}\n")
-            return "", None, []
+            return "", None, [], ""
         cover = letter_of(root)
+        sent = sent_of(root)
         fields = [
             str(one) for header in ("To", "Cc") for one in root.get_all(header, [])
         ]
@@ -263,7 +275,7 @@ def posted_as(
         raise NoRecordError(why) from error
     message_id = name.removeprefix("<").removesuffix(">")
     need(MESSAGE.fullmatch(message_id), f"{name or file} is no Message-ID")
-    return message_id, cover, recipients
+    return message_id, cover, recipients, sent
 
 
 def lists_of(base: str, recipients: Sequence[str]) -> list[str]:
@@ -286,8 +298,14 @@ def books_of(files: Sequence[str], tip: str) -> list[str]:
     return sorted(index.split("/")[1] for index in found.splitlines())
 
 
-def series_of(range_: str, project: str, mbox: Path | None = None) -> tuple[str, Json]:
-    """Return the name of a range's tip and its series, or raise why it has none."""
+def series_of(
+    range_: str, project: str, mbox: Path | None = None
+) -> tuple[str, Json, str]:
+    """Return the name of a range's tip, its series and when it was posted.
+
+    A series that came from no message dates from its tip's commit. Raise
+    why a range has no series.
+    """
     given, dots, last = range_.partition("..")
     need(dots and given, f"{range_} is no BASE..TIP")
     need(run("git", "rev-parse", "--show-toplevel"), "this is no Git work tree")
@@ -301,8 +319,11 @@ def series_of(range_: str, project: str, mbox: Path | None = None) -> tuple[str,
         del commits[0]
     need(commits, f"{range_} holds no commit")
     # The letter the tree holds is its own, and one posted is of its time.
-    message_id, posted, recipients = posted_as(mbox, commits)
+    message_id, posted, recipients, sent = posted_as(mbox, commits)
     cover = cover or posted
+    if not message_id:
+        committed = run("git", "log", "-1", "--format=%ct", tip)
+        sent = datetime.fromtimestamp(int(committed), UTC).strftime(DATE)
     ref = last
     if last in ("", "HEAD"):
         # The branch HEAD is on, which is none when it is detached.
@@ -315,13 +336,37 @@ def series_of(range_: str, project: str, mbox: Path | None = None) -> tuple[str,
     series |= {"sources": [file for file in files if file.endswith((".c", ".h"))]}
     series |= {"docs": books_of(files, tip)}
     series |= {"added": changed(base, tip, "--no-renames", "--diff-filter=A")}
-    return named(tip, project), series | {"lists": lists_of(base, recipients)}
+    return named(tip, project), series | {"lists": lists_of(base, recipients)}, sent
 
 
 def write_series(args: argparse.Namespace) -> None:
-    """Write the series.json of --range, or raise why it has none."""
-    name, series = series_of(args.range, args.project, args.mbox)
-    write(args.records / args.project / name / "series.json", series, "series")
+    """Write the series.json of --range, or raise why it has none.
+
+    A series lies under the day it was posted, the day its Message-ID's
+    directory lies under where one was filed, and a commit with none over
+    its base under its release. Records filed of the tip before, as its own
+    base or on another day, move there with it.
+    """
+    name, series, sent = series_of(args.range, args.project, args.mbox)
+    project: Path = args.records / args.project
+    directory = project / release_of(name) / name
+    if series["commits"]:
+        message = series["message_id"]
+        posted = dated_in(project).get(message) if message else None
+        day = posted.parent if posted else project / day_of(sent)
+        directory = day / name
+    filed = commit_under(project, name)
+    if filed != directory and filed.is_dir():
+        need(not directory.exists(), f"{filed} and {directory} both hold {name}")
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        filed.rename(directory)
+        sys.stderr.write(f"moved: {filed} to {directory}\n")
+        # A day or a release that held only the tip goes with it.
+        for parent in filed.parents:
+            if parent == project or any(parent.iterdir()):
+                break
+            parent.rmdir()
+    write(directory / "series.json", series, "series")
     touch(args.records)
 
 

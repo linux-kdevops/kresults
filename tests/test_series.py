@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
+import record
 import series
 import validate
 
@@ -44,6 +45,20 @@ FILES = {
     "Documentation/loose/example.rst": "Example\n",
     "Documentation/top.rst": "Top\n",
 }
+# When each commit is committed, and the day in UTC a series of commits
+# from no message lies under.
+COMMITTED = "2026-09-29T23:30:00-02:00"
+BRANCH_DAY = "2026/09/30"
+# The day in UTC of the root message's Date.
+POSTED_DAY = "2026/08/25"
+INVOCATION = {
+    "producer": {"name": "example-ci", "version": "1.0"},
+    "origin": "lab-a",
+    "run": "run-1",
+    "started": "2026-09-30T01:31:00Z",
+    "seconds": 3,
+    "machine": {"arch": "x86_64", "cpu": "Example", "cpus": 4, "memory": 2**33},
+}
 
 
 class SeriesTest(unittest.TestCase):
@@ -62,6 +77,7 @@ class SeriesTest(unittest.TestCase):
             "GIT_CONFIG_GLOBAL": str(gitconfig),
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.root),
+            "GIT_COMMITTER_DATE": COMMITTED,
         }
         self.enterContext(mock.patch.dict(os.environ, environ, clear=True))
         self.tree.mkdir()
@@ -111,14 +127,20 @@ class SeriesTest(unittest.TestCase):
         return said.getvalue()
 
     def read(self, name: str) -> Json:
+        """Return the series.json of a commit, which lies under one day."""
         self.assertEqual(list(validate.check(self.records)), [])
-        return json.loads((self.records / "linux" / name / "series.json").read_bytes())
+        (file,) = self.records.glob(f"linux/*/*/*/{name}/series.json")
+        return json.loads(file.read_bytes())
+
+    def filed(self, day: str, name: str) -> Path:
+        """Return the series.json of a commit under a day."""
+        return self.records / "linux" / day / name / "series.json"
 
     def test_a_range_of_two_commits(self) -> None:
         self.git("switch", "--quiet", "--detach")
         said = self.write(f"--range=v1.2..{self.second}")
         name = f"v1.2-2-g{self.second[:12]}"
-        file = self.records / "linux" / name / "series.json"
+        file = self.filed(BRANCH_DAY, name)
         self.assertEqual(said, f"series: {file}\n")
         author = "User <user@example.org>"
         first = {"commit": self.first, "subject": "init: add files", "link": ""}
@@ -147,8 +169,8 @@ class SeriesTest(unittest.TestCase):
         self.git("update-ref", "refs/remotes/public/next", self.second)
         # A series.json that is there is replaced.
         name = f"v1.2-2-g{self.second[:12]}"
-        (self.records / "linux" / name).mkdir(parents=True)
-        (self.records / "linux" / name / "series.json").write_text("{}\n")
+        self.filed(BRANCH_DAY, name).parent.mkdir(parents=True)
+        self.filed(BRANCH_DAY, name).write_text("{}\n")
         before = self.records.stat().st_mtime_ns
         os.utime(self.records, ns=(before - 10**9, before - 10**9))
         self.write(f"--range={self.base}..")
@@ -157,6 +179,37 @@ class SeriesTest(unittest.TestCase):
         self.assertEqual(written["ref"], "example-fix")
         self.assertEqual(written["trees"], [{"remote": "public", "url": URL}])
         self.assertGreaterEqual(self.records.stat().st_mtime_ns, before)
+
+    def test_a_tip_filed_as_its_own_base_moves_to_its_day(self) -> None:
+        # A build of the tip was recorded before its series was written.
+        name = f"v1.2-2-g{self.second[:12]}"
+        filed = self.records / "linux" / "v1.2" / name
+        with contextlib.redirect_stderr(io.StringIO()):
+            record.write_base(filed, self.second, name)
+        tool = {"name": "checkpatch.pl", "version": "0.32", "build": "tree"}
+        checkpatch: Json = {"tools": [tool], "command": "scripts/checkpatch.pl"}
+        checkpatch |= {"env": {}, "status": "pass", "exit": 0}
+        checkpatch["invocations"] = [INVOCATION]
+        subject = {"project": "linux", "commit": self.second}
+        ran: Json = {"schema": 1, "subject": subject, "entries": [checkpatch]}
+        (filed / "checkpatch.pl.json").write_text(json.dumps(ran))
+        self.assertEqual(list(validate.check(self.records)), [])
+        said = self.write("--range=v1.2..")
+        moved = self.records / "linux" / BRANCH_DAY / name
+        wanted = f"moved: {filed} to {moved}\nseries: {moved / 'series.json'}\n"
+        self.assertEqual(said, wanted)
+        self.assertEqual(len(self.read(name)["commits"]), 2)
+        self.assertEqual(json.loads((moved / "checkpatch.pl.json").read_text()), ran)
+        # The release held only the tip, and goes with it.
+        self.assertEqual(list((self.records / "linux").iterdir()), [moved.parents[2]])
+
+    def test_a_series_lies_under_the_day_of_its_message(self) -> None:
+        # Its Message-ID was filed under the day its own fetch read.
+        name = f"v1.2-2-g{self.second[:12]}"
+        directory = self.records / "linux" / "2026" / "08" / "24" / POSTED
+        directory.mkdir(parents=True)
+        self.posted("[PATCH 0/2] A topic")
+        self.assertTrue(self.filed("2026/08/24", name).is_file())
 
     def empty(self, message: str) -> str:
         """Commit a message with no change, dated, and return the commit."""
@@ -276,6 +329,8 @@ class SeriesTest(unittest.TestCase):
         self.assertEqual(written["message_id"], POSTED)
         self.assertEqual(written["cover"], wanted)
         self.assertEqual(len(written["commits"]), 2)
+        name = f"v1.2-2-g{self.second[:12]}"
+        self.assertTrue(self.filed(POSTED_DAY, name).is_file())
 
     def test_a_series_names_the_lists_of_its_base(self) -> None:
         to = "A Maintainer <m@example.org>, Block <LINUX-block@example.org>"
@@ -354,7 +409,7 @@ class SeriesTest(unittest.TestCase):
 
     def test_an_mbox_of_another_series_is_not_used(self) -> None:
         name = f"v1.2-2-g{self.second[:12]}"
-        file = self.records / "linux" / name / "series.json"
+        file = self.filed(BRANCH_DAY, name)
         stale = f"no mbox: {self.root / 'cover.mbx'} is of another series, <{POSTED}>\n"
         mails = (
             self.mail("[PATCH 0/2] A topic", patches=("init: other", PATCHES[1])),
@@ -427,9 +482,13 @@ class SeriesTest(unittest.TestCase):
             "Tue, 01 Sep 2026 00:15:00 +0530": "2026-08-31T18:45:00Z",
             "Tue, 01 Sep 2026 06:30:00 -0000": "2026-09-01T06:30:00Z",
         }
+        name = f"v1.2-2-g{self.second[:12]}"
         for sent, wanted in dates.items():
             cover = self.posted("[PATCH 0/2] A topic", Date=sent)["cover"]
             self.assertEqual(cover["date"], wanted)
+            # A series posted again lies under the day of its new date.
+            day = wanted[:10].replace("-", "/")
+            self.assertTrue(self.filed(day, name).is_file())
 
     def test_a_body_without_trailers_ends_at_its_signature(self) -> None:
         body = f"\nA topic.\n---\nv2: more\n\n{STAT}\n\n-- \n2.51.0\n"
@@ -449,6 +508,8 @@ class SeriesTest(unittest.TestCase):
         written = self.read(f"v1.2-2-g{patch[:12]}")
         self.assertEqual(written["message_id"], POSTED)
         self.assertEqual(written["cover"]["subject"], "The tree's own")
+        # The message dates the series, whatever the letter's commit says.
+        self.assertTrue(self.filed(POSTED_DAY, f"v1.2-2-g{patch[:12]}").is_file())
 
     def test_an_mbox_that_names_no_series_is_refused(self) -> None:
         refused = {"Message-ID": "<a/b@example.org>"}

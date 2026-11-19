@@ -29,7 +29,7 @@
       "$ref": "#/definitions/sha"
     },
     "message_id": {
-      "description": "The Message-ID of the series' first message, without <>, whose records lie under PROJECT/series/MESSAGE-ID/; empty for a commit that came from no message",
+      "description": "The Message-ID of the series' first message, without <>, whose records lie under PROJECT/YYYY/MM/DD/MESSAGE-ID/, beside this commit's; empty for a commit that came from no message",
       "type": "string",
       "pattern": "^([^<>\\s/]+@[^<>\\s/]+)?$"
     },
@@ -64,7 +64,7 @@
       "$ref": "#/definitions/sha"
     },
     "base_name": {
-      "description": "The directory the base's records lie under",
+      "description": "The name of the directory the base's records lie under, under the release the name starts with",
       "type": "string",
       "minLength": 1
     },

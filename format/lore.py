@@ -14,9 +14,10 @@ A thread is a series when its first message, the one that answers no other
 of the maildir, posts a patch: its subject starts with a prefix that holds
 PATCH, as [PATCH v3 0/2] and [RFC PATCH] do. One whose prefix names a
 kernel version, as [PATCH 6.12 000/670], is for a stable tree and is left
-out. A series is filed under its Message-ID: series.json, what its first
-message says of it, and b4/mbox.json, whose tool is lorefetch. A series
-filed already is left, and one that lacks its series.json gets it.
+out. A series is filed under its Message-ID, under the day its first
+message is dated: series.json, what that message says of the series, and
+b4/mbox.json, whose tool is lorefetch. A series filed already is left,
+and one that lacks its series.json gets it.
 
 --lorefetch names the directory an install of lorefetch left, with
 version, the `git describe` of its source, and url, where that source can
@@ -40,11 +41,12 @@ from pathlib import Path
 
 from record import (
     MESSAGE,
-    SERIES,
     Json,
     NoRecordError,
     add_producer,
     add_tree,
+    dated_in,
+    day_of,
     exit_of,
     installed,
     machine,
@@ -68,6 +70,8 @@ ID = re.compile(r"<([^<>\s]+)>")
 STABLE = re.compile(r"\d+\.\d+(?:\.\d+)?(?:\.y)?")
 # The bytes a directory's name may take (README.md, "Where records go").
 LONGEST = 255
+# The files of a series filed: its fetch and what it was posted as.
+OWN = ("b4/mbox.json", "series.json")
 # Why a thread leaves no record, in the order told.
 NO_PATCH = "start with no patch"
 FOR_STABLE = "are for a stable tree"
@@ -198,20 +202,24 @@ def file_series(args: argparse.Namespace) -> None:
     reasons = (NO_PATCH, FOR_STABLE, NO_NAME, NO_SENDER, RECORDED)
     left: dict[str, int] = dict.fromkeys(reasons, 0)
     wrote = 0
+    project: Path = args.records / args.project
+    dated = dated_in(project)
     for thread in threads:
         name = thread[0].name
         # No path is made of a Message-ID before left_out passes it.
         if why := left_out(thread[0]):
             left[why] += 1
             continue
-        directory: Path = args.records / args.project / SERIES / name
-        filed, own = directory / "b4" / "mbox.json", directory / "series.json"
-        if filed.is_file() and own.is_file():
+        found = dated.get(name)
+        if found and all((found / file).is_file() for file in OWN):
             left[RECORDED] += 1
             continue
         if not (posted := posted_by(thread[0])):
             left[NO_SENDER] += 1
             continue
+        # A series lies under the day it was posted.
+        directory = found or project / day_of(posted["date"]) / name
+        filed, own = directory / "b4" / "mbox.json", directory / "series.json"
         write(own, posted, "series")
         wrote += 1
         # A series fetched before is fetched no second time.

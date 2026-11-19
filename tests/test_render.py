@@ -26,6 +26,7 @@ import render
 import series
 import test_validate
 import validate
+from record import release_of
 from render import Change
 
 FIXTURES = Path(__file__).resolve().parent
@@ -164,6 +165,21 @@ def put(path: Path, data: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = data if isinstance(data, str) else json.dumps(data)
     path.write_text(text, encoding="utf-8")
+
+
+# The day the tests' series were posted, which a series' Message-ID and the
+# commit it became lie under (format/README.md, "Where records go").
+DAY = ("2026", "11", "15")
+
+
+def dated(records: Path, project: str, name: str) -> Path:
+    """The directory of a series under DAY: its Message-ID, or its commit."""
+    return records.joinpath(project, *DAY, name)
+
+
+def released(records: Path, project: str, name: str) -> Path:
+    """The directory of a commit that lists no commits, under its release."""
+    return records.joinpath(project, release_of(name), name)
 
 
 class Positions(unittest.TestCase):
@@ -1140,14 +1156,17 @@ class ConfiguredSite(unittest.TestCase):
         self, base: str | None, series: str, *, record_configs: bool = False
     ) -> str:
         """A base v1 and a series on it, built as B with the given .config."""
-        trees = (("v1", base, "sha256:a"), ("v1-1-gx", series, "sha256:b"))
-        for name, config, digest in trees:
-            tree_dir = self.records.joinpath("p", name, B)
+        trees = (
+            (released(self.records, "p", "v1"), base, "sha256:a"),
+            (dated(self.records, "p", "v1-1-gx"), series, "sha256:b"),
+        )
+        for directory, config, digest in trees:
+            tree_dir = directory.joinpath(B)
             extra = {"config": digest} if record_configs else {}
             put(tree_dir.joinpath(*MAKE_ALL), record("pass", "", **extra))
             if config is not None:
                 put(tree_dir / "config", config)
-        put(self.records / "p" / "v1-1-gx" / "series.json", series_json(commit()))
+        put(dated(self.records, "p", "v1-1-gx") / "series.json", series_json(commit()))
         render.make_site(self.records, self.output)
         page = self.output.joinpath("p", "v1-1-gx", B, "index.html")
         return page.read_text(encoding="utf-8")
@@ -1205,11 +1224,11 @@ class B4Log(unittest.TestCase):
 
         Its b4/shazam.json printed log, if any.
         """
-        name = self.records / "p" / "v1-1-gx"
+        name = dated(self.records, "p", "v1-1-gx")
         put(name.joinpath(B, *MAKE_ALL), record())
         put(name / "series.json", series_json(commit(), message_id=applied))
         if log is not None:
-            shazam = self.records / "p" / "series" / "m@x" / "b4" / "shazam.json"
+            shazam = dated(self.records, "p", "m@x") / "b4" / "shazam.json"
             shazam.parent.mkdir(parents=True, exist_ok=True)
             try:
                 put(shazam, record(output=log.decode()))
@@ -1246,7 +1265,7 @@ class B4Log(unittest.TestCase):
 
     def test_not_utf8(self) -> None:
         self.assertIn(
-            "p/series/m@x/b4/shazam.json: not UTF-8", self.overview(b"\xff\n")
+            "p/2026/11/15/m@x/b4/shazam.json: not UTF-8", self.overview(b"\xff\n")
         )
 
 
@@ -1267,7 +1286,7 @@ def unapplied(
 ) -> None:
     """A series by its Message-ID whose record key is data, of that subject."""
     subject = {"project": "linux", "message_id": message_id}
-    series = records / "linux" / "series" / message_id
+    series = dated(records, "linux", message_id)
     put(series / f"{key}.json", {**data, "subject": subject})
 
 
@@ -1301,7 +1320,7 @@ def post(
     records: Path, message_id: str, posted: Mapping[str, object], project: str = "linux"
 ) -> None:
     """File what a series was posted as, under its Message-ID."""
-    file = records / project / "series" / message_id / "series.json"
+    file = dated(records, project, message_id) / "series.json"
     put(file, {**posted, "message_id": message_id})
 
 
@@ -1317,7 +1336,7 @@ class NotApplied(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.records = self.dir / "records"
         self.output = self.dir / "public"
-        self.b4 = self.records / "linux" / "series" / MESSAGE_ID / "b4"
+        self.b4 = dated(self.records, "linux", MESSAGE_ID) / "b4"
         command = f"b4 shazam {MESSAGE_ID}"
         shazam = record("fail", NOT_APPLIED, command=command, env={})
         unapplied(self.records, MESSAGE_ID, "b4/shazam", shazam)
@@ -1326,7 +1345,7 @@ class NotApplied(unittest.TestCase):
         long = "".join(f"line {n}\n" for n in range(render.CUT + 1))
         local = record("fail", long, command="b4 shazam -m xfs.mbx", env={})
         unapplied(self.records, MBOX_ID, "b4/shazam", local)
-        put(self.records.joinpath("linux", "v1", B, *MAKE_ALL), record())
+        put(released(self.records, "linux", "v1").joinpath(B, *MAKE_ALL), record())
 
     def page(self, *parts: str) -> str:
         render.make_site(self.records, self.output)
@@ -1410,7 +1429,7 @@ class NotApplied(unittest.TestCase):
         self.assertNotIn(MESSAGE_ID, self.page())
 
     def test_named_by_a_commit(self) -> None:
-        name = self.records / "linux" / "v1-1-gx"
+        name = dated(self.records, "linux", "v1-1-gx")
         put(name.joinpath(B, *MAKE_ALL), record())
         put(name / "series.json", series_json(commit(), message_id=MESSAGE_ID))
         trees = render.load(self.records, {})
@@ -1517,7 +1536,8 @@ class NotApplied(unittest.TestCase):
     def test_unreadable(self) -> None:
         put(self.b4 / "shazam.json", "{")
         page = self.page("linux", MESSAGE_ID)
-        self.assertIn(f"linux/series/{MESSAGE_ID}/b4/shazam.json: not JSON", page)
+        where = f"linux/2026/11/15/{MESSAGE_ID}/b4/shazam.json"
+        self.assertIn(f"{where}: not JSON", page)
         self.assertIn('<span class="badge warn">unreadable record</span>', self.page())
 
     def test_error(self) -> None:
@@ -1875,10 +1895,10 @@ class CoverLetter(unittest.TestCase):
                 self.subTest(field=field),
                 tempfile.TemporaryDirectory() as records,
             ):
-                file = Path(records, "linux", "series", "m@x", "series.json")
+                file = dated(Path(records), "linux", "m@x") / "series.json"
                 put(file, fixture("m@x") | {field: value})
                 cover = render.load_cover(Path(records), file)
-                path = "linux/series/m@x/series.json"
+                path = "linux/2026/11/15/m@x/series.json"
                 self.assertEqual(cover, render.Unreadable(path, reason))
 
     def test_thread_url(self) -> None:
@@ -2077,11 +2097,11 @@ class SeriesPage(unittest.TestCase):
         fields go into the series' series.json.
         """
         producer = kdevops_ng(revision) if revision else PRODUCER
-        base = self.records.joinpath("linux", "v1", B1)
+        base = released(self.records, "linux", "v1").joinpath(B1)
         put(base.joinpath(*MAKE_ALL), record(producer=producer))
         put(base / "sparse" / "x.json", record("fail", "w\n", producer=producer))
         patch = commit("nvme: x", link=link or "")
-        series = self.records / "linux" / "v1-1-gabc"
+        series = dated(self.records, "linux", "v1-1-gabc")
         for build in (B1, B2):
             put(series.joinpath(build, *MAKE_ALL), record(producer=producer))
             put(series / build / "sparse" / "x.json", record("fail", "w\nnew\n"))
@@ -2092,7 +2112,8 @@ class SeriesPage(unittest.TestCase):
         if cover:
             post(self.records, THREAD, fixture(THREAD))
         put(
-            self.records / "linux" / "v2" / "series.json", series_json(commit("lonely"))
+            dated(self.records, "linux", "v2") / "series.json",
+            series_json(commit("lonely")),
         )
         render.make_site(self.records, self.output)
 
@@ -2245,19 +2266,19 @@ class SeriesPage(unittest.TestCase):
         self.assertNotIn("series output", alone)
 
     def test_differing_first(self) -> None:
-        base = self.records.joinpath("p", "v1", B)
-        series = self.records.joinpath("p", "v1-1-gx", B)
+        base = released(self.records, "p", "v1").joinpath(B)
+        series = dated(self.records, "p", "v1-1-gx").joinpath(B)
         for tree_dir, extra in ((base, ""), (series, "z\n")):
             put(tree_dir / "sparse" / "a.json", record("pass", "same\n"))
             put(tree_dir / "sparse" / "b.json", record("fail", "y\n" + extra))
-        put(self.records / "p" / "v1-1-gx" / "series.json", series_json(commit()))
+        put(dated(self.records, "p", "v1-1-gx") / "series.json", series_json(commit()))
         render.make_site(self.records, self.output)
         page = self.page("p", "v1-1-gx", *B.split("/"))
         self.assertLess(page.index('id="r-sparse-b"'), page.index('id="r-sparse-a"'))
 
     def test_own_records_and_others(self) -> None:
-        base = self.records.joinpath("p", "v1", B)
-        series = self.records.joinpath("p", "v1-1-gx", B)
+        base = released(self.records, "p", "v1").joinpath(B)
+        series = dated(self.records, "p", "v1-1-gx").joinpath(B)
         put(base / "clang" / "a.o.json", record(file="a.o"))
         put(base / "clang" / "other.o.json", record("fail", "other\n", file="other.o"))
         put(series / "clang" / "a.o.json", record(file="a.o"))
@@ -2327,8 +2348,8 @@ class SeriesPage(unittest.TestCase):
             for targets, status, day in runs
         ]
         configure = {**record(), "entries": entries}
-        put(self.records / "qemu" / "v2" / "configure.json", configure)
-        put(self.records / "p" / "v2" / "checkpatch.pl.json", record())
+        put(released(self.records, "qemu", "v2") / "configure.json", configure)
+        put(released(self.records, "p", "v2") / "checkpatch.pl.json", record())
         render.make_site(self.records, self.output)
         page = self.page("qemu", "v2", render.NO_BUILD_DIR)
         self.assertIn("<title>v2 x86_64-softmmu", page)
@@ -2339,7 +2360,7 @@ class SeriesPage(unittest.TestCase):
         self.assertIn(">x86_64-softmmu</a>", self.root("qemu-bases.html"))
         self.assertNotIn("no build", page)
         entries[0] |= {"status": "fail", "exit": 1}
-        put(self.records / "qemu" / "v2" / "configure.json", configure)
+        put(released(self.records, "qemu", "v2") / "configure.json", configure)
         kernel, qemu = sorted(render.load(self.records, {}), key=lambda t: t.project)
         self.assertEqual((qemu.named, qemu.build), ("x86_64-softmm", render.NO_BUILD))
         self.assertEqual(qemu.parts[2:], (render.NO_BUILD_DIR,))
@@ -2581,7 +2602,7 @@ class Layout(unittest.TestCase):
         self.records = self.dir / "records"
 
     def test_builds(self) -> None:
-        commit_dir = self.records / "linux" / "v7.3-2-g1da4e6e1d71d"
+        commit_dir = released(self.records, "linux", "v7.3-2-g1da4e6e1d71d")
         for build in (
             "tinyconfig/x86_64/clang",
             "block-layer/nvm-express-driver/x86_64/clang",
@@ -2591,7 +2612,7 @@ class Layout(unittest.TestCase):
             put(commit_dir.joinpath(build, *MAKE_ALL), record())
         put(commit_dir / "notes" / "x.json", record())
         put(commit_dir / "x86_64" / "clang" / "make" / "all.json", record())
-        in_series = self.records / "linux" / "series" / "m@x"
+        in_series = dated(self.records, "linux", "m@x")
         put(in_series / "x86_64" / "clang" / "b4.json", record())
         self.assertEqual(
             render.builds_of(commit_dir),
@@ -2638,7 +2659,7 @@ class Layout(unittest.TestCase):
         )
 
     def test_record_keys(self) -> None:
-        commit_dir = self.records.joinpath("linux", "v1")
+        commit_dir = released(self.records, "linux", "v1")
         build = commit_dir / B
         for key in (
             "make/all",
@@ -2676,8 +2697,8 @@ class Layout(unittest.TestCase):
         def at(hour: int) -> str:
             return f"2026-11-10T{hour:02}:00:00Z"
 
-        base = self.records.joinpath("linux", "v1", B)
-        series = self.records.joinpath("linux", "s", B)
+        base = released(self.records, "linux", "v1").joinpath(B)
+        series = dated(self.records, "linux", "s").joinpath(B)
         put(series.parent.parent.parent / "series.json", series_json(commit()))
         # Run again after every other tool: its first invocation places it.
         again = [invocation(started=at(9)), invocation(started=at(20))]
@@ -2699,18 +2720,52 @@ class Layout(unittest.TestCase):
                 re.findall(r"<h2>([^<]+)</h2>(?:<p[^>]*>[^<]*</p>)?<div>", page), order
             )
 
+    def test_a_series_on_its_day_against_its_base_in_its_release(self) -> None:
+        base = released(self.records, "linux", "v7.4-rc2-470-g7e1392a42ea2")
+        tip = dated(self.records, "linux", "v7.4-rc2-472-gc05380122469")
+        self.assertEqual(base.parent.name, "v7.4")
+        put(base.joinpath(B, *MAKE_ALL), record("fail", "old\n"))
+        put(tip.joinpath(B, *MAKE_ALL), record("fail", "old\nnew\n"))
+        came = series_json(commit(), message_id="m@x", base_name=base.name)
+        put(tip / "series.json", came)
+        sent = "Sun, 15 Nov 2026 02:15:37 +0000"
+        post(self.records, "m@x", letter("[PATCH 0/1] topic", sent))
+        output = self.dir / "public"
+        render.make_site(self.records, output)
+        # The pages keep the addresses of a project's commits, with no day or
+        # release in them.
+        page = output.joinpath("linux", tip.name, B, "index.html").read_text()
+        self.assertIn("fails on both, +1 \u22120", page)
+        self.assertIn(f'href="../../../../../linux/{base.name}/{B}/index.html', page)
+        overview = output.joinpath("linux", tip.name, "index.html").read_text()
+        self.assertIn("<h1>[PATCH 0/1] topic</h1>", overview)
+        self.assertTrue(output.joinpath("linux", base.name, B, "index.html").is_file())
+        self.assertFalse(output.joinpath("linux", "v7.4").exists())
+        self.assertFalse(output.joinpath("linux", "2026").exists())
+
     def test_history(self) -> None:
+        series = ("linux", "v1-1-gx")
         for path, key in (
-            ("linux/v1/b/x86_64/clang/make/all.json", ("linux", "v1", *B.split("/"))),
-            ("linux/series/m@x/b4/shazam.json", ("linux", "m@x")),
-            ("linux/series/m@x/series.json", ("linux", "m@x")),
-            ("linux/series/README", None),
-            ("linux/v1/series.json", None),
-            ("linux/v1/b/x86_64/clang", None),
-            ("linux/v1/checkpatch.pl.json", ("linux", "v1")),
-            ("linux/v1/make/htmldocs/block.json", ("linux", "v1")),
-            ("linux/v1/b/x86/gcc/config", ("linux", "v1", "b", "x86", "gcc")),
-            ("linux/v1/notes", None),
+            (
+                "linux/v1/v1/b/x86_64/clang/make/all.json",
+                ("linux", "v1", *B.split("/")),
+            ),
+            ("linux/2026/11/15/m@x/b4/shazam.json", ("linux", "m@x")),
+            ("linux/2026/11/15/m@x/series.json", ("linux", "m@x")),
+            ("linux/2026/11/15/README", None),
+            ("linux/2026/11/15/m@x", None),
+            ("linux/v1/v1/series.json", None),
+            ("linux/v1/v1/b/x86_64/clang", None),
+            ("linux/v1/v1/checkpatch.pl.json", ("linux", "v1")),
+            ("linux/v1/v1/make/htmldocs/block.json", ("linux", "v1")),
+            ("linux/v1/v1/b/x86/gcc/config", ("linux", "v1", "b", "x86", "gcc")),
+            ("linux/v1/v1/notes", None),
+            ("linux/2026/11/15/v1-1-gx/series.json", None),
+            ("linux/2026/11/15/v1-1-gx/checkpatch.pl.json", series),
+            (f"linux/2026/11/15/v1-1-gx/{B}/config", (*series, *B.split("/"))),
+            ("linux/untagged/0123456789ab/a.json", ("linux", "0123456789ab")),
+            ("linux", None),
+            ("", None),
         ):
             with self.subTest(path=path):
                 self.assertEqual(render.tree_of(path.split("/")), key)
@@ -2721,9 +2776,9 @@ def add_series(
 ) -> None:
     """A series name on v1 to lists, built as B, from <name>@x when it has a cover."""
     message_id = f"{name}@x" if cover is not None else ""
-    put(records.joinpath("linux", name, B, *MAKE_ALL), record())
+    put(dated(records, "linux", name).joinpath(B, *MAKE_ALL), record())
     put(
-        records / "linux" / name / "series.json",
+        dated(records, "linux", name) / "series.json",
         series_json(commit(name), message_id=message_id, lists=list(lists)),
     )
     if cover is not None:
@@ -2732,7 +2787,7 @@ def add_series(
 
 def base_build(records: Path) -> None:
     """The base v1, built as B."""
-    put(records.joinpath("linux", "v1", B, *MAKE_ALL), record())
+    put(released(records, "linux", "v1").joinpath(B, *MAKE_ALL), record())
 
 
 class Index(unittest.TestCase):
@@ -2872,17 +2927,17 @@ class Index(unittest.TestCase):
     def test_names_reserved(self) -> None:
         for name in sorted(render.RESERVED | {"index-2.html"}):
             with self.subTest(name=name):
-                put(self.records.joinpath(name, "v1", B, *MAKE_ALL), record())
+                put(released(self.records, name, "v1").joinpath(B, *MAKE_ALL), record())
                 with self.assertRaises(render.RenderError):
                     self.index()
                 shutil.rmtree(self.records / name)
         for name in ("index.html", render.REPORT):
             with self.subTest(build=name):
                 build = (name, "x86_64", "clang", *MAKE_ALL)
-                put(self.records.joinpath("linux", "v1", *build), record())
+                put(released(self.records, "linux", "v1").joinpath(*build), record())
                 with self.assertRaisesRegex(render.RenderError, name):
                     self.index()
-                shutil.rmtree(self.records / "linux" / "v1" / name)
+                shutil.rmtree(released(self.records, "linux", "v1") / name)
 
     def test_layout_shared(self) -> None:
         add_series(self.records, "s", letter("s" * 200, None))
@@ -3060,12 +3115,15 @@ class Index(unittest.TestCase):
         self.assertNotIn(" onclick=", index)
 
     def test_stats(self) -> None:
-        put(self.records.joinpath("linux", "v1", B, "sparse", "x.json"), record())
+        base = released(self.records, "linux", "v1")
+        put(base.joinpath(B, "sparse", "x.json"), record())
         dates = ("Mon, 2 Mar 2026 10:00:00 +0000", "Fri, 13 Mar 2026 23:30:00 -0200")
         for name, date in (("s1", dates[0]), ("s2", dates[1]), ("s3", None)):
             add_series(self.records, name, letter(name, date))
         for name, data in (("s1", record("fail")), ("s2", record()), ("s3", "{")):
-            put(self.records.joinpath("linux", name, B, "sparse", "x.json"), data)
+            put(
+                dated(self.records, "linux", name).joinpath(B, "sparse", "x.json"), data
+            )
         unapplied(self.records, "m@x", "b4/shazam", record("fail"))
         post(self.records, "m@x", letter("b4", "Tue, 3 Mar 2026 11:00:00 +0000"))
         stats = self.index("stats.html")
@@ -3184,7 +3242,7 @@ class Machines(unittest.TestCase):
 
     def series(self, name: str, day: int, host: Mapping[str, object]) -> None:
         add_series(self.records, name, letter(name, f"{day} Mar 2026 10:00:00 +0000"))
-        build = self.records.joinpath("linux", name, B)
+        build = dated(self.records, "linux", name).joinpath(B)
         for file, seconds in (("make/all.json", 600 * day), ("sparse/x.json", 1)):
             put(build / file, record(seconds=seconds, machine=host))
 
@@ -3460,9 +3518,9 @@ class Versions(unittest.TestCase):
         # An applied series keeps its letter's subject without the prefix.
         kept = {"subject": subject, "author": "A <a@x>", "date": "2026-03-16T10:00:00Z"}
         kept |= {"change_id": "", "revision": 3, "text": ""}
-        put(self.records.joinpath("linux", "s3", B, *MAKE_ALL), record())
+        put(dated(self.records, "linux", "s3").joinpath(B, *MAKE_ALL), record())
         put(
-            self.records / "linux" / "s3" / "series.json",
+            dated(self.records, "linux", "s3") / "series.json",
             series_json(commit("s3"), message_id="s3@x", cover=kept),
         )
         badge = r'class="lineage-badge(?: current)?"[^>]*>([^<]+)<'
@@ -3558,8 +3616,8 @@ class Projects(unittest.TestCase):
         base_build(self.records)
         add_series(self.records, "s", None)
         unapplied(self.records, "m@x", "b4/shazam", record("fail"))
-        put(self.records / "qemu" / "v11.1.0" / "configure.json", record())
-        put(self.records / "other" / "v2" / "make" / "all.json", record())
+        put(released(self.records, "qemu", "v11.1.0") / "configure.json", record())
+        put(released(self.records, "other", "v2") / "make" / "all.json", record())
         render.make_site(self.records, self.output)
         pages = {"index.html": 2, "bases.html": 1, "search.html": 3}
         row = re.compile(r'<a href="\./([^/"]+)/[^"]*" class="(?:mono )?row-link">')
@@ -3606,8 +3664,8 @@ class Projects(unittest.TestCase):
         self.assertIn("(sought && !base)", render.SEARCH)
 
     def test_default_is_the_first_without_linux(self) -> None:
-        put(self.records / "qemu" / "v11.1.0" / "configure.json", record())
-        put(self.records / "other" / "v2" / "make" / "all.json", record())
+        put(released(self.records, "qemu", "v11.1.0") / "configure.json", record())
+        put(released(self.records, "other", "v2") / "make" / "all.json", record())
         render.make_site(self.records, self.output)
         self.assertIn(
             '<option value="./index.html" selected>other</option>'
@@ -3617,7 +3675,7 @@ class Projects(unittest.TestCase):
         self.assertFalse((self.output / "other-index.html").exists())
 
     def test_no_series_links_bases(self) -> None:
-        put(self.records / "qemu" / "v11.1.0" / "configure.json", record())
+        put(released(self.records, "qemu", "v11.1.0") / "configure.json", record())
         base_build(self.records)
         add_series(self.records, "s", None)
         render.make_site(self.records, self.output)
@@ -3631,8 +3689,9 @@ class Projects(unittest.TestCase):
         self.assertNotIn("No series yet.", self.read("index.html"))
 
     def test_project_named_as_a_listing(self) -> None:
-        put(self.records / "qemu" / "v1" / "configure.json", record())
-        put(self.records / "qemu-bases.html" / "v1" / "configure.json", record())
+        put(released(self.records, "qemu", "v1") / "configure.json", record())
+        listing = released(self.records, "qemu-bases.html", "v1")
+        put(listing / "configure.json", record())
         with self.assertRaisesRegex(render.RenderError, "bases.html"):
             render.make_site(self.records, self.output)
 
@@ -3643,7 +3702,7 @@ class Site(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.records = self.dir / "records"
         self.output = self.dir / "public"
-        self.build = self.records.joinpath("p", "c", B)
+        self.build = released(self.records, "p", "c").joinpath(B)
 
     def make(self) -> None:
         render.make_site(self.records, self.output)
@@ -3654,8 +3713,10 @@ class Site(unittest.TestCase):
 
     def test_injection(self) -> None:
         project = self.records / "javascript:alert(1)"
-        base = project.joinpath("<x>base", "<x>", "x86_64", "clang")
-        series = project.joinpath("<x>series", "<x>", "x86_64", "clang")
+        base = released(self.records, project.name, "<x>base")
+        base = base.joinpath("<x>", "x86_64", "clang")
+        tip = dated(self.records, project.name, "<x>series")
+        series = tip.joinpath("<x>", "x86_64", "clang")
         x = "<x>\"'&"
         bad = {"command": x, "env": {"X": x}, "producer": {"name": x, "version": x}}
         put(base.joinpath(*MAKE_ALL), record("fail", f"{x}\n", **bad))
@@ -3664,7 +3725,7 @@ class Site(unittest.TestCase):
         put(series / "sparse" / f"{x}.json", record("fail", x, **bad))
         patch = {"commit": x, "subject": x, "author": x, "link": "javascript:x"}
         put(
-            project / "<x>series" / "series.json",
+            tip / "series.json",
             series_json(
                 patch,
                 base=x,
@@ -3678,7 +3739,8 @@ class Site(unittest.TestCase):
         put(series / "config", x)
         hostile = letter(x, "Mon, 2 Mar 2026 10:00:00 +0000", x, x, x)
         post(self.records, "m@x", hostile, project.name)
-        put(project / "series" / "m@x" / "b4" / "shazam.json", record(output=x))
+        shazam = dated(self.records, project.name, "m@x") / "b4" / "shazam.json"
+        put(shazam, record(output=x))
         self.make()
         html = self.html()
         self.assertIn("&lt;x&gt;", html)
@@ -3697,18 +3759,21 @@ class Site(unittest.TestCase):
         (self.build / "c.json").write_bytes(b'{"output": "\xff"}')
         self.make()
         html = self.html()
-        self.assertIn(f"p/c/{B}/a.json: not JSON", html)
-        self.assertIn(f"p/c/{B}/c.json: not UTF-8 at byte 12", html)
-        self.assertIn(f"p/c/{B}/notes.json: no schema", html)
+        self.assertIn(f"p/untagged/c/{B}/a.json: not JSON", html)
+        self.assertIn(f"p/untagged/c/{B}/c.json: not UTF-8 at byte 12", html)
+        self.assertIn(f"p/untagged/c/{B}/notes.json: no schema", html)
         self.assertIn("3 unreadable", html)
         self.assertIn("\\udcff", html)
 
     def test_series_without_lists(self) -> None:
         put(self.build.joinpath(*MAKE_ALL), record())
-        put(self.records / "p" / "c" / "series.json", without(series_json(), "lists"))
+        put(
+            released(self.records, "p", "c") / "series.json",
+            without(series_json(), "lists"),
+        )
         self.make()
         html = self.html()
-        self.assertIn("p/c/series.json: no lists", html)
+        self.assertIn("p/untagged/c/series.json: no lists", html)
         self.assertIn('<span class="badge warn">unreadable</span>', html)
 
     def test_symlinks_skipped(self) -> None:
@@ -3718,15 +3783,16 @@ class Site(unittest.TestCase):
         (self.build / "config").symlink_to(outside)
         (self.build / "x.json").symlink_to(outside)
         (self.records / "q").symlink_to(self.records / "p")
-        other = self.records.joinpath("p", "d", "e", "x86_64")
+        other = released(self.records, "p", "d").joinpath("e", "x86_64")
         other.mkdir(parents=True)
         (other / "clang").symlink_to(self.build)
         message = self.dir / "message"
         put(message / "series.json", letter("outside", None) | {"message_id": "m@x"})
         put(message / "b4" / "shazam.json", record(output="outside"))
-        (self.records / "p" / "series").mkdir()
-        (self.records / "p" / "series" / "m@x").symlink_to(message)
-        series = self.records.joinpath("p", "s", B)
+        linked = dated(self.records, "p", "m@x")
+        linked.parent.mkdir(parents=True)
+        linked.symlink_to(message)
+        series = dated(self.records, "p", "s").joinpath(B)
         put(series.joinpath(*MAKE_ALL), record())
         put(
             series.parent.parent.parent / "series.json",
@@ -3763,9 +3829,12 @@ class Site(unittest.TestCase):
 
     def test_cut_beside_its_base(self) -> None:
         output = "".join(f"line {n}\n" for n in range(render.CUT + 1))
-        for name in ("v1", "v1-1-gx"):
-            put(self.records.joinpath("p", name, B, "big.json"), record("fail", output))
-        put(self.records / "p" / "v1-1-gx" / "series.json", series_json(commit()))
+        base, tip = released(self.records, "p", "v1"), dated(
+            self.records, "p", "v1-1-gx"
+        )
+        for directory in (base, tip):
+            put(directory.joinpath(B, "big.json"), record("fail", output))
+        put(tip / "series.json", series_json(commit()))
         self.make()
         page = self.output.joinpath("p", "v1-1-gx", B, "index.html").read_text()
         self.assertIn('href="./output/big.txt"', page)
@@ -3784,7 +3853,7 @@ class Site(unittest.TestCase):
         self.assertEqual([p.name for p in self.output.iterdir()], ["kept"])
         shutil.rmtree(self.output)
         for name in ("style.css", "search.js"):
-            put(self.records.joinpath(name, "c", B, *MAKE_ALL), record())
+            put(released(self.records, name, "c").joinpath(B, *MAKE_ALL), record())
             with self.assertRaisesRegex(render.RenderError, name):
                 self.make()
             self.assertFalse(self.output.exists())
@@ -3878,7 +3947,7 @@ class Git(unittest.TestCase):
         )
 
     def checkout(self, top: Path, records: Path) -> None:
-        put(records.joinpath("p", "c", B, *MAKE_ALL), record())
+        put(released(records, "p", "c").joinpath(B, *MAKE_ALL), record())
         self.git(top, "init", "--quiet")
         self.git(top, "add", ".")
         self.git(top, "commit", "--quiet", "--message", "run one")
@@ -3899,7 +3968,7 @@ class Git(unittest.TestCase):
 
     def test_unapplied_dated(self) -> None:
         records = self.dir / "records"
-        series = records / "p" / "series"
+        series = dated(records, "p", "a@x").parent
         put(series / "a@x" / "b4" / "shazam.json", record("fail"))
         put(series / "b@x" / "b4" / "shazam.json", record("fail"))
         self.checkout(records, records)
@@ -4426,6 +4495,8 @@ class Format(unittest.TestCase):
     # with changes not committed: a commit that came from no message.
     HOST = "tinyconfig/x86/gcc"
     DIRTY = "v1.2-dirty"
+    # The series' pages: its project and its commit, with no day.
+    COMMIT = "linux/" + test_validate.COMMIT.rpartition("/")[2]
 
     def setUp(self) -> None:
         root = Path(tempfile.mkdtemp())
@@ -4443,16 +4514,16 @@ class Format(unittest.TestCase):
         own = test_validate.series(test_validate.BASE, "")
         files = {
             **test_validate.good(),
-            f"linux/v1.2/{tiny}/make/all.json": test_validate.record(base, make),
-            f"linux/v1.2/{tiny}/sparse/init/main.o.json": test_validate.record(
+            f"linux/v1.2/v1.2/{tiny}/make/all.json": test_validate.record(base, make),
+            f"linux/v1.2/v1.2/{tiny}/sparse/init/main.o.json": test_validate.record(
                 {**base, "file": "init/main.o"}, sparse
             ),
-            f"linux/v1.2/{tiny}/config": "CONFIG_EXAMPLE=y\n",
-            f"linux/{self.DIRTY}/series.json": {**own, "base_name": self.DIRTY},
-            f"linux/{self.DIRTY}/{self.HOST}/make/all.json": test_validate.record(
+            f"linux/v1.2/v1.2/{tiny}/config": "CONFIG_EXAMPLE=y\n",
+            f"linux/v1.2/{self.DIRTY}/series.json": {**own, "base_name": self.DIRTY},
+            f"linux/v1.2/{self.DIRTY}/{self.HOST}/make/all.json": test_validate.record(
                 host, took
             ),
-            f"linux/{self.DIRTY}/{self.HOST}/config": "# Linux/x86 1.2.0\n",
+            f"linux/v1.2/{self.DIRTY}/{self.HOST}/config": "# Linux/x86 1.2.0\n",
         }
         for path, data in files.items():
             put(self.records / path, data)
@@ -4468,9 +4539,9 @@ class Format(unittest.TestCase):
             page.read_text(encoding="utf-8") for page in sorted(output.rglob("*.html"))
         )
         self.assertNotIn("unreadable", html)
-        commit_dir = output / test_validate.COMMIT
+        commit_dir = output / self.COMMIT
         tiny = test_validate.TINY
-        build = self.page(test_validate.COMMIT, tiny, "index.html")
+        build = self.page(self.COMMIT, tiny, "index.html")
         index = self.page("index.html")
         self.assertIn(
             f'<span class="suite">make {CHECK}</span> <span class="suite">sparse'
@@ -4498,7 +4569,7 @@ class Format(unittest.TestCase):
         self.assertFalse((output / "linux" / test_validate.APPLIED).exists())
 
     def test_records_under_the_commit(self) -> None:
-        under = self.page(test_validate.COMMIT, render.NO_BUILD_DIR, "index.html")
+        under = self.page(self.COMMIT, render.NO_BUILD_DIR, "index.html")
         for anchor in (
             "r-checkpatch.pl",
             "r-make-htmldocs-filesystems",
@@ -4508,12 +4579,12 @@ class Format(unittest.TestCase):
                 self.assertIn(f'<details id="{anchor}"', under)
         self.assertIn('<span class="badge none">series only</span>', under)
         self.assertNotIn("<dt>Configuration</dt>", under)
-        overview = self.page(test_validate.COMMIT, "index.html")
+        overview = self.page(self.COMMIT, "index.html")
         self.assertIn(
             f'/{render.NO_BUILD_DIR}/index.html" class="mono row-link">', overview
         )
         self.assertIn(">no build</a>", overview)
-        build = self.page(test_validate.COMMIT, test_validate.TINY, "index.html")
+        build = self.page(self.COMMIT, test_validate.TINY, "index.html")
         self.assertNotIn("checkpatch.pl", build)
 
     def test_resources_on_a_page(self) -> None:
@@ -4568,7 +4639,9 @@ class Format(unittest.TestCase):
     def test_commit_that_is_its_own_base(self) -> None:
         series = render.parse_series(
             json.loads(
-                (self.records / "linux" / self.DIRTY / "series.json").read_text()
+                (
+                    released(self.records, "linux", self.DIRTY) / "series.json"
+                ).read_text()
             )
         )
         self.assertEqual((series.base, series.commits), (series.commit, ()))
@@ -4579,7 +4652,7 @@ class Format(unittest.TestCase):
         overview = self.page("linux", self.DIRTY, "index.html")
         self.assertIn("Records of this commit, one row per build", overview)
         self.assertFalse((self.output / "linux" / self.DIRTY / render.REPORT).exists())
-        self.assertTrue((self.output / test_validate.COMMIT / render.REPORT).is_file())
+        self.assertTrue((self.output / self.COMMIT / render.REPORT).is_file())
 
 
 # When three series were posted, a day apart.
@@ -4599,9 +4672,11 @@ class Listing(unittest.TestCase):
         self.records = self.dir / "records"
         base_build(self.records)
         add_series(self.records, "built", letter("[PATCH 0/1] built", DATES[2]))
-        for name, status in (("v1", "pass"), ("built", "fail")):
-            sparse = self.records.joinpath("linux", name, B, "sparse", "x.json")
-            put(sparse, record(status))
+        for directory, status in (
+            (released(self.records, "linux", "v1"), "pass"),
+            (dated(self.records, "linux", "built"), "fail"),
+        ):
+            put(directory.joinpath(B, "sparse", "x.json"), record(status))
         add_series(self.records, "local", None)
         unapplied(self.records, "fetched@x", "b4/mbox", record(env={}))
         hostile = "[PATCH v2 0/3] a\x1b[31m\tred\u202e\x07 one\nSTATE"
@@ -4609,7 +4684,7 @@ class Listing(unittest.TestCase):
         unapplied(self.records, "refused@x", "b4/shazam", record("fail"))
         post(self.records, "refused@x", letter("[PATCH] refused", DATES[0]))
         unapplied(self.records, "bare@x", "b4/mbox", record("fail"))
-        put(self.records.joinpath("qemu", "v2", "configure.json"), record())
+        put(released(self.records, "qemu", "v2") / "configure.json", record())
 
     def run_list(self, *options: str, status: int = 0) -> tuple[str, str]:
         """Run render with --list, and return what it printed and what it said."""
@@ -4658,9 +4733,9 @@ class Listing(unittest.TestCase):
             self.assertTrue(line.isprintable(), line)
 
     def test_another_project(self) -> None:
-        put(self.records / "qemu" / "v2-1-gq" / "configure.json", record())
+        put(dated(self.records, "qemu", "v2-1-gq") / "configure.json", record())
         series = series_json(commit("q"), base_name="v2")
-        put(self.records / "qemu" / "v2-1-gq" / "series.json", series)
+        put(dated(self.records, "qemu", "v2-1-gq") / "series.json", series)
         printed, _ = self.run_list("--list", "--project", "qemu")
         self.assertEqual(printed.splitlines()[1:], ["1 record, 0 findings\t-\t1\t-\tq"])
         _, said = self.run_list("--list", "--project", "none", status=1)

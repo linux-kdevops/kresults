@@ -122,10 +122,14 @@ DESCRIBE = re.compile(r"(?<!\S)\S*-g[0-9a-f]{7,}(?:-dirty)?(?!\S)")
 # A Message-ID as the schema allows one (record.schema.json): a series
 # whose Message-ID holds a slash is not recorded.
 MESSAGE = re.compile(r"[^<>\s/]+@[^<>\s/]+")
-# The directory of a project that holds its series, each under its
-# Message-ID. No commit takes the name: git describe gives a tag that
-# starts with v and a digit, or a hash.
-SERIES = "series"
+# Where a project's commits and series lie (README.md, "Where records go"):
+# a day, YYYY/MM/DD, or a release, or UNTAGGED for a commit no tag precedes.
+YEAR = re.compile(r"\d{4}")
+UNTAGGED = "untagged"
+# The tag git describe starts a commit's name with, then the count and the
+# hash it adds after a tag, and -dirty.
+DESCRIBED = re.compile(r"(v\d.*?)(?:-\d+-g[0-9a-f]+)?(?:-dirty)?")
+CANDIDATE = re.compile(r"-rc\d+$")
 
 
 class NoRecordError(Exception):
@@ -318,6 +322,64 @@ def arguments_of(args: argparse.Namespace) -> str:
     return "".join(f" {shlex.quote(line)}" for line in lines if line)
 
 
+def release_of(name: str) -> str:
+    """Return the release a commit lies under, by its directory's name.
+
+    That is the tag git describe starts the name with, without an -rcN
+    suffix, and UNTAGGED for a name that is a hash alone.
+    """
+    found = DESCRIBED.fullmatch(name)
+    return CANDIDATE.sub("", found[1]) if found else UNTAGGED
+
+
+def is_message(name: str) -> bool:
+    """Return whether a directory under a day is a series' Message-ID.
+
+    A Message-ID holds an @ (MESSAGE), and no name of a commit does.
+    """
+    return "@" in name
+
+
+def day_of(when: str) -> str:
+    """Return the directory of the day of a time in UTC, as a file keeps one."""
+    return datetime.fromisoformat(when).astimezone(UTC).strftime("%Y/%m/%d")
+
+
+def dated_in(project: Path) -> dict[str, Path]:
+    """Return the directories a project's days hold, by name."""
+    days = sorted(project.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]"))
+    return {
+        path.name: path
+        for day in days
+        if day.is_dir()
+        for path in day.iterdir()
+        if path.is_dir()
+    }
+
+
+def commit_under(project: Path, name: str) -> Path:
+    """Return the directory of a commit's records, by its name.
+
+    A series lies under the day krecord series filed it under, and any
+    other commit under its release.
+    """
+    return dated_in(project).get(name) or project / release_of(name) / name
+
+
+def series_under(project: Path, name: str, posted: str | None) -> Path:
+    """Return the directory of a series' records, by its Message-ID.
+
+    It lies under the day it was posted, which a directory filed before
+    names, or else the date of the message it was posted as.
+    """
+    if found := dated_in(project).get(name):
+        return found
+    if posted is None:
+        why = f"no day holds {name}, and no mbox gives its date: file its mbox first"
+        raise NoRecordError(why)
+    return project / day_of(posted) / name
+
+
 def placed(
     checked: str | None,
     commit: str,
@@ -335,7 +397,7 @@ def placed(
     """
     describe = ("--tags", "--match", "v[0-9]*", "--abbrev=12", "--always")
     if message:
-        return {"project": project, "message_id": message}, f"{SERIES}/{message}"
+        return {"project": project, "message_id": message}, message
     if checked:
         tip = checked.partition("..")[2]
         subject: Json = {"project": project, "commit": tip, "range": checked}
@@ -697,7 +759,6 @@ def file_run(args: argparse.Namespace) -> None:
     worked = file_of(args)
     who = made_by(args, lab)
     subject, name = placed(checked, commit, args.project, worked, message_id_of(args))
-    directory = build = args.records / args.project / name
     entry = ran(
         args,
         named(args.command, configuration, checked, worked) + arguments_of(args),
@@ -705,6 +766,7 @@ def file_run(args: argparse.Namespace) -> None:
     )
     settings = config.read_bytes() if config else b""
     compiler = ""
+    names: Json = {}
     if config:
         subject["build"] = names = built(config, settings, str(configuration))
         compiler = names["compiler"]
@@ -712,7 +774,6 @@ def file_run(args: argparse.Namespace) -> None:
         named_too = any(one["name"] == compiler for one in entry["tools"])
         entry["tools"] += [] if named_too else [tool(compiler)]
         entry["config"] = digest_of(settings)
-        build = build_under(directory, names)
     status = int(environ.get("EXIT_STATUS", "0"))
     entry |= {"status": "fail" if status else "pass", "exit": status}
     if any(printed):
@@ -720,7 +781,16 @@ def file_run(args: argparse.Namespace) -> None:
     entry["invocations"] = [invocation(who, started)]
     # Without a name given, commands.json names the record of the command.
     given = named(args.output or "", configuration, checked, worked, compiler)
-    filed = build / (given or record_of(entry["command"], args.project))
+    filed_as = given or record_of(entry["command"], args.project)
+    project = args.records / args.project
+    posted = None
+    if "message_id" in subject:
+        posted = posted_from(args.mbox, name)
+        directory = series_under(project, name, posted["date"] if posted else None)
+    else:
+        directory = commit_under(project, name)
+    build = build_under(directory, names) if names else directory
+    filed = build / filed_as
     write(filed, merged(filed, subject, entry))
     if config:
         write(build / "config", settings)
@@ -728,12 +798,25 @@ def file_run(args: argparse.Namespace) -> None:
         # The series names the commit the record lies under, the range's
         # tip where one was checked, not the tree's HEAD.
         write_base(directory, subject["commit"], name)
-    elif args.mbox:
-        # Read only by a run that fetched a thread: run starts as every
-        # tool exits. The record stands whatever the thread holds.
-        posted = importlib.import_module("series").write_posted
-        exit_of(lambda: posted(directory, args.mbox), "series", fails=False)
+    elif posted:
+        write(directory / "series.json", posted, "series")
     touch(args.records)
+
+
+def posted_from(mbox: Path | None, name: str) -> Json | None:
+    """Return a series' own series.json from the thread a tool fetched of it.
+
+    None without --mbox, or with one that does not hold the series, and
+    then say why: a fetch that failed leaves none.
+    """
+    if mbox is None:
+        return None
+    # Read only by a run that fetched a thread: run starts as every tool
+    # exits.
+    posted_in = importlib.import_module("series").posted_in
+    found: list[Json] = []
+    exit_of(lambda: found.append(posted_in(mbox, name)), "series", fails=False)
+    return found[0] if found else None
 
 
 def parser_of(doc: str | None, name: str) -> argparse.ArgumentParser:
