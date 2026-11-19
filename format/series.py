@@ -7,7 +7,9 @@ Run at the top of the Git work tree that holds them:
 
 BASE.. ends at the tree's HEAD. FILE is the mbox of the thread the
 commits were posted as; one that is not there, or whose patches are not
-the commits, names none. Print the directory moved, if any, and the file
+the commits, names none. A TIP that is BASE names the base alone, with
+no FILE: its series.json is written again under its release, with the
+trees that hold it now. Print the directory moved, if any, and the file
 written and exit 0, or why there is none and exit 1.
 """
 
@@ -31,6 +33,7 @@ from record import (
     Json,
     NoRecordError,
     add_tree,
+    base_of,
     commit_under,
     day_of,
     exit_of,
@@ -41,6 +44,7 @@ from record import (
     run,
     series_under,
     touch,
+    trees_of,
     whole,
     write,
 )
@@ -63,20 +67,6 @@ DATE = "%Y-%m-%dT%H:%M:%SZ"
 def named(commit: str, project: str) -> str:
     """Return the directory krecord files a commit's records under."""
     return placed(f"..{commit}", commit, project)[1]
-
-
-def trees_of(commit: str) -> list[Json]:
-    """Return the public trees with a branch that holds a commit, as git lists them."""
-    form = "--format=%(refname:lstrip=2)"
-    held = run("git", "for-each-ref", "--contains", commit, form, "refs/remotes")
-    holders = {branch.partition("/")[0] for branch in held.splitlines()}
-    trees = [
-        {"remote": remote, "url": run("git", "remote", "get-url", remote)}
-        for remote in run("git", "remote").splitlines()
-        if remote in holders
-    ]
-    # A tree at a path or over SSH is not public.
-    return [tree for tree in trees if tree["url"].startswith(("http://", "https://"))]
 
 
 def commits_of(base: str, tip: str) -> list[Json]:
@@ -303,14 +293,19 @@ def series_of(
 ) -> tuple[str, Json, str]:
     """Return the name of a range's tip, its series and when it was posted.
 
-    A series that came from no message dates from its tip's commit. Raise
-    why a range has no series.
+    A series that came from no message dates from its tip's commit, and a
+    range whose tip is its base names the base, which no message posted.
+    Raise why a range has no series.
     """
     given, dots, last = range_.partition("..")
     need(dots and given, f"{range_} is no BASE..TIP")
     need(run("git", "rev-parse", "--show-toplevel"), "this is no Git work tree")
     base, tip = whole(given), whole(last or "HEAD")
     need(base and tip, f"{range_} names no commit")
+    if base == tip:
+        need(mbox is None, f"{range_} names a base, and --mbox the thread of a series")
+        name = named(base, project)
+        return name, base_of(base, name), ""
     ancestor = run("git", "merge-base", base, tip) == base
     need(ancestor, f"{given} is no ancestor of {last or 'HEAD'}")
     commits = commits_of(base, tip)
@@ -344,20 +339,23 @@ def write_series(args: argparse.Namespace) -> None:
 
     The tip lies in the directory of the series it came from, wherever that
     was filed, and else under the day it was posted. A tip that came from
-    no message lies under the day of its commit, and one with no commits
-    over its base under its release. Records filed of the tip before, as
-    its own base, under a day or in another series, move there with it.
+    no message lies under the day of its commit. Records filed of the tip
+    before, as its own base, under a day or in another series, move there
+    with it. A range whose tip is its base writes the base's series.json
+    again under its release, and refuses a tip filed in a series.
     """
     name, series, sent = series_of(args.range, args.project, args.mbox)
     project: Path = args.records / args.project
     directory = project / release_of(name) / name
+    filed = commit_under(project, name)
     if series["commits"]:
         message = series["message_id"]
         under = project / day_of(sent)
         if message:
             under = series_under(project, message, sent)
         directory = under / name
-    filed = commit_under(project, name)
+    else:
+        need(filed == directory, f"{filed} holds {name} as the tip of a series")
     if filed != directory and filed.is_dir():
         need(not directory.exists(), f"{filed} and {directory} both hold {name}")
         directory.parent.mkdir(parents=True, exist_ok=True)

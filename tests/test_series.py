@@ -575,9 +575,64 @@ class SeriesTest(unittest.TestCase):
     def test_a_base_that_is_no_ancestor_is_refused(self) -> None:
         said = self.write(f"--range={self.second}..v1.2", status=1)
         self.assertEqual(said, f"no series: {self.second} is no ancestor of v1.2\n")
-        self.assertIn("holds no commit", self.write("--range=HEAD..", status=1))
         self.assertIn("is no BASE..TIP", self.write("--range=HEAD", status=1))
         self.assertEqual(list(self.records.iterdir()), [])
+
+    def released(self, name: str) -> Json:
+        """Return the series.json of a base, under its release."""
+        self.assertEqual(list(validate.check(self.records)), [])
+        file = self.records / "linux" / "v1.2" / name / "series.json"
+        return json.loads(file.read_bytes())
+
+    def test_a_range_whose_tip_is_its_base_names_the_base(self) -> None:
+        # A run outside the tree filed the base, and named none of its trees.
+        filed = self.records / "linux" / "v1.2" / "v1.2"
+        plain = self.root / "plain"
+        plain.mkdir()
+        with contextlib.chdir(plain), contextlib.redirect_stderr(io.StringIO()):
+            record.write_base(filed, self.base, "v1.2")
+        self.assertEqual(self.released("v1.2")["base_trees"], [])
+        said = self.write("--range=v1.2..v1.2")
+        self.assertEqual(said, f"series: {filed / 'series.json'}\n")
+        public = [{"remote": "public", "url": URL}]
+        wanted = {
+            "schema": 1,
+            "commit": self.base,
+            "message_id": "",
+            "ref": "",
+            "trees": public,
+            "base": self.base,
+            "base_name": "v1.2",
+            "base_trees": public,
+            "commits": [],
+            "sources": [],
+            "docs": [],
+            "added": [],
+            "lists": [],
+        }
+        self.assertEqual(self.released("v1.2"), wanted)
+        # A commit filed nowhere lies under its release.
+        self.git("update-ref", "refs/remotes/public/next", self.second)
+        self.write("--range=HEAD..")
+        name = f"v1.2-2-g{self.second[:12]}"
+        self.assertEqual(self.released(name)["trees"], public)
+
+    def test_a_base_takes_no_mbox(self) -> None:
+        mail = self.mail("[PATCH 0/2] A topic")
+        said = self.write("--range=v1.2..v1.2", mail, status=1)
+        wanted = "v1.2..v1.2 names a base, and --mbox the thread of a series"
+        self.assertEqual(said, f"no series: {wanted}\n")
+        self.assertEqual(list(self.records.iterdir()), [])
+
+    def test_a_tip_filed_in_a_series_is_no_base(self) -> None:
+        self.write("--range=v1.2..")
+        name = f"v1.2-2-g{self.second[:12]}"
+        file = self.filed(BRANCH_DAY, name)
+        filed = file.read_bytes()
+        said = self.write(f"--range={self.second}..{self.second}", status=1)
+        wanted = f"{file.parent} holds {name} as the tip of a series"
+        self.assertEqual(said, f"no series: {wanted}\n")
+        self.assertEqual(file.read_bytes(), filed)
 
 
 if __name__ == "__main__":

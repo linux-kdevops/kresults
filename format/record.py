@@ -737,17 +737,40 @@ def recorded(filed: Path, subject: Json, entry: Json) -> bool:
     )
 
 
+def trees_of(commit: str) -> list[Json]:
+    """Return the public trees with a branch that holds a commit, as git lists them.
+
+    Outside a Git work tree, or where git fails, there are none.
+    """
+    form = "--format=%(refname:lstrip=2)"
+    held = run("git", "for-each-ref", "--contains", commit, form, "refs/remotes")
+    holders = {branch.partition("/")[0] for branch in held.splitlines()}
+    trees = [
+        {"remote": remote, "url": run("git", "remote", "get-url", remote)}
+        for remote in run("git", "remote").splitlines()
+        if remote in holders
+    ]
+    # A tree at a path or over SSH is not public.
+    return [tree for tree in trees if tree["url"].startswith(("http://", "https://"))]
+
+
+def base_of(commit: str, name: str) -> Json:
+    """Return the series.json of a commit that came from no message: its own base."""
+    trees = trees_of(commit)
+    series: Json = {"schema": 1, "commit": commit, "message_id": "", "ref": ""}
+    series |= {"trees": trees, "base": commit, "base_name": name, "base_trees": trees}
+    series |= {"commits": [], "sources": [], "docs": [], "added": [], "lists": []}
+    return series
+
+
 def write_base(directory: Path, commit: str, name: str) -> None:
     """Write the series.json of a commit's directory that holds none.
 
-    A commit that came from no message is its own base.
+    Run in the Git work tree that holds the commit, which names its trees.
     """
     if (directory / "series.json").exists():
         return
-    series = {"schema": 1, "commit": commit, "message_id": "", "ref": ""}
-    series |= {"trees": [], "base": commit, "base_name": name, "base_trees": []}
-    series |= {"commits": [], "sources": [], "docs": [], "added": [], "lists": []}
-    write(directory / "series.json", series)
+    write(directory / "series.json", base_of(commit, name))
 
 
 def built(config: Path, settings: bytes, configuration: str) -> Json:

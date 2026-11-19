@@ -23,6 +23,7 @@ import validate
 type Json = dict[str, Any]
 
 NAME = "example\\x2dbuild@x.service"
+URL = "https://git.example.org/linux.git"
 STARTED = 1767323045
 GCC = (
     "#\n"
@@ -304,6 +305,45 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(series["base_name"], "v1.2")
         self.assertEqual(series["commits"], [])
         self.assertEqual(series["lists"], [])
+
+    def remote(self, name: str, url: str, *, held: bool = True) -> None:
+        """Add a remote, with a branch that holds the commit when held."""
+        self.git("remote", "add", name, url)
+        if held:
+            self.git("update-ref", f"refs/remotes/{name}/main", self.commit)
+
+    def test_a_base_names_the_public_trees_that_hold_it(self) -> None:
+        self.remote("public", URL)
+        self.remote("mirror", "https://git.example.org/mirror.git", held=False)
+        self.remote("local", str(self.root / "bare"))
+        self.make()
+        series = self.read(f"{COMMIT}/series.json")
+        public = [{"remote": "public", "url": URL}]
+        self.assertEqual((series["trees"], series["base_trees"]), (public, public))
+        self.assertEqual(list(validate.check(self.records)), [])
+
+    def test_a_base_of_no_public_tree_names_none(self) -> None:
+        self.remote("local", str(self.root / "bare"))
+        self.remote("ssh", "git@git.example.org:linux.git")
+        self.make()
+        series = self.read(f"{COMMIT}/series.json")
+        self.assertEqual((series["trees"], series["base_trees"]), ([], []))
+
+    def test_a_base_where_git_fails_names_no_tree(self) -> None:
+        self.remote("public", URL)
+        plain = self.root / "plain"
+        plain.mkdir()
+        # Outside a work tree, and in one that lacks the commit.
+        for where, commit in ((plain, self.commit), (self.tree, 40 * "0")):
+            with (
+                self.subTest(where=where),
+                contextlib.chdir(where),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                shutil.rmtree(self.records, ignore_errors=True)
+                record.write_base(self.records / COMMIT, commit, "v1.2")
+                series = self.read(f"{COMMIT}/series.json")
+                self.assertEqual((series["trees"], series["base_trees"]), ([], []))
 
     def test_a_series_keeps_its_records_where_it_lies(self) -> None:
         # krecord series filed the commit under the day it came, in the

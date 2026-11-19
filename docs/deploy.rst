@@ -135,6 +135,15 @@ that of a patch of the thread, at the revision of its first message.
 ``krecord series`` exits 1 on a file it cannot read, or whose Message-ID holds a
 ``/``.
 
+A range whose tip is its base names the base alone. ``krecord series`` writes
+its ``series.json`` under its release, with the trees that hold the base now,
+and replaces the one ``krecord run`` left. It exits 1 with ``--mbox``, or for a
+commit filed as the tip of a series:
+
+.. code-block:: console
+
+   $ krecord series --range 7e1392a42ea2..7e1392a42ea2
+
 ``krecord objects`` writes what one build of a series compiles of it. Run it
 at the top of the tree once the build is done and ``krecord series`` has named
 the series, with the ``.config``:
