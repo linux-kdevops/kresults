@@ -4846,7 +4846,9 @@ def outputs_html(anchor: str, outputs: Sequence[tuple[str, str]], base: str) -> 
 
 def entry_head(key: str, entry: Entry | None, comparison: Comparison | None) -> str:
     head = [mono(key.partition("/")[2] or key)]
-    if isinstance(entry, Record):
+    # An UNSTABLE record has no verdict of its own (designs/site.md).
+    unstable = comparison is not None and comparison.change is Change.UNSTABLE
+    if isinstance(entry, Record) and not unstable:
         head.append(verdict(entry))
     if comparison is not None:
         head.append(badge(comparison.kind, comparison.label))

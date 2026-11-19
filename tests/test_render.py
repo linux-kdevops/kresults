@@ -659,6 +659,30 @@ class Unstable(unittest.TestCase):
             page.index('id="r-blktests-b"'), page.index('id="r-blktests-a"')
         )
 
+    def test_no_verdict(self) -> None:
+        # Each last run failed; the unstable one's runs disagree.
+        passes = ran(repeated("pass", 3, 1))
+        shown = {
+            "blktests/a": ran(repeated("pass", 3, 1), repeated("fail", 2, 2)),
+            "blktests/b": ran(repeated("fail", 2, 1)),
+        }
+        heads = {
+            key: render.entry_head(
+                key, render.representative(runs), self.compare(runs, passes)
+            )
+            for key, runs in shown.items()
+        }
+        self.assertEqual(
+            heads["blktests/a"],
+            '<span class="mono">a</span>'
+            '<span class="badge warn">unstable: series 3 pass, 2 fail; base 3 pass'
+            '</span><span class="muted" title="on AMD Ryzen 9, 32 CPUs, 128 GiB">'
+            "1 s</span>",
+        )
+        self.assertIn(
+            '<span class="badge fail">fail, exit 1</span>', heads["blktests/b"]
+        )
+
     def test_fixed_closed(self) -> None:
         # The side that failed printed a line the other's did not.
         passes, fails = ran(repeated("pass", 3, 1)), ran(repeated("fail", 2, 1))

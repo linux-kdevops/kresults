@@ -74,13 +74,13 @@ About is Octicons', under MIT.
   the two files' diff. One base had been configured from older fragments
   and was compared all the same.
 - A test whose runs on one kernel both passed and failed is unstable,
-  neither fixed nor introduced. Each side counts the invocations of
-  what the series' last entry ran, under the `.config` of the entry
-  compared, and a skip or an error is neither a pass nor a fail. Where
-  the base ran something else, the series' runs alone decide. One
-  blktests test passed 3 times and failed twice on a series, and passed
-  4 times and failed once on its base. Set last run against last run,
-  it read as fixed.
+  neither fixed nor introduced, and shows no verdict of its own. Each
+  side counts the invocations of what the series' last entry ran, under
+  the `.config` of the entry compared, and a skip or an error is neither
+  a pass nor a fail. Where the base ran something else, the series' runs
+  alone decide. One blktests test passed 3 times and failed twice on a
+  series, and passed 4 times and failed once on its base. Set last run
+  against last run, it read as fixed.
 - A record opens, and comes first, only where the series failed: a
   failure its base did not have, new lines in one it had, an error, or a
   failure with no base record. What is open is what to read first. A fix
