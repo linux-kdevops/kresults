@@ -882,6 +882,8 @@ class Cover:
     message_id: str
     # b4's change-id line of the body, or "" when it has none.
     change_id: str = ""
+    # Its vN, 1 without one.
+    revision: int = 1
     # The letter's text; "" of a series that starts with a patch.
     text: str = ""
     # How many patches the series was posted with; 0 of a commit's letter.
@@ -1347,6 +1349,7 @@ def cover_from(fields: Mapping[str, object]) -> Cover:
         date=format_datetime(when),
         message_id=want(fields, "message_id", str, "a string") if posted else "",
         change_id=want(fields, "change_id", str, "a string"),
+        revision=want(fields, "revision", int, "an integer"),
         text=want(fields, "text", str, "a string"),
         patches=want(fields, "patches", int, "an integer") if posted else 0,
     )
@@ -2735,9 +2738,8 @@ def findings_line(page: Page, *, dated: bool) -> str:
     return f"<div>{tree_link('', tree, tree.named)} {suite_findings(page)}{when}</div>"
 
 
-# The version in a subject's bracketed prefix, as [PATCH v3] or [PATCH RFC v2].
+# A subject's bracketed prefix, as [PATCH v3] or [PATCH RFC v2].
 PREFIX = re.compile(r"^(?:\s*\[[^\]]*\])+\s*")
-VERSION = re.compile(r"\bv(\d+)\b", re.IGNORECASE)
 RFC = re.compile(r"\bRFC\b", re.IGNORECASE)
 
 
@@ -2757,12 +2759,10 @@ class Marks:
     versions: tuple[Version, ...] = ()
 
 
-def version_of(subject: str) -> tuple[int, bool]:
-    """A subject's version, 1 when it names none, and whether it is an RFC."""
+def is_rfc(subject: str) -> bool:
+    """Whether a subject's prefix marks an RFC."""
     prefix = PREFIX.match(subject)
-    tags = prefix[0] if prefix else ""
-    found = VERSION.search(tags)
-    return (int(found[1]) if found else 1), RFC.search(tags) is not None
+    return prefix is not None and RFC.search(prefix[0]) is not None
 
 
 def version_label(number: int, *, rfc: bool) -> str:
@@ -2803,16 +2803,15 @@ def version_groups(
         ) -> tuple[int, tuple[bool, datetime], tuple[str, ...]]:
             parts, cover = member
             when = posted(cover)
-            return version_of(cover.subject)[0], (when is None, when or EPOCH), parts
+            return cover.revision, (when is None, when or EPOCH), parts
 
         versions: list[Version] = []
         last = 0
         for parts, cover in sorted(group, key=order):
-            number, rfc = version_of(cover.subject)
-            label = version_label(number, rfc=rfc)
-            if number == last:
+            label = version_label(cover.revision, rfc=is_rfc(cover.subject))
+            if cover.revision == last:
                 label += " resend"
-            last = number
+            last = cover.revision
             versions.append(Version(parts, label, f"{cover.subject} ({cover.date})"))
         for version in versions:
             found[version.parts] = tuple(versions)

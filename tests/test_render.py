@@ -3312,10 +3312,10 @@ class Versions(unittest.TestCase):
         return uncovered((self.output.joinpath(*parts)).read_text(encoding="utf-8"))
 
     def test_parse(self) -> None:
-        self.assertEqual(render.version_of("[PATCH v3 0/2] x"), (3, False))
-        self.assertEqual(render.version_of("[PATCH RFC v2] x"), (2, True))
-        self.assertEqual(render.version_of("[RFC PATCH] x"), (1, True))
-        self.assertEqual(render.version_of("x v2 y"), (1, False))
+        self.assertFalse(render.is_rfc("[PATCH v3 0/2] x"))
+        self.assertTrue(render.is_rfc("[PATCH RFC v2] x"))
+        self.assertTrue(render.is_rfc("[RFC PATCH] x"))
+        self.assertFalse(render.is_rfc("x RFC y"))
         self.assertEqual(render.version_label(1, rfc=True), "RFC")
         self.assertEqual(render.version_label(2, rfc=True), "RFC v2")
 
@@ -3400,6 +3400,35 @@ class Versions(unittest.TestCase):
         not_applied = self.read("linux", "m@x", "index.html")
         self.assertIn('class="lineage-badge current"', not_applied)
         self.assertNotIn("<dt>Versions</dt>", self.read("linux", "x", "index.html"))
+
+    def test_by_revision(self) -> None:
+        subject = "nvme-multipath: requeue work fixes"
+        for message_id, prefix, date in (
+            ("v1@x", "[PATCH]", "Mon, 2 Mar 2026 10:00:00 +0000"),
+            ("v2@x", "[PATCH v2 0/2]", "Mon, 9 Mar 2026 10:00:00 +0000"),
+        ):
+            unapplied(self.records, message_id, "b4/shazam", record("fail"))
+            post(self.records, message_id, letter(f"{prefix} {subject}", date))
+        # An applied series keeps its letter's subject without the prefix.
+        kept = {"subject": subject, "author": "A <a@x>", "date": "2026-03-16T10:00:00Z"}
+        kept |= {"change_id": "", "revision": 3, "text": ""}
+        put(self.records.joinpath("linux", "s3", B, *MAKE_ALL), record())
+        put(
+            self.records / "linux" / "s3" / "series.json",
+            series_json(commit("s3"), message_id="s3@x", cover=kept),
+        )
+        badge = r'class="lineage-badge(?: current)?"[^>]*>([^<]+)<'
+        self.render()
+        page = self.read("linux", "s3", "index.html")
+        self.assertEqual(re.findall(badge, page), ["v1", "v2", "v3"])
+        resent = letter(
+            f"[PATCH v2 RESEND 0/2] {subject}", "Tue, 10 Mar 2026 10:00:00 +0000"
+        )
+        unapplied(self.records, "v2b@x", "b4/shazam", record("fail"))
+        post(self.records, "v2b@x", resent)
+        self.render()
+        page = self.read("linux", "s3", "index.html")
+        self.assertEqual(re.findall(badge, page), ["v1", "v2", "v2 resend", "v3"])
 
 
 class ListFilter(unittest.TestCase):
