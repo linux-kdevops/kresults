@@ -244,17 +244,18 @@ index of ``--records`` stages. In the tree of records:
    <20261114-nvme-v1-0-0123456789ab@example.org>
 
    Applied as v7.4-rc2-472-gc05380122469 on v7.4-rc2-470-g7e1392a42ea2.
-   With the base v7.4-rc2-470-g7e1392a42ea2.
    $ krecord message --records . | git commit --signoff --file -
 
 The subject is the project and the series' directory under it, without
 the domain of the Message-ID, and at most 72 characters. With no series
 staged it names the commit's directory, as
-``linux: v7.4/v7.4-rc2-470-g7e1392a42ea2``. The message has no trailer:
-``--signoff`` adds the committer's. ``krecord message`` exits 1 with the
-reason when nothing is staged, when the paths staged span two series, or
-two commits and no series, or when one lies outside the days and
-releases of a project.
+``linux: v7.4/v7.4-rc2-470-g7e1392a42ea2``. The body gives what the paths
+do not: the subject the series was posted with, its Message-ID and the
+base each of its commits was applied on, or else the commit's base. The
+message has no trailer: ``--signoff`` adds the committer's.
+``krecord message`` exits 1 with the reason when nothing is staged, when
+the paths staged span two series, or two commits and no series, or when
+one lies outside the days and releases of a project.
 
 Checking records
 ================

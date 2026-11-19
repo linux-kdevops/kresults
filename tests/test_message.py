@@ -36,7 +36,6 @@ WHOLE = (
     f"<{MESSAGE_ID}>\n"
     "\n"
     "Applied as v7.4-rc2-472-gc05380122469 on v7.4-rc2-470-g7e1392a42ea2.\n"
-    "With the base v7.4-rc2-470-g7e1392a42ea2.\n"
 )
 
 
@@ -125,8 +124,7 @@ class MessageTest(unittest.TestCase):
         self.stage(records_of(SERIES, BASE))
         self.git("commit", "--quiet", "--message", "first")
         self.stage({f"{TIP}/b/x86_64/gcc/make/all.json": {"entries": [{}]}})
-        lines = WHOLE.splitlines(keepends=True)
-        self.assertEqual(self.message(), "".join(lines[:-1]))
+        self.assertEqual(self.message(), WHOLE)
 
     def test_a_series_applied_twice(self) -> None:
         again = f"{SERIES}/v7.5-rc1-2-g0123456789ab"
@@ -142,8 +140,7 @@ class MessageTest(unittest.TestCase):
 
     def test_a_series_beside_another_commit(self) -> None:
         self.stage(records_of(SERIES, BRANCH))
-        said = self.message().splitlines()
-        self.assertEqual(said[-1], "With v7.3-rc5-135-gc8c68c8ed043.")
+        self.assertEqual(self.message(), WHOLE)
 
     def test_one_commit(self) -> None:
         for directory, wanted in (
@@ -221,9 +218,9 @@ class MessageTest(unittest.TestCase):
                 self.assertEqual(self.message(1), f"no message: {why}\n")
 
     def test_a_tool_of_a_series_is_no_commit(self) -> None:
-        self.stage(records_of(f"{SERIES}/b4", f"{SERIES}/series.json", BRANCH))
-        said = self.message().splitlines()
-        self.assertEqual(said[-1], "With v7.3-rc5-135-gc8c68c8ed043.")
+        self.stage(records_of(f"{SERIES}/b4", f"{SERIES}/series.json"))
+        wanted = WHOLE.partition("\n\nApplied")[0]
+        self.assertEqual(self.message(), f"{wanted}\n")
 
     def test_no_work_tree(self) -> None:
         outside = self.records.parent / "outside"

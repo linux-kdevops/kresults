@@ -6,8 +6,9 @@
 A commit adds the records of one series, with any base or other commit
 staged beside it, or else of one commit. Its subject is the project and
 the directory of the series under it, without the domain of the
-Message-ID, or else of the commit. Its body gives the subject the series
-was posted with, its Message-ID and each commit staged. Exit 1 and say
+Message-ID, or else of the commit. Its body gives what the paths do not:
+the subject the series was posted with, its Message-ID and the base each
+of its commits was applied on, or else the commit's base. Exit 1 and say
 why when nothing is staged, when the paths staged span two series, or two
 commits and no series, or when one lies outside the days and releases of
 a project.
@@ -147,35 +148,23 @@ def commits_of(
     commits: Sequence[Directory],
     indexed: Callable[[str], dict[str, object]],
 ) -> list[str]:
-    """Return a line of each commit staged, those of the series first.
+    """Return a line of each commit of the series staged, with its base.
 
-    A commit of the series gives its base, and one beside it is named, a
-    base as one. The one commit staged with no series, which the subject
-    names, gives its base.
+    A base or another commit staged beside the series is left to its path.
+    The one commit staged with no series, which the subject names, gives
+    its base alone.
     """
-    bases: dict[Directory, str] = {}
+    lines: list[str] = []
     for commit in commits:
+        if series and commit.home != (*series.home, series.name):
+            continue
         came = indexed(f"{commit.path}/series.json")
         base = came.get("base_name")
-        if came.get("commits") and isinstance(base, str):
-            bases[commit] = base
-    own = (*series.home, series.name) if series else None
-    applied = [commit for commit in commits if commit.home == own]
-    lines = [
-        (
-            f"Applied as {commit.name} on {bases[commit]}."
-            if commit in bases
-            else f"Applied as {commit.name}."
-        )
-        for commit in applied
-    ]
-    for commit in (commit for commit in commits if commit not in applied):
-        if not series:
-            lines += [f"Its base is {bases[commit]}."] if commit in bases else []
-        elif commit.name in {bases.get(one) for one in applied}:
-            lines.append(f"With the base {commit.name}.")
-        else:
-            lines.append(f"With {commit.name}.")
+        on = f" on {base}" if came.get("commits") and isinstance(base, str) else ""
+        if series:
+            lines.append(f"Applied as {commit.name}{on}.")
+        elif on:
+            lines.append(f"Its base is {base}.")
     return lines
 
 
