@@ -248,7 +248,7 @@ index of ``--records`` stages. In the tree of records:
    $ krecord message --records . | git commit --signoff --file -
 
 The subject is the project and the series' directory under it, without
-the domain of the Message-ID, and at most 75 characters. With no series
+the domain of the Message-ID, and at most 72 characters. With no series
 staged it names the commit's directory, as
 ``linux: v7.4/v7.4-rc2-470-g7e1392a42ea2``. The message has no trailer:
 ``--signoff`` adds the committer's. ``krecord message`` exits 1 with the

@@ -26,9 +26,11 @@ TIP = f"{SERIES}/v7.4-rc2-472-gc05380122469"
 BASE = "linux/v7.4/v7.4-rc2-470-g7e1392a42ea2"
 BRANCH = "linux/2026/09/29/v7.3-rc5-135-gc8c68c8ed043"
 SUBJECT = "[PATCH v3 0/2] nvme-multipath: requeue work fixes"
+# The series' directory under its project, a character past message.WIDTH.
+NAMED = f"linux: 2026/11/15/{MESSAGE_ID.partition('@')[0]}"
 # The message of TIP and BASE staged together.
 WHOLE = (
-    "linux: 2026/11/15/20261114-bug-nvme-mpath-set-live-srcu-v3-0-d84651de6334\n"
+    "linux: 2026/11/15/20261114-bug-nvme-mpath-set-live-srcu-v3-0-d84651de633\n"
     "\n"
     f"{SUBJECT}\n"
     f"<{MESSAGE_ID}>\n"
@@ -163,8 +165,16 @@ class MessageTest(unittest.TestCase):
         long = f"{60 * 'x'}@example.org"
         self.stage({f"linux/2026/11/15/{long}/b4/mbox.json": {"entries": []}})
         subject = f"linux: 2026/11/15/{60 * 'x'}"
-        self.assertEqual(self.message(), f"{subject[:75]}\n\n<{long}>\n")
-        self.assertEqual(len(subject[:75]), 75)
+        cut = subject[: message.WIDTH]
+        self.assertEqual(self.message(), f"{cut}\n\n<{long}>\n")
+        self.assertEqual(len(cut), message.WIDTH)
+
+    def test_a_subject_one_past_the_width(self) -> None:
+        self.assertEqual(len(NAMED), 73)
+        self.stage(records_of(f"{SERIES}/b4"))
+        said = self.message().partition("\n")[0]
+        self.assertEqual(said, NAMED[:72])
+        self.assertEqual(len(said), 72)
 
     def test_a_long_subject_is_wrapped(self) -> None:
         posted = f"[PATCH 0/9] {' '.join(12 * ['nvme-multipath:'])}"

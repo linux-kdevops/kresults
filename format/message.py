@@ -34,9 +34,9 @@ from record import (
     state,
 )
 
-# A commit's subject and the lines of its body are this wide at most
-# (designs/writing.md).
-WIDTH = 75
+# A commit's subject and the lines of its body are this wide at most, by
+# git's convention. GitHub cuts a longer subject on its pages.
+WIDTH = 72
 TWO = re.compile(r"\d{2}")
 
 
@@ -88,7 +88,10 @@ def apart(found: Sequence[Directory], what: str) -> None:
 def wrapped(lines: Sequence[str]) -> str:
     """Return each line wrapped at WIDTH, a name longer kept whole."""
     return "".join(
-        "\n".join(textwrap.wrap(line, WIDTH, break_on_hyphens=False)) + "\n"
+        "\n".join(
+            textwrap.wrap(line, WIDTH, break_long_words=False, break_on_hyphens=False)
+        )
+        + "\n"
         for line in lines
     )
 
