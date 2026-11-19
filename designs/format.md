@@ -111,20 +111,28 @@ public, a change raises the version (`format/CHANGES.md`).
   `subject.message_id` and lies under the Message-ID, with no commit's
   `series.json`: the series is recorded before it applies to any commit,
   and one that did not apply has no commit to lie under.
-- A series lies under the day it was posted, `YYYY/MM/DD` in UTC, beside
-  the commit it became. A commit whose `series.json` lists none lies
-  under its release. GitHub caps a directory at 3,000 entries, and a
-  project's series or commits in one directory grow without bound: one
-  MAINTAINERS entry, NVMe, fetched 104 series in 31 days, at most 9 on a
-  day. A day holds what one day brought, and a series lies with the
-  commit it became. A base is shared by every series on it. It is
-  recorded once, under the release its name starts with: a base that
-  many series use costs one run. A release also bounds a base's
-  directory to one release cycle. This rules out a copy of a base under
-  each day that uses it. A series from no message takes its tip's
-  committer date, when the branch last changed. Every Message-ID holds
-  an `@` and no commit's name does, so a day tells the two apart by
-  name.
+- A series lies under the day it was posted, `YYYY/MM/DD` in UTC, and
+  each commit it became, one for each base it was applied on, in the
+  series' directory. A commit whose `series.json` lists none lies under
+  its release. GitHub caps a directory at 3,000 entries, and a project's
+  series or commits in one directory grow without bound: one MAINTAINERS
+  entry, NVMe, fetched 104 series in 31 days, at most 9 on a day. A day
+  holds what one day brought, a series' records are one directory, and
+  no commit lies on another day than its series. A base is shared by
+  every series on it. It is recorded once, under the release its name
+  starts with: a base that many series use costs one run. A release also
+  bounds a base's directory to one release cycle. This rules out a copy
+  of a base under each day that uses it. A series from no message takes
+  its tip's committer date, when the branch last changed, and its tip
+  lies directly under that day. Every Message-ID holds an `@` and no
+  commit's name does, so a day tells the two apart by name.
+- In a series' directory, a directory that holds `series.json` is a
+  commit's, and one that holds none a tool's. No name tells them apart:
+  a tool's name may start with `v` and a digit, as `v4l2-compliance`
+  does, and a commit that no tag precedes is named by its hash alone. A
+  record of a series named `series.json` at the top of its tool's
+  directory would make that directory a commit's, and `validate` refuses
+  it.
 - A record of a series by its Message-ID lies under the day of its
   first message, which an mbox gives or a directory filed before names.
   With neither, the run leaves no record: nothing at hand dates the

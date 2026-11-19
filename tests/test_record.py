@@ -298,27 +298,34 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(series["commits"], [])
         self.assertEqual(series["lists"], [])
 
-    def test_a_series_keeps_its_records_under_its_day(self) -> None:
-        # krecord series filed the commit as a series under the day it came.
-        day = "linux/2026/01/02/v1.2"
-        author = "User <user@example.org>"
-        commits = [{"commit": self.commit, "subject": "init: example"}]
-        commits[0] |= {"author": author, "link": ""}
-        series: Json = {"schema": 1, "commit": self.commit, "message_id": ""}
-        series |= {"ref": "", "trees": [], "base": 40 * "b", "base_name": "v1.1"}
-        series |= {"base_trees": [], "commits": commits, "sources": [], "docs": []}
-        series |= {"added": [], "lists": []}
-        (self.records / day).mkdir(parents=True)
-        (self.records / day / "series.json").write_text(json.dumps(series))
-        said = self.make()
-        build = f"{day}/tinyconfig/x86_64/gcc"
-        written = "".join(
-            f"record: {self.records / build / path}\n"
-            for path in ("make/all.json", "config")
-        )
-        self.assertEqual(said, written)
-        self.assertEqual(len(self.entries(f"{build}/make/all.json")), 1)
-        self.assertFalse((self.records / "linux" / "v1.2").exists())
+    def test_a_series_keeps_its_records_where_it_lies(self) -> None:
+        # krecord series filed the commit under the day it came, in the
+        # directory of the series it came from, if any.
+        for message_id, day in (
+            ("", "linux/2026/01/02/v1.2"),
+            ("topic@example.org", "linux/2026/01/03/topic@example.org/v1.2"),
+        ):
+            with self.subTest(message_id=message_id):
+                author = "User <user@example.org>"
+                commits = [{"commit": self.commit, "subject": "init: example"}]
+                commits[0] |= {"author": author, "link": ""}
+                series: Json = {"schema": 1, "commit": self.commit}
+                series |= {"message_id": message_id, "ref": "", "trees": []}
+                series |= {"base": 40 * "b", "base_name": "v1.1", "base_trees": []}
+                series |= {"commits": commits, "sources": [], "docs": []}
+                series |= {"added": [], "lists": []}
+                shutil.rmtree(self.records, ignore_errors=True)
+                (self.records / day).mkdir(parents=True)
+                (self.records / day / "series.json").write_text(json.dumps(series))
+                said = self.make()
+                build = f"{day}/tinyconfig/x86_64/gcc"
+                written = "".join(
+                    f"record: {self.records / build / path}\n"
+                    for path in ("make/all.json", "config")
+                )
+                self.assertEqual(said, written)
+                self.assertEqual(len(self.entries(f"{build}/make/all.json")), 1)
+                self.assertFalse((self.records / "linux" / "v1.2").exists())
 
     def test_a_fail_with_output(self) -> None:
         said = self.make(

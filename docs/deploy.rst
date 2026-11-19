@@ -111,12 +111,13 @@ tree's ``HEAD``:
    $ krecord series --range v7.3..xfs-fix
 
 It names the base, the commits the base lacks and the files they change
-in the tip's directory, under the day the series was posted: the date of
-its first message, or of the tip's commit for a series that came from no
-message. What ``krecord run`` filed of the tip before, under its release,
-moves there, and the ``series.json`` it left is replaced. It takes
-``--project`` and ``--records`` as ``krecord run`` does, and exits 1 with
-the reason when the range names no such commits.
+in the tip's directory, which lies in the directory of the series the
+commits came from, under the day of its first message. For a series that
+came from no message, the tip's directory lies directly under the day of
+its commit. What ``krecord run`` filed of the tip before moves there, and
+the ``series.json`` it left is replaced. It takes ``--project`` and
+``--records`` as ``krecord run`` does, and exits 1 with the reason when
+the range names no such commits.
 
 For commits applied from a mailing list, ``--mbox`` names the thread
 they were posted as, an mbox that ``b4 mbox`` wrote:

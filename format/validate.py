@@ -29,6 +29,7 @@ from record import (
     COMPILERS,
     UNTAGGED,
     YEAR,
+    is_commit_in,
     is_message,
     known,
     release_of,
@@ -74,6 +75,7 @@ class Record(TypedDict):
 
 class Series(TypedDict):
     commit: str
+    message_id: str
     base: str
     commits: list[dict[str, str]]
 
@@ -147,6 +149,22 @@ RECORDS = {
 }
 # What a record lies under, by the name commands.json gives it in "under".
 UNDER = {"build": "a build", "commit": "the commit", "series": "a series"}
+# Each project's directories of the tools of a series, as b4/. A directory
+# in a series that holds series.json is a commit's (README.md), so none of
+# them holds one.
+TOOLS = {
+    project: {
+        name
+        for command in of["commands"]
+        if command["under"] == "series"
+        and (name := command["record"].partition("/")[0]) != command["record"]
+    }
+    for project, of in PROJECTS.items()
+}
+TOOL_SERIES = (
+    "is a tool's directory of its series and holds series.json, as only a"
+    " commit's may; no record of a series is named series.json"
+)
 # The directories of a day: YYYY, MM and DD.
 DAY = 3
 
@@ -183,6 +201,9 @@ class Place:
     # The path below the build, or else below the commit or the series.
     below: tuple[str, ...]
     series: bool = False
+    # The Message-ID of the series a commit lies in; empty for one that lies
+    # directly under a day or a release.
+    within: str = ""
 
     @property
     def level(self) -> str:
@@ -191,14 +212,15 @@ class Place:
     @property
     def directory(self) -> str:
         """The path of the commit or the series, from the top of the records."""
-        return "/".join((self.project, *self.home, self.name))
+        within = (self.within,) if self.within else ()
+        return "/".join((self.project, *self.home, *within, self.name))
 
     @property
     def dated(self) -> bool:
         return len(self.home) == DAY
 
 
-def locate(parts: tuple[str, ...]) -> Place | None:
+def locate(records: Path, parts: tuple[str, ...]) -> Place | None:
     """Return where a file lies, or None for one under no commit or series."""
     project, *rest = parts
     home = DAY if rest and YEAR.fullmatch(rest[0]) else 1
@@ -206,15 +228,21 @@ def locate(parts: tuple[str, ...]) -> Place | None:
     if not rest[home + 1 :]:
         return None
     homed, name, rest = tuple(rest[:home]), rest[home], rest[home + 1 :]
+    within = ""
     if home == DAY and is_message(name):
-        return Place(project, homed, name, (), tuple(rest), series=True)
+        series = records.joinpath(project, *homed, name)
+        if not (rest[1:] and is_commit_in(series / rest[0])):
+            return Place(project, homed, name, (), tuple(rest), series=True)
+        within, name, rest = name, rest[0], rest[1:]
     # A configuration is one directory or more, and a file lies below the
     # compiler.
     for at in range(1, len(rest) - 2):
         if rest[at] in ARCHES and rest[at + 1] in COMPILERS:
             build, below = rest[: at + 2], rest[at + 2 :]
-            return Place(project, homed, name, tuple(build), tuple(below))
-    return Place(project, homed, name, (), tuple(rest))
+            return Place(
+                project, homed, name, tuple(build), tuple(below), within=within
+            )
+    return Place(project, homed, name, (), tuple(rest), within=within)
 
 
 def is_day(home: tuple[str, ...]) -> bool:
@@ -360,7 +388,9 @@ def check_record(place: Place, record: Record) -> Iterator[str]:
         yield f"lies under {place.project}/, not {subject['project']}/"
     if "message_id" not in subject:
         if place.series:
-            yield "lies under a series, and its subject is a commit"
+            # Without series.json, a directory in a series is a tool's.
+            hint = "; a commit's directory there holds series.json"
+            yield f"lies under a series, and its subject is a commit{hint}"
         else:
             yield from check_tree(place, subject)
     elif not place.series:
@@ -381,6 +411,13 @@ def check_series(place: Place, series: Series) -> Iterator[str]:
         yield "lists no commits, and lies under a day; a base lies under its release"
     if not place.dated and commits:
         yield "lists commits, and lies under a release; a series lies under its day"
+    # A commit lies in the series it came from, and one from no message
+    # directly under its day.
+    message = series["message_id"]
+    if place.within and message != place.within:
+        yield f"lies in {place.within}/, and names {message or 'no Message-ID'}"
+    if not place.within and message:
+        yield f"names {message}, and lies outside its directory"
 
 
 def check_posted(place: Place, posted: Posted) -> Iterator[str]:
@@ -454,18 +491,6 @@ def files(directory: Path) -> Iterator[Path]:
             yield from files(path)
 
 
-def message_of(file: Path) -> str:
-    """Return the Message-ID a commit's series.json names, or nothing."""
-    try:
-        data: object = json.loads(file.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
-        return ""
-    if not isinstance(data, dict):
-        return ""
-    named = cast("dict[str, object]", data).get("message_id")
-    return named if isinstance(named, str) else ""
-
-
 @dataclass(slots=True)
 class Walk:
     """The places a walk of the records met, for the checks that span them.
@@ -477,27 +502,19 @@ class Walk:
     # Each name of each project, with the directory that holds it first: a
     # name lies in one place, which every writer and reader finds.
     held: dict[tuple[str, str], str] = field(default_factory=dict[tuple[str, str], str])
-    # Each series' day by its Message-ID, and each commit under a day that
-    # names one, by its series.json.
-    posted: dict[tuple[str, str], tuple[str, ...]] = field(
-        default_factory=dict[tuple[str, str], tuple[str, ...]]
-    )
-    applied: list[tuple[str, Place, str]] = field(
-        default_factory=list[tuple[str, Place, str]]
-    )
 
-    def met(self, file: Path, path: str, place: Place) -> Iterator[tuple[str, str]]:
+    def met(self, place: Place) -> Iterator[tuple[str, str]]:
         """Yield the problems of where a file lies, those not told of before."""
         if (home := "/".join((place.project, *place.home))) not in self.seen:
             self.seen.add(home)
             yield from ((home, problem) for problem in check_home(place))
-        if place.directory not in self.seen:
-            self.seen.add(place.directory)
-            yield from ((place.directory, problem) for problem in self.check(place))
-        if place.series:
-            self.posted[place.project, place.name] = place.home
-        elif place.dated and not place.build and kind_of(place) == "series":
-            self.applied.append((path, place, message_of(file)))
+        # A commit in a series lies in the series' directory as well.
+        series = Place(place.project, place.home, place.within, (), (), series=True)
+        for directory in (series, place) if place.within else (place,):
+            if directory.directory not in self.seen:
+                self.seen.add(directory.directory)
+                problems = self.check(directory)
+                yield from ((directory.directory, problem) for problem in problems)
 
     def check(self, place: Place) -> Iterator[str]:
         """Yield the problems of a commit's or a series' directory."""
@@ -507,13 +524,8 @@ class Walk:
         release = release_of(place.name)
         if not place.dated and release != place.home[0]:
             yield f"lies under {place.home[0]}/, and its name's release is {release}"
-
-    def apart(self) -> Iterator[tuple[str, str]]:
-        """Yield each commit whose series lies under another day."""
-        for path, place, message in self.applied:
-            day = self.posted.get((place.project, message), place.home)
-            if message and day != place.home:
-                yield path, f"names {message}, which lies under {'/'.join(day)}/"
+        if place.within and place.name in TOOLS.get(place.project, ()):
+            yield TOOL_SERIES
 
 
 def check(records: Path) -> Iterator[tuple[str, str]]:
@@ -525,9 +537,9 @@ def check(records: Path) -> Iterator[tuple[str, str]]:
         # A linked worktree keeps .git as a file.
         if relative.parts == (".git",):
             continue
-        place = locate(relative.parts)
+        place = locate(records, relative.parts)
         if place:
-            yield from walk.met(file, relative.as_posix(), place)
+            yield from walk.met(place)
         # A commit is told of its missing series.json once, at its first record.
         if place and not place.series and is_record(file, place):
             series = f"{place.directory}/series.json"
@@ -536,7 +548,6 @@ def check(records: Path) -> Iterator[tuple[str, str]]:
             commits.add(series)
         for problem in check_file(file, place):
             yield relative.as_posix(), problem
-    yield from walk.apart()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

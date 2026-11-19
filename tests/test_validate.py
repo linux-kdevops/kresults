@@ -24,9 +24,11 @@ type Files = dict[str, Json | str]
 TIP = "0123456789ab" + 28 * "c"
 OTHER = "fedcba987654" + 28 * "d"
 BASE = 40 * "b"
-# The day the series was posted, which the commit it became lies under too.
+# The day the series was posted, and the commit it became, which lies in
+# the series' directory.
 DAY = "linux/2026/01/02"
-COMMIT = f"{DAY}/v1.2-3-g0123456789ab"
+APPLIED = "20260102-topic-v1-0-0123456789ab@example.org"
+COMMIT = f"{DAY}/{APPLIED}/v1.2-3-g0123456789ab"
 SERIES = f"{COMMIT}/series.json"
 # The base's directory is a tag, which tells nothing of its commit, under
 # its release.
@@ -42,7 +44,6 @@ PROFILES = "block-layer/nvm-express-driver/x86_64/gcc"
 NESTED = f"{COMMIT}/{PROFILES}/make/all.json"
 GUEST = "fstests/xfs-filesystem/x86_64/clang"
 TEST = f"{COMMIT}/{GUEST}/fstests/xfs_4k/generic/001.json"
-APPLIED = "20260102-topic-v1-0-0123456789ab@example.org"
 UNAPPLIED = "20260103030405.1234-1-dev@example.org"
 SHAZAM = f"linux/2026/01/03/{UNAPPLIED}/b4/shazam.json"
 POSTED = f"{DAY}/{APPLIED}/series.json"
@@ -593,24 +594,62 @@ class Validate(unittest.TestCase):
         problem = "was posted on 2026/01/01/, and lies under 2026/01/02/"
         self.assert_problem(files, POSTED, problem)
 
-    def test_series_on_another_day_than_its_message(self) -> None:
+    def test_series_in_two_places(self) -> None:
+        """A series lies in one place, the one its commits lie in."""
         files = good()
         later = f"linux/2026/01/04/{APPLIED}"
         for path in [path for path in files if path.startswith(f"{DAY}/{APPLIED}/")]:
-            files[path.replace(f"{DAY}/{APPLIED}", later)] = files.pop(path)
+            if not path.startswith(f"{COMMIT}/"):
+                files[path.replace(f"{DAY}/{APPLIED}", later)] = files.pop(path)
         at(files, f"{later}/series.json")["date"] = "2026-01-04T00:00:00Z"
-        self.assert_problem(files, SERIES, "which lies under 2026/01/04/")
+        self.assert_problem(files, later, f"which {DAY}/{APPLIED}/ holds as well")
 
-    def test_series_whose_message_has_no_directory(self) -> None:
+    def test_series_with_no_files_of_its_own(self) -> None:
         mine = f"{DAY}/{APPLIED}/"
-        files = {path: data for path, data in good().items() if mine not in path}
+        files = {
+            path: data
+            for path, data in good().items()
+            if not path.startswith(mine) or path.startswith(f"{COMMIT}/")
+        }
         self.assertEqual(problems(files), [])
+
+    def test_series_applied_twice(self) -> None:
+        """A series applied again on a newer base became another commit."""
+        files = good()
+        again = f"{DAY}/{APPLIED}/v1.3-1-gfedcba987654/series.json"
+        files[again] = series(OTHER, APPLIED, OTHER) | {"base_name": "v1.3"}
+        self.assertEqual(problems(files), [])
+
+    def test_commit_outside_its_series(self) -> None:
+        name = COMMIT.rpartition("/")[2]
+        files = {
+            path.replace(COMMIT, f"{DAY}/{name}"): data for path, data in good().items()
+        }
+        problem = f"names {APPLIED}, and lies outside its directory"
+        self.assert_problem(files, f"{DAY}/{name}/series.json", problem)
+
+    def test_commit_in_another_series(self) -> None:
+        for message_id, named in ((UNAPPLIED, UNAPPLIED), ("", "no Message-ID")):
+            with self.subTest(message_id=message_id):
+                files = good()
+                at(files, SERIES)["message_id"] = message_id
+                problem = f"lies in {APPLIED}/, and names {named}"
+                self.assert_problem(files, SERIES, problem)
+
+    def test_series_json_of_a_tool_of_a_series(self) -> None:
+        """A directory in a series that holds series.json is a commit's."""
+        files = good()
+        tool = f"{DAY}/{APPLIED}/b4"
+        files[f"{tool}/series.json"] = series(TIP, APPLIED, TIP)
+        found = problems(files)
+        self.assertEqual(found[0], (tool, validate.TOOL_SERIES))
 
     def test_commit_in_two_places(self) -> None:
         copy = f"linux/2026/01/05/{COMMIT.rpartition('/')[2]}"
         found = dict(problems(copied(SERIES, f"{copy}/series.json")))
         self.assertIn(f"which {COMMIT}/ holds as well", found[copy])
-        self.assertIn("which lies under 2026/01/02/", found[f"{copy}/series.json"])
+        outside = f"names {APPLIED}, and lies outside its directory"
+        self.assertEqual(found[f"{copy}/series.json"], outside)
 
     def test_file_above_a_commit(self) -> None:
         stray = (
@@ -645,28 +684,40 @@ class Validate(unittest.TestCase):
         self.assert_problem(copied(SERIES, path), path, f"does not name {TIP}")
 
     def test_commit_without_series(self) -> None:
-        files = good()
-        del files[SERIES]
-        self.assert_problem(files, SERIES, "is missing; each commit that has a record")
+        tip = f"{DAY}/v1.2-4-g0123456789ab"
+        files, _ = refiled(tip, TIP)
+        del files[f"{tip}/series.json"]
+        missing = "is missing; each commit that has a record"
+        self.assert_problem(files, f"{tip}/series.json", missing)
 
     def test_build_without_series(self) -> None:
-        files: Files = {MAKE: good()[MAKE]}
-        self.assert_problem(files, SERIES, "is missing; each commit that has a record")
+        files: Files = {MAKE.replace(COMMIT, "linux/v1.2/v1.2"): good()[MAKE]}
+        missing = "is missing; each commit that has a record"
+        self.assert_problem(files, BASE_SERIES, missing)
+
+    def test_commit_in_a_series_without_series(self) -> None:
+        """Without series.json, a directory in a series is a tool's."""
+        files = good()
+        del files[SERIES]
+        found = dict(problems(files))
+        problem = "its subject is a commit; a commit's directory there holds"
+        self.assertIn(problem, found[CHECKPATCH])
 
     def test_commit_without_records(self) -> None:
         tiny = f"{COMMIT}/{TINY}/"
-        files = {path: data for path, data in good().items() if path.startswith(tiny)}
-        del files[MAKE], files[SPARSE]
+        files = {
+            path.replace(COMMIT, "linux/v1.2/v1.2"): data
+            for path, data in good().items()
+            if path.startswith(tiny) and path not in (MAKE, SPARSE)
+        }
         self.assertEqual(problems(files), [])
 
     def test_commit_from_no_message(self) -> None:
-        files = good()
-        files[SERIES] = series(TIP, "", TIP)
+        """A branch's tip lies directly under its day."""
+        tip = f"{DAY}/v1.2-4-g0123456789ab"
+        files, _ = refiled(tip, TIP)
         self.assertEqual(problems(files), [])
-
-    def test_cover_of_a_commit_from_no_message(self) -> None:
-        files = good()
-        files[SERIES] = series(TIP, "", TIP) | {"cover": dict(COVER)}
+        at(files, f"{tip}/series.json")["cover"] = dict(COVER)
         self.assertEqual(problems(files), [])
 
     def test_cover_malformed(self) -> None:
@@ -680,10 +731,11 @@ class Validate(unittest.TestCase):
         ):
             with self.subTest(field=field, value=value):
                 files = good()
-                files[SERIES] = series(TIP, "", TIP) | {"cover": COVER | {field: value}}
+                at(files, SERIES)["cover"] = COVER | {field: value}
                 self.assert_problem(files, SERIES, problem)
         files = good()
-        files[SERIES] = series(TIP, "", TIP) | {"cover": dict(COVER)}
+        at(files, SERIES)["cover"] = dict(COVER)
+        self.assertEqual(problems(files), [])
         del at(files, SERIES)["cover"]["change_id"]
         self.assert_problem(files, SERIES, "'change_id' is a required property")
 
@@ -730,6 +782,10 @@ class Validate(unittest.TestCase):
         self.assertIn(command["under"], ("build", "commit", "series"))
         self.assertIsInstance(command["record"], str)
         self.assertRegex(command["record"], r"\A[^/]+(/[^/]+)*\.json\Z")
+        # Under a series, series.json is its own, and a directory that holds
+        # one a commit's.
+        if command["under"] == "series":
+            self.assertNotRegex(command["record"], r"\A([^/]+/)?series\.json\Z")
 
     def test_unknown_command(self) -> None:
         for path, to in (

@@ -22,6 +22,7 @@ with a header and tabs between the fields into a pipe.
 
 import argparse
 import dataclasses
+import functools
 import json
 import math
 import os
@@ -934,7 +935,7 @@ class Tree:
 
     @property
     def parts(self) -> tuple[str, ...]:
-        """Its directories under the site, which no day or release is part of."""
+        """Its directories under the site, with no day, release or series in them."""
         build = (NO_BUILD_DIR,) if self.build == NO_BUILD else self.build.split("/")
         return (self.project, self.commit, *build)
 
@@ -1483,12 +1484,11 @@ def load_came(records: Path, commit: Path) -> Came:
         cover = local_cover(data)
     except RecordError as error:
         return Came(Unreadable(file.relative_to(records).as_posix(), str(error)))
-    if not series.message_id:
+    # A commit lies in the directory of the series it came from.
+    if not series.message_id or commit.parent.name != series.message_id:
         return Came(series, cover)
-    # A series lies beside the commit it became, under one day.
-    own = series.message_id
-    posted = inside(commit.parent, f"{own}/{SERIES_JSON}")
-    shazam = inside(commit.parent, f"{own}/b4/shazam.json")
+    posted = inside(commit.parent, SERIES_JSON)
+    shazam = inside(commit.parent, "b4/shazam.json")
     # The letter the commit holds is the tree's own; one posted is of its time.
     return Came(series, cover or load_cover(records, posted), load_log(records, shazam))
 
@@ -1554,14 +1554,19 @@ def projects(records: Path) -> list[Path]:
 def directories(project: Path) -> list[Path]:
     """The directories of a project's commits and series, by name.
 
-    They lie under its days, YYYY/MM/DD, and its releases.
+    They lie under its days, YYYY/MM/DD, and its releases, and each commit
+    a series became in the series' directory, where a commit's alone holds
+    series.json.
     """
     found: list[Path] = []
     for top in subdirs(project):
         homes = [top]
         if YEAR.fullmatch(top.name):
             homes = [day for month in subdirs(top) for day in subdirs(month)]
-        found += [path for home in homes for path in subdirs(home)]
+        for path in (path for home in homes for path in subdirs(home)):
+            found.append(path)
+            if is_message(path.name):
+                found += [one for one in subdirs(path) if regular(one / SERIES_JSON)]
     return sorted(found, key=lambda path: path.name)
 
 
@@ -1709,15 +1714,23 @@ def head_of(git: str, records: Path) -> Head | None:
     return Head(commit, datetime.fromisoformat(when).astimezone(UTC))
 
 
-def tree_of(parts: Sequence[str]) -> tuple[str, ...] | None:
+def tree_of(
+    parts: Sequence[str], is_commit: Callable[[tuple[str, ...]], bool]
+) -> tuple[str, ...] | None:
     """The directories of the tree a file of the records lies in, or None.
 
     A series is its project and Message-ID; a build its project, commit and
     build; the records of a commit under no build its project and commit.
-    The day or the release they lie under is no part of a page's address.
+    The day, the release or the series they lie in is no part of a page's
+    address. is_commit tells a commit in a series from a tool's directory
+    there, by its directories from the top of the records.
     """
     project, *rest = parts
-    rest = rest[3:] if rest and YEAR.fullmatch(rest[0]) else rest[1:]
+    dated = bool(rest) and YEAR.fullmatch(rest[0]) is not None
+    home, rest = (rest[:3], rest[3:]) if dated else (rest[:1], rest[1:])
+    within = dated and bool(rest[2:]) and is_message(rest[0])
+    if within and is_commit((project, *home, *rest[:2])):
+        rest = rest[1:]
     match rest:
         case [name, *below] if below and is_message(name):
             return (project, name)
@@ -1743,12 +1756,18 @@ def history_of(git: str, records: Path) -> dict[tuple[str, ...], Recorded]:
     )
     history: dict[tuple[str, ...], Recorded] = {}
     current = None
+
+    @functools.cache
+    def is_commit(directory: tuple[str, ...]) -> bool:
+        return regular(records.joinpath(*directory, SERIES_JSON))
+
     for token in (out or b"").split(b"\0"):
         if token.startswith(b"\x01"):
             when, _, subject = token[1:].decode("utf-8", "replace").partition("\t")
             current = Recorded(datetime.fromisoformat(when).astimezone(UTC), subject)
             continue
-        found = tree_of(os.fsdecode(token.removeprefix(b"\n")).split("/"))
+        parts = os.fsdecode(token.removeprefix(b"\n")).split("/")
+        found = tree_of(parts, is_commit)
         if current is not None and found is not None:
             history.setdefault(found, current)
     return history

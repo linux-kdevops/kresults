@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Series",
-  "description": "A commit and how it came: its base, the commits the base lacks and the files they change, as PROJECT/COMMIT/series.json (format/README.md). A series.json that lists no commits is a base's.",
+  "description": "A commit and how it came: its base, the commits the base lacks and the files they change, as series.json in the commit's directory (format/README.md). A series.json that lists no commits is a base's.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -29,7 +29,7 @@
       "$ref": "#/definitions/sha"
     },
     "message_id": {
-      "description": "The Message-ID of the series' first message, without <>, whose records lie under PROJECT/YYYY/MM/DD/MESSAGE-ID/, beside this commit's; empty for a commit that came from no message",
+      "description": "The Message-ID of the series' first message, without <>, whose directory, PROJECT/YYYY/MM/DD/MESSAGE-ID/, this commit's lies in; empty for a commit that came from no message",
       "type": "string",
       "pattern": "^([^<>\\s/]+@[^<>\\s/]+)?$"
     },

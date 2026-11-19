@@ -106,9 +106,9 @@ About is Octicons', under MIT.
   as, and its text. A date is shown in UTC, as both files keep it.
 - A series' page keeps its address, `<project>/<message-id>/`, and a
   commit's `<project>/<describe>/`, whatever directories the records
-  keep them in. The day and the release are the tree's own levels: a
-  page's address names what a viewer follows, a project and a series or
-  a commit.
+  keep them in. The day, the release and the series a commit lies in
+  are the tree's own levels: a page's address names what a viewer
+  follows, a project and a series or a commit.
 - A series no commit came from shows no mailing lists. A list is told
   from a person by the base's `MAINTAINERS`, and it has no base yet.
 - An entry names its tools on one line: each by name, the version it

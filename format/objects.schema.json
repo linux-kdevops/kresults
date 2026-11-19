@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Objects",
-  "description": "What one build compiles of a series' C files, as PROJECT/COMMIT/CONFIGURATION/ARCH/COMPILER/objects.json beside the build's config (format/README.md)",
+  "description": "What one build compiles of a series' C files, as CONFIGURATION/ARCH/COMPILER/objects.json in the commit's directory, beside the build's config (format/README.md)",
   "type": "object",
   "additionalProperties": false,
   "required": [

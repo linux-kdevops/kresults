@@ -345,23 +345,36 @@ def day_of(when: str) -> str:
     return datetime.fromisoformat(when).astimezone(UTC).strftime("%Y/%m/%d")
 
 
+def is_commit_in(path: Path) -> bool:
+    """Return whether a directory in a series' is a commit's, not a tool's.
+
+    No name tells the two apart, as a tool's may start with v and a digit
+    and a commit's may be a hash alone: a commit's holds series.json.
+    """
+    return (path / "series.json").is_file()
+
+
 def dated_in(project: Path) -> dict[str, Path]:
-    """Return the directories a project's days hold, by name."""
+    """Return the directories a project's days hold, by name.
+
+    They are its series and the tips of branches, and the commits that lie
+    in a series.
+    """
     days = sorted(project.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]"))
-    return {
-        path.name: path
-        for day in days
-        if day.is_dir()
-        for path in day.iterdir()
-        if path.is_dir()
-    }
+    found: dict[str, Path] = {}
+    for path in (path for day in days if day.is_dir() for path in day.iterdir()):
+        if path.is_dir():
+            found[path.name] = path
+            inner = path.iterdir() if is_message(path.name) else ()
+            found |= {one.name: one for one in inner if is_commit_in(one)}
+    return found
 
 
 def commit_under(project: Path, name: str) -> Path:
     """Return the directory of a commit's records, by its name.
 
-    A series lies under the day krecord series filed it under, and any
-    other commit under its release.
+    A commit lies where krecord series filed it, in its series or under
+    its day, and any other commit under its release.
     """
     return dated_in(project).get(name) or project / release_of(name) / name
 

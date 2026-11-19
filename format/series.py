@@ -32,7 +32,6 @@ from record import (
     NoRecordError,
     add_tree,
     commit_under,
-    dated_in,
     day_of,
     exit_of,
     need,
@@ -40,6 +39,7 @@ from record import (
     placed,
     release_of,
     run,
+    series_under,
     touch,
     whole,
     write,
@@ -342,19 +342,21 @@ def series_of(
 def write_series(args: argparse.Namespace) -> None:
     """Write the series.json of --range, or raise why it has none.
 
-    A series lies under the day it was posted, the day its Message-ID's
-    directory lies under where one was filed, and a commit with none over
-    its base under its release. Records filed of the tip before, as its own
-    base or on another day, move there with it.
+    The tip lies in the directory of the series it came from, wherever that
+    was filed, and else under the day it was posted. A tip that came from
+    no message lies under the day of its commit, and one with no commits
+    over its base under its release. Records filed of the tip before, as
+    its own base, under a day or in another series, move there with it.
     """
     name, series, sent = series_of(args.range, args.project, args.mbox)
     project: Path = args.records / args.project
     directory = project / release_of(name) / name
     if series["commits"]:
         message = series["message_id"]
-        posted = dated_in(project).get(message) if message else None
-        day = posted.parent if posted else project / day_of(sent)
-        directory = day / name
+        under = project / day_of(sent)
+        if message:
+            under = series_under(project, message, sent)
+        directory = under / name
     filed = commit_under(project, name)
     if filed != directory and filed.is_dir():
         need(not directory.exists(), f"{filed} and {directory} both hold {name}")

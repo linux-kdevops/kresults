@@ -10,10 +10,11 @@ removed, and what a reader of the version before must do.
 ## 1
 
 The first version, as [README.md] gives it. It changed in place until
-the first tree of records was published: a tree written before a
-project's series and commits lay under its days and releases, each
-series with its `series.json` and no `b4/mbox.mbx`, is not read.
-`scripts/migrate-layout.py` moves a tree that kept its series under
-`series/` and its commits under the project.
+the first tree of records was published, and a tree written before its
+last change is not read: one that keeps a project's series under
+`series/` and its commits directly under the project, a commit beside
+the series it came from, or a series with `b4/mbox.mbx` and no
+`series.json`. `scripts/migrate-layout.py` moves a tree of the first two
+layouts to this one.
 
 [README.md]: https://github.com/linux-kdevops/kresults/blob/main/format/README.md

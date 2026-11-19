@@ -4,17 +4,21 @@
 # requires-python = ">=3.13"
 # dependencies = []
 # ///
-"""Move a tree of records to its days and releases (format/README.md).
+"""Move a tree of records to its days, releases and series (format/README.md).
 
     migrate-layout.py --records DIR [--day NAME=YYYY-MM-DD]... [--dry-run]
 
-A tree written before kept a project's series under PROJECT/series/ and
-its commits directly under the project. A series moves under the day of
-its own series.json, and a commit whose series.json lists commits under
-the day of the series it came from. Any other commit moves under its
-release. A commit that came from no message, or whose message has no
-series.json, has no day the tree gives: --day names it, by its directory,
-as the day in UTC of its tip's commit, or of its message.
+A tree written first kept a project's series under PROJECT/series/ and
+its commits directly under the project. A later one kept them under its
+days and releases, a commit beside the series it came from. A series
+moves under the day of its own series.json, and a commit whose
+series.json names a Message-ID into that series' directory, under the
+day of the series or else of the commit's directory. Any other commit
+whose series.json lists commits moves under its day, and the rest under
+their release. A commit at the top of a project that came from no
+message, or whose message has no series.json, has no day the tree
+gives: --day names it, by its directory, as the day in UTC of its tip's
+commit, or of its message.
 
 Print each move, and with --dry-run move nothing. Refuse a tree with
 nothing in the old places, a commit with no day, and a move onto a
@@ -35,7 +39,7 @@ from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
-from record import YEAR, day_of, release_of
+from record import YEAR, day_of, is_message, release_of
 
 # The directory a project kept its series under.
 SERIES = "series"
@@ -106,20 +110,39 @@ def is_commit(top: Path) -> bool:
     )
 
 
+def days_of(project: Path) -> list[Path]:
+    """Return a project's days, YYYY/MM/DD."""
+    years = [top for top in subdirs(project) if YEAR.fullmatch(top.name)]
+    return [day for year in years for month in subdirs(year) for day in subdirs(month)]
+
+
+def message_of(commit: Path) -> str:
+    """Return the Message-ID a commit's series.json names, or nothing."""
+    message = read(commit / "series.json").get("message_id")
+    return message if isinstance(message, str) else ""
+
+
 def moves_of(project: Path, days: dict[str, str]) -> tuple[list[Move], list[str]]:
     """Return a project's moves, and the commits that have no day."""
     moves: list[Move] = []
     undated: list[str] = []
-    # Each series' day, by its Message-ID.
-    posted: dict[str, str] = {}
+    # Each series' directory, where it lies or will lie, by its Message-ID.
+    series_of: dict[str, Path] = {}
     held = project / SERIES
     for series in subdirs(held) if held.is_dir() else []:
         day = posted_on(series) or days.pop(series.name, None)
         if day is None:
             undated.append(series.relative_to(project.parent).as_posix())
             continue
-        posted[series.name] = day
-        moves.append(Move(series, project / day / series.name))
+        series_of[series.name] = project / day / series.name
+        moves.append(Move(series, series_of[series.name]))
+    dated = [(day, path) for day in days_of(project) for path in subdirs(day)]
+    series_of |= {path.name: path for _, path in dated if is_message(path.name)}
+    # A tip that lies beside its series moves into it.
+    for day, tip in dated:
+        if not is_message(tip.name) and (message := message_of(tip)):
+            into = series_of.get(message, day / message)
+            moves.append(Move(tip, into / tip.name))
     for top in subdirs(project):
         if top.name == SERIES or not is_commit(top):
             continue
@@ -128,10 +151,12 @@ def moves_of(project: Path, days: dict[str, str]) -> tuple[list[Move], list[str]
             moves.append(Move(top, project / release_of(top.name) / top.name))
             continue
         # A series lies under the day of the message it came from.
-        message = came.get("message_id")
-        day = posted.get(message) if isinstance(message, str) else None
-        if day := day or days.pop(top.name, None):
-            moves.append(Move(top, project / day / top.name))
+        message = message_of(top)
+        into = series_of.get(message) if message else None
+        if into:
+            moves.append(Move(top, into / top.name))
+        elif day := days.pop(top.name, None):
+            moves.append(Move(top, project / day / message / top.name))
         else:
             undated.append(top.relative_to(project.parent).as_posix())
     return moves, undated
@@ -172,7 +197,8 @@ def migrate(records: Path, given: Sequence[str], *, dry_run: bool) -> None:
     moves = planned(records, given)
     if not dry_run:
         # A commit may bear its release's name, as v7.4 does, and a release
-        # would lie in it: every directory moves aside first.
+        # would lie in it: every directory moves aside first. A series moves
+        # before the commits that move into it.
         aside = Path(tempfile.mkdtemp(prefix=".migrate-", dir=records))
         for number, move in enumerate(moves):
             move.source.rename(aside / str(number))
@@ -180,10 +206,12 @@ def migrate(records: Path, given: Sequence[str], *, dry_run: bool) -> None:
             move.target.parent.mkdir(parents=True, exist_ok=True)
             (aside / str(number)).rename(move.target)
         aside.rmdir()
-        for project in subdirs(records):
-            held = project / SERIES
-            if held.is_dir() and not any(held.iterdir()):
-                held.rmdir()
+        # A directory that held only what moved goes with it.
+        for move in moves:
+            for parent in move.source.parents:
+                if parent == records or not parent.is_dir() or any(parent.iterdir()):
+                    break
+                parent.rmdir()
     verb = "would move" if dry_run else "moved"
     for move in moves:
         source, target = (

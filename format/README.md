@@ -262,37 +262,41 @@ Invocations are kept oldest first.
 
 A record's path names its subject, and the subject names it whole.
 Under a project lie its days and its releases. A day holds the series
-posted on it and the commits they became, and a release the commits
-whose `series.json` lists none:
+posted on it, each with the commits it became, and the tips of branches
+committed on it. A release holds the commits whose `series.json` lists
+none:
 
 ```text
 linux/                                   the project
-├── 2026/11/15/                          a day, in UTC
-│   ├── <message-id>/                    a series
-│   │   ├── series.json                  what its first message says
-│   │   └── b4/
-│   │       ├── mbox.json                b4 mbox, or lorefetch
-│   │       └── shazam.json              b4 shazam
-│   └── v7.4-rc2-472-gc05380122469/      the commit the series became
-│       ├── series.json                  how it came, and its base
-│       ├── checkpatch.pl.json           a tool that reads no build
-│       ├── make/htmldocs/filesystems.json
-│       ├── tinyconfig/x86_64/clang/     a build: configuration, ARCH, compiler
-│       │   ├── config                   its .config
-│       │   ├── objects.json             what it compiles of the series
-│       │   ├── make/
-│       │   │   ├── tinyconfig.json      make tinyconfig
-│       │   │   ├── all.json             make, the build
-│       │   │   ├── dir-pkg.json         make dir-pkg
-│       │   │   └── checkstack.json
-│       │   ├── clang-tidy/init/main.o.json
-│       │   └── sparse/init/main.o.json  make C=2 init/main.o
-│       ├── block-layer/nvm-express-driver/x86_64/clang/
-│       │   ├── make/all.json
-│       │   ├── blktests/nvme0n1/block/003.json
-│       │   └── fio/nvme0n1/atomic-merge.json
-│       └── fstests/xfs-filesystem/x86_64/clang/
-│           └── fstests/xfs_bs4k_ss512/generic/001.json
+├── 2026/09/29/                          a day, in UTC
+│   └── v7.3-rc5-135-gc8c68c8ed043/      the tip of a branch, from no message
+│       └── series.json
+├── 2026/11/15/
+│   └── <message-id>/                    a series
+│       ├── series.json                  what its first message says
+│       ├── b4/
+│       │   ├── mbox.json                b4 mbox, or lorefetch
+│       │   └── shazam.json              b4 shazam
+│       └── v7.4-rc2-472-gc05380122469/  a commit the series became
+│           ├── series.json              how it came, and its base
+│           ├── checkpatch.pl.json       a tool that reads no build
+│           ├── make/htmldocs/filesystems.json
+│           ├── tinyconfig/x86_64/clang/ a build: configuration, ARCH, compiler
+│           │   ├── config               its .config
+│           │   ├── objects.json         what it compiles of the series
+│           │   ├── make/
+│           │   │   ├── tinyconfig.json  make tinyconfig
+│           │   │   ├── all.json         make, the build
+│           │   │   ├── dir-pkg.json     make dir-pkg
+│           │   │   └── checkstack.json
+│           │   ├── clang-tidy/init/main.o.json
+│           │   └── sparse/init/main.o.json  make C=2 init/main.o
+│           ├── block-layer/nvm-express-driver/x86_64/clang/
+│           │   ├── make/all.json
+│           │   ├── blktests/nvme0n1/block/003.json
+│           │   └── fio/nvme0n1/atomic-merge.json
+│           └── fstests/xfs-filesystem/x86_64/clang/
+│               └── fstests/xfs_bs4k_ss512/generic/001.json
 └── v7.4/                                a release
     └── v7.4-rc2-470-g7e1392a42ea2/      a base, of every series on it
         ├── series.json                  lists no commits
@@ -315,12 +319,17 @@ qemu/                                    another project
   same whatever the tree wears.
 - A series is named by the Message-ID of its first message, without
   `<>`: the message posted, or the first of a local mbox. It lies under
-  the day of that message's `Date` in UTC, `YYYY/MM/DD`. The commit it
-  became lies beside it, whatever date the commit's cover letter has. A
-  series that came from no message, such as a branch, lies under the day
-  of its tip's committer date in UTC. A Message-ID holds an `@`, and no
+  the day of that message's `Date` in UTC, `YYYY/MM/DD`. Each commit it
+  became lies in the series' directory, whatever date the commit's
+  cover letter has: one series becomes several commits when it is
+  applied again, on a newer base. A series that came from no message,
+  such as a branch, lies under the day of its tip's committer date in
+  UTC, as the tip's own directory. A Message-ID holds an `@`, and no
   commit's name does. A Message-ID that holds a `/` would be two
   directories, and its series is not recorded.
+- In a series' directory, a directory that holds `series.json` is a
+  commit's, and any other is a tool's, as `b4/` is: no record of a
+  series is named `series.json` at the top of its tool's directory.
 - A commit whose `series.json` lists no commits, a base or a commit run
   alone, lies under its release: the tag its name starts with, without an
   `-rcN` suffix. `v7.4-rc2-470-g7e1392a42ea2`, `v7.4` and
@@ -329,13 +338,14 @@ qemu/                                    another project
   `v11.1.0-rc2-13-g0123456789ab` under `v11.1.0/`. A name that is a hash
   alone lies under `untagged/`. A base is recorded once, there, and every
   series on it names it by `base_name`.
-- A producer files a commit's records in the day that holds its
-  directory, and else in its release. A tip whose records were filed
-  before its series was named moves from its release into its day, as
+- A producer files a commit's records where its directory lies: in its
+  series or under its day, and else in its release. A tip whose records
+  were filed before its series was named moves there, as
   `krecord series` moves it.
 - Under a project lie only years, as `2026`, releases, as `v7.4`, and
-  `untagged`. Under a year lie only its months, `01` to `12`, and under a
-  month only its days. No directory or file is a symbolic link.
+  `untagged`. Under a year lie only its months, `01` to `12`, under a
+  month only its days, and under a day only its series and the tips of
+  branches. No directory or file is a symbolic link.
 - A build is its configuration, kbuild's `ARCH` and the compiler, each
   a directory. The compiler is `clang` when `LLVM` is set and not empty,
   else `gcc`. A record's name may name the compiler of its build as
@@ -429,9 +439,9 @@ commit came and what its records are set against. A commit that came from
 no message has one as well, with an empty `message_id`:
 
 - `commit`: the commit, whole;
-- `message_id`: the series it was applied from, whose records lie under
-  its Message-ID beside the commit's; empty for a commit that came from no
-  message. The commits came from a thread when the subject of each is
+- `message_id`: the series it was applied from, in whose directory the
+  commit's lies; empty for a commit that came from no message. The
+  commits came from a thread when the subject of each is
   that of one of its patches, at the revision of the message that
   starts it; a thread left from another series names none;
 - `lists`: the series' mailing lists, the addresses of its cover

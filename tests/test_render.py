@@ -182,6 +182,13 @@ def released(records: Path, project: str, name: str) -> Path:
     return records.joinpath(project, release_of(name), name)
 
 
+def applied(records: Path, project: str, message_id: str, name: str) -> Path:
+    """The directory of a commit under DAY, in that of the series it came from."""
+    if message_id:
+        return dated(records, project, message_id) / name
+    return dated(records, project, name)
+
+
 class Positions(unittest.TestCase):
     def test_dropped(self) -> None:
         for line, key in (
@@ -1219,14 +1226,16 @@ class B4Log(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.records = self.dir / "records"
 
-    def overview(self, log: bytes | None, *, applied: str = "m@x") -> str:
+    def overview(self, log: bytes | None, *, message_id: str = "m@x") -> str:
         """The overview of a series on v1 from the message applied.
 
-        Its b4/shazam.json printed log, if any.
+        Its b4/shazam.json printed log, if any. The records of an overview
+        made before are gone.
         """
-        name = dated(self.records, "p", "v1-1-gx")
+        shutil.rmtree(self.records, ignore_errors=True)
+        name = applied(self.records, "p", message_id, "v1-1-gx")
         put(name.joinpath(B, *MAKE_ALL), record())
-        put(name / "series.json", series_json(commit(), message_id=applied))
+        put(name / "series.json", series_json(commit(), message_id=message_id))
         if log is not None:
             shazam = dated(self.records, "p", "m@x") / "b4" / "shazam.json"
             shazam.parent.mkdir(parents=True, exist_ok=True)
@@ -1258,7 +1267,7 @@ class B4Log(unittest.TestCase):
 
     def test_absent(self) -> None:
         self.assertNotIn('id="b4"', self.overview(None))
-        self.assertNotIn('id="b4"', self.overview(b"x\n", applied=""))
+        self.assertNotIn('id="b4"', self.overview(b"x\n", message_id=""))
 
     def test_empty(self) -> None:
         self.assertIn("b4 printed nothing.", self.overview(b""))
@@ -1429,7 +1438,7 @@ class NotApplied(unittest.TestCase):
         self.assertNotIn(MESSAGE_ID, self.page())
 
     def test_named_by_a_commit(self) -> None:
-        name = dated(self.records, "linux", "v1-1-gx")
+        name = applied(self.records, "linux", MESSAGE_ID, "v1-1-gx")
         put(name.joinpath(B, *MAKE_ALL), record())
         put(name / "series.json", series_json(commit(), message_id=MESSAGE_ID))
         trees = render.load(self.records, {})
@@ -2101,11 +2110,11 @@ class SeriesPage(unittest.TestCase):
         put(base.joinpath(*MAKE_ALL), record(producer=producer))
         put(base / "sparse" / "x.json", record("fail", "w\n", producer=producer))
         patch = commit("nvme: x", link=link or "")
-        series = dated(self.records, "linux", "v1-1-gabc")
+        message_id = fields.pop("message_id", THREAD if cover else "")
+        series = applied(self.records, "linux", str(message_id), "v1-1-gabc")
         for build in (B1, B2):
             put(series.joinpath(build, *MAKE_ALL), record(producer=producer))
             put(series / build / "sparse" / "x.json", record("fail", "w\nnew\n"))
-        message_id = fields.pop("message_id", THREAD if cover else "")
         if "cover_kept" in fields:
             fields["cover"] = fields.pop("cover_kept")
         put(series / "series.json", series_json(patch, message_id=message_id, **fields))
@@ -2722,7 +2731,7 @@ class Layout(unittest.TestCase):
 
     def test_a_series_on_its_day_against_its_base_in_its_release(self) -> None:
         base = released(self.records, "linux", "v7.4-rc2-470-g7e1392a42ea2")
-        tip = dated(self.records, "linux", "v7.4-rc2-472-gc05380122469")
+        tip = applied(self.records, "linux", "m@x", "v7.4-rc2-472-gc05380122469")
         self.assertEqual(base.parent.name, "v7.4")
         put(base.joinpath(B, *MAKE_ALL), record("fail", "old\n"))
         put(tip.joinpath(B, *MAKE_ALL), record("fail", "old\nnew\n"))
@@ -2743,9 +2752,38 @@ class Layout(unittest.TestCase):
         self.assertFalse(output.joinpath("linux", "v7.4").exists())
         self.assertFalse(output.joinpath("linux", "2026").exists())
 
+    def test_a_series_applied_twice(self) -> None:
+        """A series applied again on a newer base became a second commit."""
+        for name, base in (("v1-1-gx", "v1"), ("v2-1-gy", "v2")):
+            tip = applied(self.records, "linux", "m@x", name)
+            put(tip.joinpath(B, *MAKE_ALL), record())
+            came = series_json(commit(), message_id="m@x", base_name=base)
+            put(tip / "series.json", came)
+        sent = "Sun, 15 Nov 2026 02:15:37 +0000"
+        post(self.records, "m@x", letter("[PATCH 0/1] topic", sent))
+        unapplied(self.records, "m@x", "b4/shazam", record("fail"))
+        trees = render.load(self.records, {})
+        self.assertEqual([tree.commit for tree in trees], ["v1-1-gx", "v2-1-gy"])
+        self.assertEqual(render.load_unapplied(self.records, {}, trees), [])
+        output = self.dir / "public"
+        render.make_site(self.records, output)
+        for name in ("v1-1-gx", "v2-1-gy"):
+            overview = output.joinpath("linux", name, "index.html").read_text()
+            self.assertIn("<h1>[PATCH 0/1] topic</h1>", overview)
+
     def test_history(self) -> None:
         series = ("linux", "v1-1-gx")
+        inside = "linux/2026/11/15/m@x/v1-1-gx"
+
+        def is_commit(directory: tuple[str, ...]) -> bool:
+            return "/".join(directory) == inside
+
         for path, key in (
+            (f"{inside}/checkpatch.pl.json", series),
+            (f"{inside}/{B}/config", (*series, *B.split("/"))),
+            (f"{inside}/series.json", None),
+            ("linux/2026/11/15/m@x/b4/shazam.json", ("linux", "m@x")),
+            ("linux/2026/11/15/m@y/v1-1-gx/a.json", ("linux", "m@y")),
             (
                 "linux/v1/v1/b/x86_64/clang/make/all.json",
                 ("linux", "v1", *B.split("/")),
@@ -2768,21 +2806,26 @@ class Layout(unittest.TestCase):
             ("", None),
         ):
             with self.subTest(path=path):
-                self.assertEqual(render.tree_of(path.split("/")), key)
+                self.assertEqual(render.tree_of(path.split("/"), is_commit), key)
 
 
 def add_series(
     records: Path, name: str, cover: Mapping[str, object] | None, *lists: str
-) -> None:
-    """A series name on v1 to lists, built as B, from <name>@x when it has a cover."""
+) -> Path:
+    """A series name on v1 to lists, built as B, from <name>@x when it has a cover.
+
+    The directory of the commit it became.
+    """
     message_id = f"{name}@x" if cover is not None else ""
-    put(dated(records, "linux", name).joinpath(B, *MAKE_ALL), record())
+    tip = applied(records, "linux", message_id, name)
+    put(tip.joinpath(B, *MAKE_ALL), record())
     put(
-        dated(records, "linux", name) / "series.json",
+        tip / "series.json",
         series_json(commit(name), message_id=message_id, lists=list(lists)),
     )
     if cover is not None:
         post(records, message_id, cover)
+    return tip
 
 
 def base_build(records: Path) -> None:
@@ -3118,12 +3161,12 @@ class Index(unittest.TestCase):
         base = released(self.records, "linux", "v1")
         put(base.joinpath(B, "sparse", "x.json"), record())
         dates = ("Mon, 2 Mar 2026 10:00:00 +0000", "Fri, 13 Mar 2026 23:30:00 -0200")
-        for name, date in (("s1", dates[0]), ("s2", dates[1]), ("s3", None)):
-            add_series(self.records, name, letter(name, date))
+        tips = {
+            name: add_series(self.records, name, letter(name, date))
+            for name, date in (("s1", dates[0]), ("s2", dates[1]), ("s3", None))
+        }
         for name, data in (("s1", record("fail")), ("s2", record()), ("s3", "{")):
-            put(
-                dated(self.records, "linux", name).joinpath(B, "sparse", "x.json"), data
-            )
+            put(tips[name].joinpath(B, "sparse", "x.json"), data)
         unapplied(self.records, "m@x", "b4/shazam", record("fail"))
         post(self.records, "m@x", letter("b4", "Tue, 3 Mar 2026 11:00:00 +0000"))
         stats = self.index("stats.html")
@@ -3241,8 +3284,8 @@ class Machines(unittest.TestCase):
         self.output = self.dir / "public"
 
     def series(self, name: str, day: int, host: Mapping[str, object]) -> None:
-        add_series(self.records, name, letter(name, f"{day} Mar 2026 10:00:00 +0000"))
-        build = dated(self.records, "linux", name).joinpath(B)
+        date = f"{day} Mar 2026 10:00:00 +0000"
+        build = add_series(self.records, name, letter(name, date)).joinpath(B)
         for file, seconds in (("make/all.json", 600 * day), ("sparse/x.json", 1)):
             put(build / file, record(seconds=seconds, machine=host))
 
@@ -3518,9 +3561,10 @@ class Versions(unittest.TestCase):
         # An applied series keeps its letter's subject without the prefix.
         kept = {"subject": subject, "author": "A <a@x>", "date": "2026-03-16T10:00:00Z"}
         kept |= {"change_id": "", "revision": 3, "text": ""}
-        put(dated(self.records, "linux", "s3").joinpath(B, *MAKE_ALL), record())
+        tip = applied(self.records, "linux", "s3@x", "s3")
+        put(tip.joinpath(B, *MAKE_ALL), record())
         put(
-            dated(self.records, "linux", "s3") / "series.json",
+            tip / "series.json",
             series_json(commit("s3"), message_id="s3@x", cover=kept),
         )
         badge = r'class="lineage-badge(?: current)?"[^>]*>([^<]+)<'
@@ -3715,7 +3759,7 @@ class Site(unittest.TestCase):
         project = self.records / "javascript:alert(1)"
         base = released(self.records, project.name, "<x>base")
         base = base.joinpath("<x>", "x86_64", "clang")
-        tip = dated(self.records, project.name, "<x>series")
+        tip = applied(self.records, project.name, "m@x", "<x>series")
         series = tip.joinpath("<x>", "x86_64", "clang")
         x = "<x>\"'&"
         bad = {"command": x, "env": {"X": x}, "producer": {"name": x, "version": x}}
@@ -3789,19 +3833,17 @@ class Site(unittest.TestCase):
         message = self.dir / "message"
         put(message / "series.json", letter("outside", None) | {"message_id": "m@x"})
         put(message / "b4" / "shazam.json", record(output="outside"))
+        # A commit in a series linked from outside is no part of the records.
+        put(message / "s" / B / "make" / "all.json", record(output="outside"))
+        put(message / "s" / "series.json", series_json(commit(), message_id="m@x"))
         linked = dated(self.records, "p", "m@x")
         linked.parent.mkdir(parents=True)
         linked.symlink_to(message)
-        series = dated(self.records, "p", "s").joinpath(B)
-        put(series.joinpath(*MAKE_ALL), record())
-        put(
-            series.parent.parent.parent / "series.json",
-            series_json(commit(), message_id="m@x"),
-        )
         self.make()
         self.assertFalse(self.output.joinpath("p", "c", B, "config.txt").exists())
         self.assertFalse((self.output / "q").exists())
         self.assertFalse((self.output / "p" / "d").exists())
+        self.assertFalse((self.output / "p" / "s").exists())
         self.assertNotIn("outside", self.html())
 
     def test_cut(self) -> None:
@@ -3965,6 +4007,18 @@ class Git(unittest.TestCase):
             self.fail("the tree has no recorded commit")
         self.assertEqual(render.stamp(recorded.when), "2026-11-03 09:07")
         self.assertEqual(recorded.subject, "run one")
+
+    def test_dated_in_a_series(self) -> None:
+        records = self.dir / "records"
+        tip = applied(records, "p", "m@x", "v1-1-gx")
+        put(tip.joinpath(B, *MAKE_ALL), record())
+        put(tip / "series.json", series_json(commit(), message_id="m@x"))
+        self.checkout(records, records)
+        trees = render.load(records, render.history_of(self.path, records))
+        recorded = {tree.commit: tree.recorded for tree in trees}
+        self.assertEqual(sorted(recorded), ["c", "v1-1-gx"])
+        found = recorded["v1-1-gx"]
+        self.assertEqual(found.subject if found else None, "run one")
 
     def test_unapplied_dated(self) -> None:
         records = self.dir / "records"
@@ -4671,10 +4725,10 @@ class Listing(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.records = self.dir / "records"
         base_build(self.records)
-        add_series(self.records, "built", letter("[PATCH 0/1] built", DATES[2]))
+        built = add_series(self.records, "built", letter("[PATCH 0/1] built", DATES[2]))
         for directory, status in (
             (released(self.records, "linux", "v1"), "pass"),
-            (dated(self.records, "linux", "built"), "fail"),
+            (built, "fail"),
         ):
             put(directory.joinpath(B, "sparse", "x.json"), record(status))
         add_series(self.records, "local", None)
