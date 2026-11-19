@@ -240,9 +240,30 @@ About is Octicons', under MIT.
 - The report's counts come from the function that fills the page's row,
   so the two cannot disagree. Two renders of the same tree are the same
   bytes.
-- The report says how to get its findings again: the base, the way the
-  series was applied, the command. Run by hand without them, a warning
-  came back on another line of another commit.
+- A finding where the series failed has a section: introduced, failing
+  on both with new lines, or failing where the base skips. Every other
+  finding is named by its key under its group, a build at a time, and
+  links to its record where the site has an address. One report counted
+  12 unstable tests, 7 failing where the base skips and 9 skipped, and
+  named none of the 28.
+- The report says how to get its findings again: the commit tested,
+  fetched from the public tree its `series.json` names, with the base
+  beside it, or else the series applied again; then each section's
+  command. Run by hand without them, a warning came back on another line
+  of another commit. A series applied again has other hashes: git
+  commits its tip with the identity and the date of the machine that
+  applies it, and no producer fixes either.
+- The report names no environment for the tools. kdevops-ng runs on a
+  distribution's packages as well as in its own Nix shell, and the
+  reader chooses. Each section gives the versions its record ran.
+- Where kdevops-ng alone ran a series' records, the report gives its
+  checkout at the revision the records name, or lists the revisions they
+  name, and its tasks that apply the series, configure and build each
+  build, and run each section's command. A blktests section showed
+  `check nvme/006`, which no one can run as it stands: it runs as root
+  in a guest that boots the build. A build's `.config` comes from the
+  site, since another revision of the producer may make another. Any
+  other producer's records show their commands alone.
 
 ### Rendering
 
@@ -279,10 +300,13 @@ About is Octicons', under MIT.
 1. `commands.json`. The renderer takes the build each entry names, and
    does not read the list: an entry of make that names no build shows on
    the page of no build.
-2. One producer's ways. Where kdevops-ng alone ran a series' records,
-   the report repeats how that producer applies a series, and a
-   producer's version links to its commit only for that name. A record
-   has no field for either.
+2. One producer's ways. The task of kdevops-ng that reruns each record
+   is a table in the renderer, and a producer's version links to its
+   commit only for that name. The table stays there
+   until a record names the task that made it. The other way is an
+   optional field of each invocation that the producer writes: its own
+   command that ran the entry, which the report shows as it is. The
+   renderer then knows no producer, and the format gains a field.
 3. Where a line of code is shown. A `path:LINE` links to one published
    tree for each project, fixed in the renderer.
 4. The older tests' records. Most of their trees predate fields the

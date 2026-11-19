@@ -57,6 +57,7 @@ from record import (
     OBJECTS,
     YEAR,
     is_message,
+    names_of,
     unmoved,
 )
 
@@ -186,9 +187,8 @@ LORE = "https://lore.kernel.org/all/"
 # Where a producer publishes its own commits, by its name: its version, when
 # REVISION reads it as one, links there. Any other producer's shows as text.
 KDEVOPS_NG_NAME = "kdevops-ng"
-PRODUCER_COMMITS = {
-    KDEVOPS_NG_NAME: "https://github.com/linux-kdevops/kdevops-ng/commit/"
-}
+KDEVOPS_NG = "https://github.com/linux-kdevops/kdevops-ng"
+PRODUCER_COMMITS = {KDEVOPS_NG_NAME: f"{KDEVOPS_NG}/commit/"}
 REVISION = re.compile(r"([0-9a-f]{40})(-dirty)?")
 # The project, as the site names and links itself.
 NAME = "kresults"
@@ -808,9 +808,11 @@ class Record:
     origin: str = ""
     run: str = ""
     resources: tuple[Figure, ...] = ()
-    # The file or object its subject names, for a check of one, and the test.
+    # The file or object its subject names, for a check of one, the test,
+    # and the range of commits a check of the series read.
     file: str | None = None
     test: str | None = None
+    range: str | None = None
     # Whether it checks the series itself, which no base has: its subject
     # names a range of commits, or it is the build of an earlier commit.
     series_check: bool = False
@@ -1301,6 +1303,7 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
         resources=last.resources,
         file=subject.file if subject else None,
         test=subject.test if subject else None,
+        range=subject.range if subject else None,
         series_check=subject is not None and subject.range is not None,
         runs=len(invoked),
     )
@@ -5264,6 +5267,8 @@ RULE = "-" * WIDTH
 # The longest line RFC 5322 allows, in octets, and what ends one cut to fit.
 LONGEST = 998
 TRUNCATED = " [truncated]"
+# A long option, which a command's line keeps beside its value.
+OPTION = re.compile(r"--[\w-]+")
 # A patch's Link: trailer as b4 and lore write it, and the Message-ID in it.
 MSGID_LINK = re.compile(
     r"https://(?:patch\.msgid\.link|lore\.kernel\.org/[^/]+)/([^/]+)/?"
@@ -5274,20 +5279,114 @@ MIME = (
     "Content-Transfer-Encoding: 8bit\n"
 )
 SIGNATURE = f"-- \n{NAME} {HOME}"
-# How the producer named KDEVOPS_NG_NAME applies a series, which a report
-# repeats when it alone ran the series' records: in the shell of its flake,
-# pinned by a revision after a "/", and committed as itself on the author's
-# date, so that a commit's hash depends on the series alone.
-FLAKE = "github:linux-kdevops/kdevops-ng"
-COMMITTER = (
-    "GIT_COMMITTER_NAME=kdevops-ng",
-    "GIT_COMMITTER_EMAIL=kdevops-ng@localhost",
+# What a report gives a section of its own: the groups of FINDINGS where the
+# series failed. Every other finding it names by its key.
+FAILING = frozenset(
+    change for changes, kind, _ in FINDINGS if kind == "fail" for change in changes
 )
-SHAZAM_FLAGS = (
-    "GIT_CONFIG_COUNT=1",
-    "GIT_CONFIG_KEY_0=b4.shazam-am-flags",
-    "GIT_CONFIG_VALUE_0=--committer-date-is-author-date",
+# kdevops-ng's page, in its checkout, of the tools its tasks call by name.
+REQUIREMENTS = "docs/getting-started/requirements.rst"
+
+
+@dataclass(frozen=True, slots=True)
+class Rerun:
+    """A producer's task that reruns the records of a key.
+
+    key names the records as commands.json does. Each word is filled by
+    format_map() from what fields() reads of a record, and a record that
+    cannot fill one shows its command alone. env names the variables of the
+    record's env that the task hands its tool, and note says what NAME, which
+    no record holds, stands for.
+    """
+
+    key: str
+    words: tuple[str, ...]
+    env: tuple[str, ...] = ()
+    note: str = ""
+
+
+# The variables of the caller's environment that kdevops-ng's kernel tasks
+# and its QEMU tasks hand their tools.
+KBUILD_ENV = ("ARCH", "LLVM")
+QEMU_ENV = ("CC", "CXX")
+IN_TREE = ("--directory", "{directory}")
+B4_TASKS = tuple(
+    Rerun(
+        f"b4/{name}",
+        (
+            f"tasks/b4/{name}",
+            *IN_TREE,
+            "--message-id",
+            "{message_id}",
+            "--project",
+            "{project}",
+        ),
+    )
+    for name in ("mbox", "shazam")
 )
+# The task that reruns a record, by the producer that alone ran the series'
+# records, its project, and the first key that matches the record's. No
+# record names its task (designs/site.md, Open 2).
+RERUNS: Mapping[str, Mapping[str, tuple[Rerun, ...]]] = {
+    KDEVOPS_NG_NAME: {
+        "linux": (
+            Rerun(
+                f"{MAKE}/*config",
+                ("tasks/kernel/kconfig", *IN_TREE, "--target", "{name}"),
+                KBUILD_ENV,
+            ),
+            Rerun(
+                "merge_config.sh",
+                ("tasks/kernel/merge_config", *IN_TREE, "--profile", "{profiles}"),
+                KBUILD_ENV,
+            ),
+            Rerun(BUILD, ("tasks/kernel/build", *IN_TREE), KBUILD_ENV),
+            Rerun(
+                "sparse/**",
+                ("tasks/kernel/sparse", *IN_TREE, "--object", "{file}"),
+                KBUILD_ENV,
+            ),
+            Rerun(
+                "smatch/**",
+                ("tasks/kernel/smatch", *IN_TREE, "--object", "{file}"),
+                KBUILD_ENV,
+            ),
+            Rerun(
+                "checkpatch.pl",
+                ("tasks/kernel/checkpatch", *IN_TREE, "--range", "{range}"),
+                KBUILD_ENV,
+            ),
+            Rerun(
+                "blktests/*/**",
+                ("tasks/blktests/start", "--machine", "NAME", "--group", "{test}"),
+                note="NAME is a guest that boots this build, made as kdevops-ng's"
+                " docs/tasks/blktests.rst says. Its blktests config sets the"
+                " device and transport {device} names.",
+            ),
+            Rerun(
+                "fio/*/**",
+                ("tasks/fio/start", "--machine", "NAME", "--job", "{name}"),
+                note="NAME is a guest that boots this build, made as kdevops-ng's"
+                " docs/tasks/fio.rst says. Its fio config sets the device {device}.",
+            ),
+            *B4_TASKS,
+        ),
+        "qemu": (
+            Rerun(
+                "configure",
+                ("tasks/qemu/configure", *IN_TREE, "--target-list", "{targets}"),
+                QEMU_ENV,
+            ),
+            Rerun(BUILD, ("tasks/qemu/build", *IN_TREE), QEMU_ENV),
+            Rerun(
+                "checkpatch.pl",
+                ("tasks/qemu/checkpatch", *IN_TREE, "--range", "{range}"),
+                QEMU_ENV,
+            ),
+            *B4_TASKS,
+        ),
+    }
+}
 
 
 def prose(text: str, indent: str = "", hang: str = "") -> str:
@@ -5379,12 +5478,19 @@ def printed(comparison: Comparison, record: Record) -> list[str]:
 def shell(*words: str) -> str:
     """A command as a "$ " line, continued with backslashes past WIDTH.
 
-    A word longer than a line stays whole.
+    An option stays on the line of the value after it, as a task's usage
+    writes it, and a word longer than a line stays whole.
     """
+    units: list[str] = []
+    for word in words:
+        if units and OPTION.fullmatch(units[-1]) and not word.startswith("-"):
+            units[-1] += f" {word}"
+        else:
+            units.append(word)
     rows = ["$"]
-    for n, word in enumerate(words, 1):
+    for n, word in enumerate(units, 1):
         joined = f"{rows[-1]} {word}"
-        room = WIDTH - (len(" \\") if n < len(words) else 0)
+        room = WIDTH - (len(" \\") if n < len(units) else 0)
         if len(joined) <= room or rows[-1] == "$":
             rows[-1] = joined
         else:
@@ -5398,65 +5504,251 @@ def ran_by(overview: Overview) -> list[Producer]:
     return all_producers(page.tree for page in overview.builds)
 
 
-def pinned(overview: Overview) -> str | None:
-    """The one revision of its producer that ran every record, if public.
+def reruns_of(overview: Overview) -> tuple[Rerun, ...]:
+    """The tasks that rerun the series' records, if KDEVOPS_NG_NAME alone ran them."""
+    names = {producer.name for producer in ran_by(overview)}
+    if names != {KDEVOPS_NG_NAME}:
+        return ()
+    return RERUNS[KDEVOPS_NG_NAME].get(overview.project, ())
 
-    None when two producers or revisions ran them, or it is -dirty.
+
+def clone(project: str, suffix: str = "") -> str:
+    """Where the commands of a report keep a clone of project, as a shell word."""
+    return "~/" + shlex.quote(project + suffix)
+
+
+def fields(
+    tree: Tree, key: str, record: Record | None, message_id: str
+) -> dict[str, str]:
+    """What a Rerun's words take of a record of key in tree, quoted for a shell.
+
+    name is the key's last part, and device its directory under the tool's.
     """
-    named = ran_by(overview)
-    match = REVISION.fullmatch(named[0].version) if len(named) == 1 else None
-    return named[0].version if match and not match[2] else None
+    parts = key.split("/")
+    found = {"name": parts[-1], "project": tree.project, "message_id": message_id}
+    if under := parts[1:-1]:
+        found["device"] = under[0]
+    if tree.build:
+        found["profiles"] = JOIN.join(tree.build.configuration)
+    if record:
+        found |= {
+            "file": record.file or "",
+            "test": record.test or "",
+            "range": record.range or "",
+        }
+        if targets := TARGET_LIST.match(record.command):
+            found["targets"] = targets[1]
+    quoted = {name: shlex.quote(value) for name, value in found.items() if value}
+    return quoted | {"directory": clone(tree.project)}
 
 
-def reproduce(overview: Overview, series: Series, message_id: str) -> str:
-    """The commands that apply the series as its producer did, commit for commit.
+def task(
+    reruns: Sequence[Rerun],
+    key: str,
+    values: Mapping[str, str],
+    env: Sequence[tuple[str, str]] = (),
+) -> list[str]:
+    """The task of reruns for a record of key, then its note; none without one.
 
-    Of a producer other than KDEVOPS_NG_NAME, only what any takes: the base
-    and b4.
+    values fill its words. Of env, the record's, the variables the task
+    hands its tool go before it.
     """
-    if {producer.name for producer in ran_by(overview)} != {KDEVOPS_NG_NAME}:
-        commands = [
-            shell("git", "checkout", series.base),
-            shell("b4", "shazam", message_id),
-        ]
-        return "Run these in a clone of the project.\n\n" + "\n".join(commands)
-    said = [
-        (
-            "Run these in a Linux clone. The exports make git commit as kdevops-ng"
-            " did, so commit hashes in the output match."
-        )
+    rerun = next(
+        (rerun for rerun in reruns if names_of(rerun.key).fullmatch(key)), None
+    )
+    if rerun is None:
+        return []
+    try:
+        words = [word.format_map(values) for word in rerun.words]
+        note = rerun.note.format_map(values)
+    except KeyError:
+        return []
+    assignments = [
+        f"{name}={shlex.quote(value)}" for name, value in env if name in rerun.env
     ]
-    flake = FLAKE
-    if revision := pinned(overview):
-        flake += "/" + revision
-    else:
-        said.append(
-            "The records don't name one published kdevops-ng revision, so"
-            " this takes the latest."
-        )
+    said = [shell(*map(verbatim, [*assignments, *words]))]
+    return [*said, prose(note)] if note else said
+
+
+def checkout(overview: Overview) -> str:
+    """Where KDEVOPS_NG_NAME comes from, at the revision its records name.
+
+    Several revisions are listed, and one with changes not committed named.
+    """
+    named = [
+        producer.version
+        for producer in ran_by(overview)
+        if producer.name == KDEVOPS_NG_NAME and producer.version
+    ]
+    said = (
+        f"{KDEVOPS_NG_NAME}'s tasks rerun what it ran. Run them in its checkout,"
+        f" with a clone of the project at {clone(overview.project)}"
+    )
     commands = [
-        shell("git", "checkout", series.base),
-        shell("nix", "develop", flake),
-        shell("export", *COMMITTER),
-        shell("export", *SHAZAM_FLAGS),
-        shell("b4", "shazam", "--add-link", message_id),
+        shell("git", "clone", f"{KDEVOPS_NG}.git"),
+        shell("cd", KDEVOPS_NG_NAME),
     ]
-    return "\n".join(map(prose, said)) + "\n\n" + "\n".join(commands)
+    after = ""
+    if len(named) == 1 and not named[0].endswith(DIRTY):
+        said += ", at the revision the records name"
+        commands.append(shell("git", "checkout", shlex.quote(named[0])))
+    elif len(named) == 1:
+        after = f"The records name {KDEVOPS_NG_NAME} {named[0]}, with changes"
+        after += " not committed. "
+    elif named:
+        listed = ", ".join(named[:-1]) + f" and {named[-1]}"
+        after = f"The records name {len(named)} revisions of {KDEVOPS_NG_NAME}:"
+        after += f" {listed}. "
+    after += (
+        "The tools are yours to install, from your distribution's packages or"
+        f" as {REQUIREMENTS} of {KDEVOPS_NG_NAME} says. Each section below"
+        " names the versions that ran."
+    )
+    return block(f"{said}:", commands) + f"\n\n{prose(after)}"
 
 
-def build_config(page: Page, address: str | None) -> list[str]:
-    """How to put a build's .config where a check of the build reads it."""
+def block(lead: str, commands: Sequence[str]) -> str:
+    """What a report says, then the commands it says it of."""
+    return prose(lead) + "\n\n" + "\n".join(commands)
+
+
+def fetched(overview: Overview, series: Series, *, in_clone: bool) -> list[str]:
+    """The commands that fetch the commit tested from the first public tree.
+
+    in_clone names the clone the producer's tasks take, since they run in
+    the producer's checkout. None unless series.json names the tree, the
+    ref and the commit.
+    """
+    if not (series.trees and series.ref and series.commit):
+        return []
+    at = ["-C", clone(overview.project)] if in_clone else []
+    tree = shlex.quote(series.trees[0].url)
+    return [
+        shell("git", *at, "fetch", tree, shlex.quote(series.ref)),
+        shell("git", *at, "checkout", shlex.quote(series.commit)),
+    ]
+
+
+def report_tree(
+    overview: Overview, series: Series, message_id: str, reruns: Sequence[Rerun]
+) -> list[str]:
+    """How to get the tree tested and its base, by git or by applying the series.
+
+    With reruns, the producer's tasks apply it in their clone and the base
+    goes beside it. Without, only what any producer takes: the base and b4.
+    """
+    base = shlex.quote(series.base)
+    fetch = fetched(overview, series, in_clone=bool(reruns))
+    tested = ""
+    if fetch:
+        tested = f"The series as tested is {series.commit} of {series.trees[0].url}:"
+    other = "its commits then have other hashes than those tested:"
+    said = [block(tested, fetch)] if fetch else []
+    if reruns:
+        directory = clone(overview.project)
+        add = ("git", "-C", directory, "worktree", "add")
+        worktree = shell(*add, clone(overview.project, "-base"), base)
+        lead = "Each finding is set against the base, here in a worktree beside"
+        lead += f" {directory}:"
+        said.append(block(lead, [worktree]))
+        values = fields(overview.builds[0].tree, FETCH, None, message_id)
+        if applied := [
+            *task(reruns, FETCH, values),
+            *task(reruns, "b4/shazam", values),
+        ]:
+            lead = f"Apply the series with {KDEVOPS_NG_NAME}'s tasks"
+            if fetch:
+                lead = (
+                    f"Or apply it with {KDEVOPS_NG_NAME}'s tasks, in place of the fetch"
+                )
+            said.append(block(f"{lead}; {other}", applied))
+        return said
+    if fetch:
+        said[0] = block(f"Run these in a clone of the project. {tested}", fetch)
+    applied = [shell("git", "checkout", base), shell("b4", "shazam", message_id)]
+    if message_id and fetch:
+        lead = f"Or apply it on its base, which each finding is set against; {other}"
+        said.append(block(lead, applied))
+    elif message_id:
+        lead = (
+            "Run these in a clone of the project: the base, which each finding"
+            " is set against, then the series on it."
+        )
+        said.append(block(lead, applied))
+    elif fetch:
+        lead = "Each finding is set against the base:"
+        said.append(block(lead, [shell("git", "checkout", base)]))
+    return said
+
+
+def build_config(page: Page, address: str | None, tree: str = "") -> list[str]:
+    """How to put a build's .config tested in build/ of tree, which its checks read.
+
+    tree is "" for the one the commands run in.
+    """
     if page.tree.config is None:
         return []
+    target = f"{tree}/build/.config" if tree else "build/.config"
     if address:
         where = public(address, *page.tree.parts, CONFIG)
-        return [shell("curl", "--create-dirs", "--output", "build/.config", where)]
-    return [
-        prose(
-            f"Its .config is {CONFIG} beside the build's page; copy it to"
-            " build/.config first."
+        return [shell("curl", "--create-dirs", "--output", target, where)]
+    said = f"Its .config is {CONFIG} beside the build's page; copy it to {target}."
+    return [prose(said)]
+
+
+def configure_key(build: Build) -> str:
+    """The record of the command that wrote a build's .config."""
+    target = build.configuration[0]
+    if len(build.configuration) == 1 and TARGETS.fullmatch(target):
+        return f"{MAKE}/{target}"
+    return "merge_config.sh"
+
+
+def report_builds(
+    overview: Overview, address: str | None, reruns: Sequence[Rerun]
+) -> str | None:
+    """How each build is configured and built, with the .config tested put in place.
+
+    With reruns, by the producer's tasks in their clone; without, the
+    .config alone. None when there is nothing to say.
+    """
+    directory = clone(overview.project) if reruns else ""
+    found: list[str] = []
+    for page in overview.builds:
+        tree, build = page.tree, page.tree.build
+        if build is None:
+            continue
+        config = build_config(page, address, directory)
+        keys = (configure_key(build), BUILD) if reruns else ()
+        # Either record names the variables of the build, as ARCH and LLVM.
+        made = [
+            entry for key in keys if isinstance(entry := tree.records.get(key), Record)
+        ]
+        steps: list[str] = []
+        for key in keys:
+            record = tree.records.get(key)
+            record = record if isinstance(record, Record) else None
+            values = fields(tree, key, record, "")
+            env = (record or made[0]).env if record or made else ()
+            steps.append("\n".join(task(reruns, key, values, env)))
+        rows = [*steps[:1], *config, *steps[1:]] if reruns else config
+        if rows := [row for row in rows if row]:
+            found.append("\n".join([prose(f"{report_name(tree)}:"), *rows]))
+    if not found:
+        return None
+    if reruns:
+        lead = (
+            f"{KDEVOPS_NG_NAME} configures and builds each build in {directory},"
+            f" and the base's the same way in {clone(overview.project, '-base')}."
         )
-    ]
+        if any(page.tree.config is not None for page in overview.builds):
+            lead += (
+                " The .config tested goes in place before the build, since another"
+                f" revision of {KDEVOPS_NG_NAME} may make another."
+            )
+    else:
+        lead = "The checks of each build read the .config tested in build/:"
+    return prose(lead) + "\n\n" + "\n\n".join(found)
 
 
 def quoted(rows: Sequence[str], seen: dict[str, str], name: str) -> str:
@@ -5490,52 +5782,93 @@ def quoted(rows: Sequence[str], seen: dict[str, str], name: str) -> str:
 
 
 def report_head(
-    page: Page, key: str, record: Record, link: str | None, fetch: list[str]
+    page: Page, key: str, record: Record, link: str | None, rerun: Sequence[str]
 ) -> list[str]:
-    """Whose a section is, how it stands, where, and the commands to rerun it.
+    """Whose a section is, how it stands, where, and the commands that rerun it.
 
-    fetch puts the build's .config in place first. Its tools follow, each
-    as named and with its build.
+    rerun is the producer's task, which runs the record's command. The tools
+    follow, each as named and with its build.
     """
     comparison = page.comparisons[key]
     head = [RULE, prose(f"{key}, {report_name(page.tree)}")]
     head += [prose(", ".join([comparison.label, *comparison.notes]))]
-    head += [*filter(None, [link]), *fetch, "$ " + verbatim(record.command_line)]
+    head += [*filter(None, [link]), *rerun]
+    if rerun:
+        head.append("The task runs:")
+    head.append("$ " + verbatim(record.command_line))
     tools = ", ".join(f"{tool.named} ({tool.build})" for tool in record.tools)
     return [*head, prose(f"With {tools}")]
 
 
-def report_sections(page: Page, address: str | None, seen: dict[str, str]) -> list[str]:
-    """A section per record the series introduced, or added lines to, in a build.
+def by_suite(page: Page) -> list[str]:
+    """The keys a build's page compares, by tool in the order suites() gives."""
+    order = suites(page)
+    return sorted(page.comparisons, key=lambda key: order.index(suite_of(key)))
 
-    They come by tool in the order of the build's page, as suites() gives
-    it. Its anchor is that page's, which anchors() keeps by the keys alone.
-    The first check of the configured build, not of the series alone,
-    fetches the build's .config. seen is as quoted() keeps it.
+
+def page_address(page: Page, address: str | None) -> str | None:
+    return public(address, *page.tree.parts, "index.html") if address else None
+
+
+def report_sections(
+    page: Page,
+    address: str | None,
+    seen: dict[str, str],
+    reruns: Sequence[Rerun],
+    message_id: str,
+) -> list[str]:
+    """A section per record a build failed in, by a group of FAILING.
+
+    They come by tool in the order of the build's page. Its anchor is that
+    page's, which anchors() keeps by the keys alone. seen is as quoted()
+    keeps it.
     """
     ids = anchors(page.comparisons)
-    page_url = public(address, *page.tree.parts, "index.html") if address else None
-    fetch = build_config(page, address)
+    at = page_address(page, address)
     sections: list[str] = []
-    order = suites(page)
-    for key in sorted(page.comparisons, key=lambda key: order.index(suite_of(key))):
+    for key in by_suite(page):
         comparison = page.comparisons[key]
         record = page.tree.records.get(key)
-        if comparison.change not in INTRODUCING or not isinstance(record, Record):
+        if comparison.change not in FAILING or not isinstance(record, Record):
             continue
-        link = f"{page_url}#{ids[key]}" if page_url else None
-        configured = not record.series_check
-        head = report_head(page, key, record, link, fetch if configured else [])
-        if configured:
-            fetch = []
+        link = f"{at}#{ids[key]}" if at else None
+        values = fields(page.tree, key, record, message_id)
+        rerun = task(reruns, key, values, record.env)
+        head = report_head(page, key, record, link, rerun)
         rows = printed(comparison, record)
         name = f"{key}, {report_name(page.tree)}"
         sections.append("\n".join(head) + "\n\n" + quoted(rows, seen, name))
     return sections
 
 
+def report_others(page: Page, address: str | None) -> str | None:
+    """Every other finding of a build by its key, under its group of FINDINGS.
+
+    Each links to its anchor on the build's page where address is given.
+    None when the build has no such finding.
+    """
+    ids = anchors(page.comparisons)
+    at = page_address(page, address)
+    keys = by_suite(page)
+    groups: list[str] = []
+    for changes, kind, meaning in FINDINGS:
+        found = [key for key in keys if page.comparisons[key].change in changes]
+        if kind == "fail" or not found:
+            continue
+        rows = [f"{len(found)} {meaning}:"]
+        for key in found:
+            rows.append(prose(key, "  "))
+            if at:
+                rows.append(f"    {at}#{ids[key]}")
+        groups.append("\n".join(rows))
+    if not groups:
+        return None
+    head = prose(f"Other findings, {report_name(page.tree)}")
+    return f"{RULE}\n{head}\n\n" + "\n\n".join(groups)
+
+
 def report(overview: Overview, series: Series, address: str | None = None) -> str:
-    """A series' report: a reply to its thread with what it introduced.
+    """A series' report: a reply to its thread with what it found.
 
     It depends on the records and address alone, so a rerender is identical;
     without address it links nothing.
@@ -5558,11 +5891,16 @@ def report(overview: Overview, series: Series, address: str | None = None) -> st
     ]
     if address:
         said.append("Full results:\n" + public(address, *overview.parts, "index.html"))
-    if message_id:
-        said.append(reproduce(overview, series, message_id))
+    reruns = reruns_of(overview)
+    if reruns:
+        said.append(checkout(overview))
+    said += report_tree(overview, series, message_id, reruns)
+    if builds := report_builds(overview, address, reruns):
+        said.append(builds)
     seen: dict[str, str] = {}
     for page in overview.builds:
-        said += report_sections(page, address, seen)
+        said += report_sections(page, address, seen, reruns, message_id)
+    said += filter(None, (report_others(page, address) for page in overview.builds))
     headers = report_headers(title_of(overview.cover, series), message_id)
     return headers + "\n" + "\n\n".join([*said, SIGNATURE]) + "\n"
 

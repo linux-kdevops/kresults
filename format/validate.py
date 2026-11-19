@@ -35,6 +35,7 @@ from record import (
     is_commit_in,
     is_message,
     known,
+    names_of,
     release_of,
     run_of,
 )
@@ -141,12 +142,6 @@ SCHEMAS: dict[str, Validator] = {
 class Command(TypedDict):
     record: str
     reads: str
-
-
-def names_of(record: str) -> re.Pattern[str]:
-    """Return what matches a record's name: * is a name or part of one, ** a path."""
-    path = re.escape(record).replace(r"\*\*", "[^/]+(?:/[^/]+)*")
-    return re.compile(path.replace(r"\*", "[^/]+"))
 
 
 PROJECTS: dict[str, dict[str, list[Command]]] = known()["projects"]

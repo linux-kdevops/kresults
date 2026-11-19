@@ -436,6 +436,12 @@ def known() -> Json:
     return json.loads(Path(__file__).resolve().with_name("commands.json").read_bytes())
 
 
+def names_of(record: str) -> re.Pattern[str]:
+    """Return what matches a record's name: * is a name or part of one, ** a path."""
+    path = re.escape(record).replace(r"\*\*", "[^/]+(?:/[^/]+)*")
+    return re.compile(path.replace(r"\*", "[^/]+"))
+
+
 def listed(project: str) -> Json:
     """Return what commands.json lists for a project: its commands and their env."""
     projects = known()["projects"]

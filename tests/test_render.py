@@ -4323,6 +4323,55 @@ def mailed(
     return render.report(overview, on, address)
 
 
+# A series of one patch on v1.
+ON = render.Series("b" * 40, "v1", (render.Commit("c" * 40, "nvme: x", "A <a@x>"),), ())
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Setting:
+    """The project, build and series of a report's trees."""
+
+    project: str = "linux"
+    build: str | None = B1
+    series: render.Series = ON
+
+
+def reported(
+    mine: Mapping[str, render.Entry],
+    theirs: Mapping[str, render.Entry],
+    *,
+    runs: Mapping[str, tuple[render.Record, ...]] | None = None,
+    address: str | None = None,
+    setting: Setting | None = None,
+) -> str:
+    """The report of a series with a cover letter, its records mine, its base's theirs.
+
+    runs are the series' entries of a record.
+    """
+    setting = setting or Setting()
+    on = setting.series
+    built = as_build(setting.build) if setting.build else None
+    old = render.Tree(setting.project, "v1", built, theirs, None, None, None)
+    new = render.Tree(
+        setting.project,
+        "v1-1-gabc",
+        built,
+        mine,
+        on,
+        None,
+        None,
+        cover("x"),
+        runs=runs or {},
+    )
+    overview = render.overviews_of(render.pages_of([old, new]))[1]
+    return render.report(overview, on, address)
+
+
+def made(status: str, **extra: object) -> render.Record:
+    """An entry of a record with extra as record() takes it, printing "o"."""
+    return render.parse_record(record(status, "o\n", **extra))
+
+
 def said(text: str) -> list[str]:
     """The lines of a report's body up to its first section or signature."""
     body = text.partition("\n\n")[2].split("\n")
@@ -4347,7 +4396,8 @@ class Report(unittest.TestCase):
                 "kdevops-ng built this series of 1 patch on v1 ("
             )
         )
-        self.assertIn("\n$ b4 shazam --add-link m@x\n", text)
+        shazam = "tasks/b4/shazam --directory ~/linux --message-id m@x --project linux"
+        self.assertIn(f"\n$ {shazam}\n", text)
         reply = mailed("w\n", cover=cover("RE: [PATCH] x"))
         self.assertTrue(reply.startswith("Subject: RE: [PATCH] x\n"))
 
@@ -4355,11 +4405,16 @@ class Report(unittest.TestCase):
         text = mailed("w\n")
         self.assertTrue(text.startswith("Subject: Re: nvme: x\nMIME-Version: 1.0\n"))
         self.assertNotIn("In-Reply-To", text)
-        self.assertNotIn("b4 shazam", text)
+        self.assertNotIn("b4/shazam", text)
+        self.assertNotIn("b4/mbox", text)
         linked = mailed("w\n", link=LINK)
         message_id = "20260101-topic-v1-1-0123456789ab@example.org"
         self.assertIn(f"\nIn-Reply-To: <{message_id}>\n", linked)
-        self.assertIn(f"\n$ b4 shazam --add-link {message_id}\n", linked)
+        self.assertIn(
+            "\n$ tasks/b4/shazam --directory ~/linux \\\n"
+            f"    --message-id {message_id} \\\n    --project linux\n",
+            linked,
+        )
         self.assertNotIn("In-Reply-To", mailed("w\n", link="https://e.org/x@y"))
 
     def test_non_ascii_subject(self) -> None:
@@ -4442,63 +4497,278 @@ class Report(unittest.TestCase):
         self.assertNotIn("e.org", bare)
         self.assertNotIn("Full results", bare)
 
-    def test_reproduce_pinned(self) -> None:
+    def test_kdevops_ng(self) -> None:
         text = mailed("w\n", cover=cover("x"), producer=kdevops_ng(SHA))
         self.assertIn(
-            "\n\nRun these in a Linux clone. The exports make git commit as"
-            " kdevops-ng\ndid, so commit hashes in the output match.\n\n"
-            f"$ git checkout {'b' * 40}\n"
-            f"$ nix develop \\\n    github:linux-kdevops/kdevops-ng/{SHA}\n"
-            "$ export GIT_COMMITTER_NAME=kdevops-ng \\\n"
-            "    GIT_COMMITTER_EMAIL=kdevops-ng@localhost\n"
-            "$ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=b4.shazam-am-flags \\\n"
-            "    GIT_CONFIG_VALUE_0=--committer-date-is-author-date\n"
-            "$ b4 shazam --add-link m@x\n\n",
+            "\n\nkdevops-ng's tasks rerun what it ran. Run them in its checkout,"
+            " with a\nclone of the project at ~/linux, at the revision the records"
+            " name:\n\n"
+            "$ git clone https://github.com/linux-kdevops/kdevops-ng.git\n"
+            "$ cd kdevops-ng\n"
+            f"$ git checkout {SHA}\n\n"
+            "The tools are yours to install, from your distribution's packages or"
+            " as\ndocs/getting-started/requirements.rst of kdevops-ng says. Each"
+            " section\nbelow names the versions that ran.\n\n"
+            "Each finding is set against the base, here in a worktree beside"
+            " ~/linux:\n\n"
+            "$ git -C ~/linux worktree add ~/linux-base \\\n"
+            f"    {'b' * 40}\n\n"
+            "Apply the series with kdevops-ng's tasks; its commits then have other"
+            "\nhashes than those tested:\n\n"
+            "$ tasks/b4/mbox --directory ~/linux --message-id m@x --project linux\n"
+            "$ tasks/b4/shazam --directory ~/linux --message-id m@x --project linux"
+            "\n\n",
             text,
         )
-        self.assertNotIn("no single published", text)
+        self.assertIn(f"\n{WITH}\n", text)
+        for gone in ("nix develop", "GIT_COMMITTER", "GIT_CONFIG", "export", "match"):
+            self.assertNotIn(gone, text)
 
     def test_another_producer(self) -> None:
         other = {"name": "other-ci", "version": SHA}
-        text = mailed("w\n", cover=cover("x"), producer=other)
+        builds = Builds(config=b"C=y\n")
+        text = mailed(
+            "w\n",
+            cover=cover("x"),
+            producer=other,
+            address="https://e.org",
+            builds=builds,
+        )
         self.assertIn("\n\nother-ci built this series of 1 patch on v1 (", text)
         self.assertIn(
-            "\n\nRun these in a clone of the project.\n\n"
-            f"$ git checkout {'b' * 40}\n$ b4 shazam m@x\n\n",
+            "\n\nRun these in a clone of the project: the base, which each finding"
+            " is set\nagainst, then the series on it.\n\n"
+            f"$ git checkout {'b' * 40}\n$ b4 shazam m@x\n\n"
+            "The checks of each build read the .config tested in build/:\n\n"
+            f"{B1}:\n$ curl --create-dirs --output build/.config \\\n"
+            f"    https://e.org/linux/v1-1-gabc/{B1}/config.txt\n\n",
             text,
         )
-        self.assertNotIn("nix develop", text)
-        self.assertNotIn("GIT_COMMITTER_NAME", text)
+        self.assertIn(f"\n$ ARCH=x86_64 LLVM=1 make -s\n{WITH}\n", text)
+        for gone in ("tasks/", "kdevops-ng", "The task runs", "~/linux", "nix develop"):
+            self.assertNotIn(gone, text)
         self.assertTrue(
             text.endswith("-- \nkresults https://github.com/linux-kdevops/kresults\n")
         )
 
-    def test_reproduce_unpinned(self) -> None:
-        older = parsed("fail", "w\n")
-        for producer in (PRODUCER, kdevops_ng(SHA + "-dirty"), kdevops_ng("v1")):
-            with self.subTest(producer=producer):
-                text = mailed("w\n", cover=cover("x"), producer=producer)
-                self.assertIn("\n$ nix develop github:linux-kdevops/kdevops-ng\n", text)
-                self.assertIn("\nThe records don't name one published", text)
-        # One record names SHA, another none.
-        commit = render.Commit("c" * 40, "nvme: x", "A <a@x>")
-        on = render.Series("b" * 40, "v1", (commit,), ())
-        named = render.parse_record(record("fail", "w\n", producer=kdevops_ng(SHA)))
-        new = render.Tree(
-            "linux",
-            "v1-1-gabc",
-            as_build(B1),
-            {"a": named, "b": older},
-            on,
-            None,
-            None,
-            cover("x"),
+    def test_revisions(self) -> None:
+        dirty = mailed("w\n", cover=cover("x"), producer=kdevops_ng(SHA + "-dirty"))
+        self.assertIn(
+            "\n$ cd kdevops-ng\n\nThe records name kdevops-ng\n"
+            f"{SHA}-dirty, with changes not\ncommitted. The tools",
+            dirty,
         )
-        overview = render.overviews_of(render.pages_of([new]))[0]
-        self.assertIsNone(render.pinned(overview))
-        mixed = dataclasses.replace(new, records={"a": named})
-        overview = render.overviews_of(render.pages_of([mixed]))[0]
-        self.assertEqual(render.pinned(overview), SHA)
+        self.assertNotIn("git checkout 0123", dirty)
+        described = mailed("w\n", cover=cover("x"), producer=kdevops_ng("v1-2-gabc"))
+        self.assertIn("\n$ git checkout v1-2-gabc\n", described)
+        # One record names SHA, another PRODUCER's.
+        mine = {"a": made("fail", producer=kdevops_ng(SHA)), "b": made("fail")}
+        text = reported(mine, {"a": made("pass"), "b": made("pass")})
+        self.assertIn(
+            "\n$ cd kdevops-ng\n\nThe records name 2 revisions of kdevops-ng:"
+            f"\n{SHA} and 30335b9. The tools",
+            text,
+        )
+        self.assertNotIn("git checkout 30335b9", text)
+
+    def test_published_tree(self) -> None:
+        patch = render.Commit(TIP, "nvme: x", "A <a@x>")
+        tree = render.BaseTree("pub", "https://e.org/linux.git")
+        on = render.Series(
+            "b" * 40, "v1", (patch,), (), commit=TIP, ref="b4/x", trees=(tree,)
+        )
+        text = reported(
+            {"sparse/x": made("fail")},
+            {"sparse/x": made("pass")},
+            setting=Setting(series=on),
+        )
+        self.assertIn(
+            f"\n\nThe series as tested is {TIP} of\nhttps://e.org/linux.git:\n\n"
+            "$ git -C ~/linux fetch https://e.org/linux.git b4/x\n"
+            f"$ git -C ~/linux checkout {TIP}\n\n"
+            "Each finding is set against the base, here in a worktree beside"
+            " ~/linux:\n\n"
+            "$ git -C ~/linux worktree add ~/linux-base \\\n"
+            f"    {'b' * 40}\n\n"
+            "Or apply it with kdevops-ng's tasks, in place of the fetch; its commits"
+            "\nthen have other hashes than those tested:\n\n"
+            "$ tasks/b4/mbox --directory ~/linux --message-id m@x --project linux\n",
+            text,
+        )
+        other = {"producer": {"name": "other-ci", "version": "1"}}
+        found = reported(
+            {"sparse/x": made("fail", **other)},
+            {"sparse/x": made("pass")},
+            setting=Setting(series=on),
+        )
+        self.assertIn(
+            "\n\nRun these in a clone of the project. The series as tested is\n"
+            f"{TIP} of https://e.org/linux.git:\n\n"
+            "$ git fetch https://e.org/linux.git b4/x\n"
+            f"$ git checkout {TIP}\n\n"
+            "Or apply it on its base, which each finding is set against; its"
+            " commits\nthen have other hashes than those tested:\n\n"
+            f"$ git checkout {'b' * 40}\n$ b4 shazam m@x\n\n",
+            found,
+        )
+        unnamed = dataclasses.replace(on, ref="")
+        bare = reported(
+            {"x": made("fail")}, {"x": made("pass")}, setting=Setting(series=unnamed)
+        )
+        self.assertNotIn("fetch", bare)
+
+    def test_tasks(self) -> None:
+        tasks: dict[str, tuple[dict[str, str], str | None]] = {
+            "make/tinyconfig": ({}, "tasks/kernel/kconfig --directory ~/linux"),
+            "merge_config.sh": (
+                {},
+                f"tasks/kernel/merge_config --directory ~/linux --profile {B1[:2]}",
+            ),
+            "make/all": ({}, "tasks/kernel/build --directory ~/linux"),
+            "sparse/a/b.o": ({"file": "a/b.o"}, "tasks/kernel/sparse"),
+            "smatch/a/b.o": ({"file": "a/b.o"}, "tasks/kernel/smatch"),
+            "checkpatch.pl": ({"range": RANGE}, "tasks/kernel/checkpatch"),
+            "blktests/nodev_tr_tcp/nvme/006": (
+                {"test": "nvme/006"},
+                "tasks/blktests/start --machine NAME --group nvme/006",
+            ),
+            "fio/nvme0n1/atomic-merge": ({}, "tasks/fio/start"),
+            "kernel-doc/a/b.c": ({"file": "a/b.c"}, None),
+            "clang/a/b.o": ({"file": "a/b.o"}, None),
+        }
+        mine = {key: made("fail", **subject) for key, (subject, _) in tasks.items()}
+        theirs = {key: made("pass") for key in tasks}
+        sections = reported(mine, theirs).split(render.RULE + "\n")[1:]
+        self.assertEqual(len(sections), len(tasks))
+        shown = {section.partition(",")[0]: section for section in sections}
+        for key, (_, task) in tasks.items():
+            with self.subTest(key=key):
+                section = shown[key]
+                command = "\n$ ARCH=x86_64 LLVM=1 make -s\n"
+                if task is None:
+                    self.assertNotIn("tasks/", section)
+                    self.assertIn(f"\nintroduced{command}", section)
+                    continue
+                said = " ".join(section.replace(" \\\n   ", "").split())
+                self.assertIn(task, said)
+                self.assertIn(f"\nThe task runs:{command}", section)
+        joined = {key: " ".join(shown[key].split()) for key in tasks}
+        self.assertIn(
+            "$ ARCH=x86_64 LLVM=1 tasks/kernel/sparse --directory ~/linux \\"
+            " --object a/b.o",
+            joined["sparse/a/b.o"],
+        )
+        self.assertIn(f"--range {RANGE}", joined["checkpatch.pl"])
+        self.assertIn("--target tinyconfig", joined["make/tinyconfig"])
+        self.assertIn("--job atomic-merge", joined["fio/nvme0n1/atomic-merge"])
+        self.assertIn(
+            "\nNAME is a guest that boots this build, made as kdevops-ng's\n"
+            "docs/tasks/blktests.rst says. Its blktests config sets the device and"
+            "\ntransport nodev_tr_tcp names.\nThe task runs:\n",
+            shown["blktests/nodev_tr_tcp/nvme/006"],
+        )
+        self.assertIn(
+            "Its fio config sets the device nvme0n1.",
+            joined["fio/nvme0n1/atomic-merge"],
+        )
+
+    def test_builds(self) -> None:
+        records = {"merge_config.sh": made("pass"), "make/all": made("pass")}
+        text = reported(
+            records, records, setting=Setting(build="guest+nvme/x86_64/clang")
+        )
+        self.assertIn(
+            "\n\nkdevops-ng configures and builds each build in ~/linux, and the"
+            " base's\nthe same way in ~/linux-base.\n\n"
+            "guest+nvme/x86_64/clang:\n"
+            "$ ARCH=x86_64 LLVM=1 tasks/kernel/merge_config --directory ~/linux \\\n"
+            "    --profile guest+nvme\n"
+            "$ ARCH=x86_64 LLVM=1 tasks/kernel/build --directory ~/linux\n\n",
+            text,
+        )
+        tiny = reported(
+            {"make/all": made("pass")},
+            {},
+            setting=Setting(build="tinyconfig/x86_64/gcc"),
+        )
+        self.assertIn(
+            "\ntinyconfig/x86_64/gcc:\n"
+            "$ ARCH=x86_64 LLVM=1 tasks/kernel/kconfig --directory ~/linux \\\n"
+            "    --target tinyconfig\n",
+            tiny,
+        )
+
+    def test_qemu_tasks(self) -> None:
+        configure = "configure --target-list=x86_64-softmmu"
+        mine = {
+            "configure": made("fail", command=configure, env={"CC": "clang"}),
+            "make/all": made("fail", command="make", env={"CC": "clang"}),
+            "checkpatch.pl": made("fail", range=RANGE),
+        }
+        theirs = {key: made("pass") for key in mine}
+        text = reported(mine, theirs, setting=Setting("qemu", None))
+        self.assertIn(
+            "\n$ CC=clang tasks/qemu/configure --directory ~/qemu \\\n"
+            "    --target-list x86_64-softmmu\nThe task runs:\n"
+            f"$ CC=clang {configure}\n",
+            text,
+        )
+        self.assertIn(
+            "\n$ CC=clang tasks/qemu/build --directory ~/qemu\nThe task runs:\n",
+            text,
+        )
+        self.assertIn(
+            f"tasks/qemu/checkpatch --directory ~/qemu \\\n    --range {RANGE}", text
+        )
+        self.assertIn("--message-id m@x --project qemu\n", text)
+        self.assertNotIn("tasks/kernel", text)
+
+    def test_names_every_other_finding(self) -> None:
+        key = "blktests/nodev/loop/00{}".format
+        mine = {
+            key(1): made("skip"),
+            key(2): made("fail", test="loop/002"),
+            key(3): made("error"),
+            key(4): made("pass"),
+            key(6): made("pass"),
+            key(7): render.Unreadable("7.json", "bad"),
+        }
+        theirs = {n: made("pass") for n in map(key, (1, 3, 5, 6, 7))}
+        theirs[key(2)] = made("skip")
+        runs = {key(6): (made("pass"), made("fail"))}
+        text = reported(mine, theirs, runs=runs)
+        self.assertIn(
+            f"\n  {B1}: 1 unstable, 1 failed where the base skips, 1 skipped\n"
+            "    where the base runs, 1 unreadable, 1 with no verdict, 1 without a\n"
+            "    base record, 1 without a series record\n",
+            text,
+        )
+        sections = text.split(render.RULE + "\n")[1:]
+        self.assertEqual(len(sections), 2)
+        self.assertTrue(
+            sections[0].startswith(
+                f"{key(2)}, {B1}\nfails, skips on the base\n"
+                "$ tasks/blktests/start --machine NAME --group loop/002\n"
+            )
+        )
+        self.assertEqual(
+            sections[1],
+            f"Other findings, {B1}\n\n"
+            f"1 unstable:\n  {key(6)}\n\n"
+            f"1 skipped where the base runs:\n  {key(1)}\n\n"
+            f"1 unreadable:\n  {key(7)}\n\n"
+            f"1 with no verdict:\n  {key(3)}\n\n"
+            f"1 without a base record:\n  {key(4)}\n\n"
+            f"1 without a series record:\n  {key(5)}\n\n"
+            "-- \nkresults https://github.com/linux-kdevops/kresults\n",
+        )
+        linked = reported(mine, theirs, runs=runs, address="https://e.org")
+        page = f"https://e.org/linux/v1-1-gabc/{B1}/index.html"
+        self.assertIn(
+            f"\n1 unstable:\n  {key(6)}\n    {page}#r-blktests-nodev-loop-006\n\n",
+            linked,
+        )
+        self.assertIn(f"\n  {key(5)}\n    {page}#r-blktests-nodev-loop-005\n", linked)
 
     def test_command(self) -> None:
         make = "make -s C=2 " + "x" * 1000
@@ -4514,26 +4784,32 @@ class Report(unittest.TestCase):
         address = "https://e.org/r"
         builds = Builds((B1, B2), b"CONFIG_X=y\n")
         text = mailed(outputs, address=address, builds=builds)
+        head = text.split(render.RULE)[0]
         for build in (B1, B2):
             curl = (
-                "$ curl --create-dirs --output build/.config \\\n"
+                f"\n{build}:\n"
+                "$ tasks/kernel/merge_config --directory ~/linux"
+                f" --profile {build[:2]}\n"
+                "$ curl --create-dirs --output ~/linux/build/.config \\\n"
                 f"    {address}/linux/v1-1-gabc/{build}/config.txt\n"
+                "$ tasks/kernel/build --directory ~/linux\n"
             )
             self.assertEqual(text.count(curl), 1)
-            self.assertIn(
-                f"sparse/x, {build}\n", text.split(curl)[0].split(render.RULE)[-1]
-            )
+            self.assertIn(curl, head)
+        self.assertIn(
+            "The .config tested goes in place before\nthe build, since another"
+            " revision of kdevops-ng may make another.\n",
+            head,
+        )
         bare = mailed(outputs, builds=Builds(config=b"CONFIG_X=y\n"))
         self.assertNotIn("curl", bare)
-        said_once = "Its .config is config.txt beside the build's page; copy it to"
+        said_once = (
+            "\nIts .config is config.txt beside the build's page; copy it to\n"
+            "~/linux/build/.config.\n"
+        )
         self.assertEqual(bare.count(said_once), 1)
         self.assertNotIn("curl", mailed(outputs, address=address))
-
-    def test_config_not_for_the_series(self) -> None:
-        outputs = {"sparse/x": "a\n", "sparse/y": "b\n"}
-        builds = Builds(config=b"C=y\n")
-        text = mailed(outputs, address="https://e.org", builds=builds, range=RANGE)
-        self.assertNotIn("curl", text)
+        self.assertNotIn("goes in place", mailed(outputs, address=address))
 
     def test_quoted_once(self) -> None:
         outputs = {
