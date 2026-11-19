@@ -104,9 +104,13 @@ ARCHES = frozenset(
     }
 )
 COMPILERS = frozenset({"clang", "gcc"})
-# What joins the profiles of a configuration, in the name krecord is given
-# and in the build's directory (README.md).
+# What joins the profiles of a configuration where a build is named as text:
+# the name krecord is given, and a page's address (README.md).
 JOIN = "+"
+# The directories under a commit that hold its builds' files, each named by
+# the SHA-256 of a .config: the .config, and what it compiles of the series.
+CONFIGS = "config"
+OBJECTS = "objects"
 # The machines an arch of two word sizes builds, which the .config's symbols
 # name as kbuild's UTS_MACHINE does (README.md). An arch not here builds one.
 MACHINES = {
@@ -747,7 +751,7 @@ def write_base(directory: Path, commit: str, name: str) -> None:
 
 
 def built(config: Path, settings: bytes, configuration: str) -> Json:
-    """Return the build a .config names, as a subject and its directories do."""
+    """Return the build a .config names, as an entry does."""
     text = settings.decode(errors="replace")
     # The .config names the machine built for: its header the arch, and,
     # where an arch builds two word sizes, its symbols the machine, as
@@ -768,15 +772,19 @@ def built(config: Path, settings: bytes, configuration: str) -> Json:
     return {**names, "compiler": compiler}
 
 
-def build_under(directory: Path, build: Json) -> Path:
-    """Return the directory of a build, under its commit's."""
-    configuration = JOIN.join(build["configuration"])
-    return directory / configuration / build["arch"] / build["compiler"]
-
-
 def digest_of(settings: bytes) -> str:
     """Return the hash an entry names a file by: its .config, or its job."""
     return "sha256:" + hashlib.sha256(settings).hexdigest()
+
+
+def keep_config(directory: Path, settings: bytes) -> None:
+    """Keep a .config under its commit's directory, named by its hash.
+
+    It is written before the record that names it, so a reader that finds
+    the hash finds the file.
+    """
+    name = f"{hashlib.sha256(settings).hexdigest()}.config"
+    write(directory / CONFIGS / name, settings, "config")
 
 
 def file_run(args: argparse.Namespace) -> None:
@@ -802,10 +810,9 @@ def file_run(args: argparse.Namespace) -> None:
     )
     settings = config.read_bytes() if config else b""
     compiler = ""
-    names: Json = {}
     if config:
-        subject["build"] = names = built(config, settings, str(configuration))
-        compiler = names["compiler"]
+        entry["build"] = built(config, settings, str(configuration))
+        compiler = entry["build"]["compiler"]
         # The .config says which compiler built: no producer names it too.
         named_too = any(one["name"] == compiler for one in entry["tools"])
         entry["tools"] += [] if named_too else [tool(compiler)]
@@ -825,11 +832,10 @@ def file_run(args: argparse.Namespace) -> None:
         directory = series_under(project, name, posted["date"] if posted else None)
     else:
         directory = commit_under(project, name)
-    build = build_under(directory, names) if names else directory
-    filed = build / filed_as
-    write(filed, merged(filed, subject, entry))
     if config:
-        write(build / "config", settings)
+        keep_config(directory, settings)
+    filed = directory / filed_as
+    write(filed, merged(filed, subject, entry))
     if "message_id" not in subject:
         # The series names the commit the record lies under, the range's
         # tip where one was checked, not the tree's HEAD.

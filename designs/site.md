@@ -26,8 +26,21 @@ About is Octicons', under MIT.
 - The format is the authority. The renderer reads every field of a
   version, and shows a file of a version it does not know as unreadable.
 - A record that cannot be read shows as unreadable on its page. One bad
-  file, or a `config` that is a symbolic link, neither stops the site nor
-  reaches a page.
+  file, or a `.config` kept as a symbolic link, neither stops the site
+  nor reaches a page.
+- A build's pages are those of the entries that name it, at
+  `<project>/<commit>/<configuration>/<arch>/<compiler>/`, and the
+  entries that name none make the page of no build. A build shows the
+  `.config` of its latest run that the commit keeps, and the objects of
+  the latest `.config` that has them. A file that cannot be read
+  names no build and shows on the page of no build. An entry that cannot
+  be read, of a build that can, shows its record unreadable on that
+  build's page. A build no address can hold, as an `ARCH` of `..`, is
+  unreadable.
+- A build's Recorded is the last commit of the records that changed a
+  file it was read from. Git names the files a commit changed and not the
+  entries, so a run of one build that adds to a record another build
+  shares dates both.
 - Every recorded string is escaped, and every link goes through
   `quote()` under a content security policy that allows no inline
   script. A directory named `javascript:...` once came out as a live
@@ -165,11 +178,11 @@ About is Octicons', under MIT.
 - A link out of the site is the project's own: the trees its tags are
   on, the tree a `path:LINE` shows in, the form of a commit's address. A
   QEMU base named `v11.1.0` is no release of the kernel's stable tree.
-- A tree under no build directory is named by its configure's target
-  list where it has one: of the `configure --target-list=LIST` that
-  passed last, or with none passed that ran last. QEMU's make did build,
-  so "no build" is wrong for it; a kernel commit's checkpatch keeps it.
-  Only the name changes, and the page's path stays `-`.
+- The page of no build is named by its configure's target list where it
+  has one: of the `configure --target-list=LIST` that passed last, or
+  with none passed that ran last. QEMU's make did build, so "no build" is
+  wrong for it; a kernel commit's checkpatch keeps it. Only the name
+  changes, and the page's path stays `-`.
 - A recipient is a mailing list when its series' `series.json` lists
   it. Taking every address without a display name listed maintainers as
   lists (`designs/format.md`).
@@ -251,8 +264,9 @@ About is Octicons', under MIT.
 
 ## Open
 
-1. `commands.json`. The renderer tells a record under a build from one
-   under the commit by its path, and does not read the list.
+1. `commands.json`. The renderer takes the build each entry names, and
+   does not read the list: an entry of make that names no build shows on
+   the page of no build.
 2. One producer's ways. Where kdevops-ng alone ran a series' records,
    the report repeats how that producer applies a series, and a
    producer's version links to its commit only for that name. A record

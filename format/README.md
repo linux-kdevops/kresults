@@ -12,19 +12,20 @@ them: a CI system, or a developer's own scripts.
 
 A record is what tools reported on one subject: a commit of a project,
 a file, object or test in it, or a series by its Message-ID. It holds
-one entry per distinct run. An entry is the tools with their
-versions and builds, the command, its environment, `.config` and job
-file, and what the run reported: the verdict, the exit status and the output. A
-run equal to an entry in all of these is added to its `invocations`,
-and any difference makes a new entry. Two entries that differ only in
-what they reported are a flaky test or tool.
+one entry per distinct run. An entry is the tools with their versions
+and builds, the command, its environment, `.config` and job file, the
+build it ran in, and what the run reported: the verdict, the exit status
+and the output. A run equal to an entry in all of these is added to its
+`invocations`, and any difference makes a new entry. Two entries that
+differ only in what they reported are a flaky test or tool. A record
+holds the runs of its subject in every build of the commit, each build
+its own entries.
 
 The producer that ran a command is not part of the entry. An invocation
 names it, with the lab, the run, the time and the machine.
 
 `subject` names the project and the whole commit, then what narrows it:
 
-- `build`, for a command that ran in one (below);
 - `file`, a file, an object or a name, as the command names it, for a
   tool that worked on it alone;
 - `test`, a test as its suite names it, such as `generic/001`;
@@ -40,8 +41,6 @@ sparse, built two ways:
 {
   "schema": 1,
   "subject": {"project": "linux", "commit": "1da4e6e1d71d…",
-              "build": {"configuration": ["tinyconfig"],
-                        "arch": "x86_64", "compiler": "clang"},
               "file": "init/main.o"},
   "entries": [
     {
@@ -53,6 +52,8 @@ sparse, built two ways:
       ],
       "command": "make -s C=2 CF=-Wsparse-error init/main.o",
       "env": {"ARCH": "x86_64", "LLVM": "1"},
+      "build": {"configuration": ["tinyconfig"],
+                "arch": "x86_64", "compiler": "clang"},
       "config": "sha256:1b15d805…",
       "status": "fail", "exit": 2,
       "output": "init/main.c:15:2: warning: …",
@@ -71,6 +72,8 @@ sparse, built two ways:
       ],
       "command": "make -s C=2 CF=-Wsparse-error init/main.o",
       "env": {"ARCH": "x86_64", "LLVM": "1"},
+      "build": {"configuration": ["tinyconfig"],
+                "arch": "x86_64", "compiler": "clang"},
       "config": "sha256:1b15d805…",
       "status": "fail", "exit": 2,
       "output": "init/main.c:15:2: warning: …",
@@ -86,8 +89,8 @@ sparse, built two ways:
 A producer adds a run to the entry it equals, or adds an entry, and
 writes the file whole. One whose push is refused fetches, adds its runs
 to the records as they now stand, and pushes again. An entry of a series
-is set against the entry of its base with the same tools, command and
-environment. A reader says when their `.config` differs.
+is set against the entry of its base with the same build, tools, command
+and environment. A reader says when their `.config` differs.
 
 ## Tools
 
@@ -138,15 +141,15 @@ commit and build, repeats the run.
 - blktests: `TEST_DEVS`, the device the test ran on, `/dev/nvme0n1`,
   and none for a test that makes its own device.
 
-`config` is `sha256:` and the SHA-256 of the `.config` the command ran
-under, absent when it reads none. A profile's fragments can change
-under the same name, so two runs at the same path may differ in
-`config`, and then they are two entries. A build keeps the `.config` of
-its latest run as its `config` file, so the `.config` of an earlier entry
-is known by its hash alone. A command that only prepares the `.config`,
-such as copying a defconfig or editing it with `scripts/config`, prints
-nothing and leaves no record: the `.config` it made is the `config` of
-the command that runs next.
+`build` is the build the command ran in (below), and `config` is
+`sha256:` and the SHA-256 of the `.config` it ran under, both absent for
+a command that reads no build. A profile's fragments can change under
+the same name, so two runs of one build may differ in `config`, and then
+they are two entries. The commit keeps each `.config` an entry names
+(below), and one may be missing ([CHANGES.md]). A command that only
+prepares the `.config`, such as copying a defconfig or editing it with
+`scripts/config`, prints nothing and leaves no record: the `.config` it
+made is the `config` of the command that runs next.
 
 `job` is `sha256:` and the SHA-256 of the job file a benchmark ran, as
 `fio` takes one, absent for a command that takes none. A job changed
@@ -279,29 +282,25 @@ linux/                                   the project
 │       │   └── shazam.json              b4 shazam
 │       └── v7.4-rc2-472-gc05380122469/  a commit the series became
 │           ├── series.json              how it came, and its base
+│           ├── config/HEX.config        each .config an entry names
+│           ├── objects/HEX.json         what a .config compiles
 │           ├── checkpatch.pl.json       a tool that reads no build
-│           ├── make/htmldocs/filesystems.json
-│           ├── tinyconfig/x86_64/clang/ a build: configuration, ARCH, compiler
-│           │   ├── config               its .config
-│           │   ├── objects.json         what it compiles of the series
-│           │   ├── make/
-│           │   │   ├── tinyconfig.json  make tinyconfig
-│           │   │   ├── all.json         make, the build
-│           │   │   ├── dir-pkg.json     make dir-pkg
-│           │   │   └── checkstack.json
-│           │   ├── clang-tidy/init/main.o.json
-│           │   └── sparse/init/main.o.json  make C=2 init/main.o
-│           ├── block-layer+nvm-express-driver/x86_64/clang/
-│           │   ├── make/all.json
-│           │   ├── blktests/nvme0n1/block/003.json
-│           │   └── fio/nvme0n1/atomic-merge.json
-│           └── fstests+xfs-filesystem/x86_64/clang/
-│               └── fstests/xfs_bs4k_ss512/generic/001.json
+│           ├── make/
+│           │   ├── htmldocs/filesystems.json
+│           │   ├── tinyconfig.json      make tinyconfig
+│           │   ├── all.json             make, of each build
+│           │   ├── dir-pkg.json         make dir-pkg
+│           │   └── checkstack.json
+│           ├── clang-tidy/init/main.o.json
+│           ├── sparse/init/main.o.json  make C=2 init/main.o
+│           ├── blktests/nvme0n1/block/003.json
+│           ├── fio/nvme0n1/atomic-merge.json
+│           └── fstests/xfs_bs4k_ss512/generic/001.json
 └── v7.4/                                a release
     └── v7.4-rc2-470-g7e1392a42ea2/      a base, of every series on it
         ├── series.json                  lists no commits
-        └── tinyconfig/x86_64/clang/
-            └── make/all.json
+        ├── config/HEX.config
+        └── make/all.json
 qemu/                                    another project
 └── v11.1.0/
     └── v11.1.0-rc2-13-g7a34f7b8794b/    a commit
@@ -346,41 +345,41 @@ qemu/                                    another project
   `untagged`. Under a year lie only its months, `01` to `12`, under a
   month only its days, and under a day only its series and the tips of
   branches. No directory or file is a symbolic link.
-- A build is three directories: its configuration, kbuild's `ARCH` and
-  the compiler. The compiler is `clang` when `LLVM` is set and not empty,
-  else `gcc`. A record's name may name the compiler of its build as
-  well, as `W=1e`'s does; a producer reads it from the `.config`. The
-  `ARCH` is the machine the kernel built for, which the
+- A build is its configuration, kbuild's `ARCH` and the compiler, and
+  an entry names it as `build`. The compiler is `clang` when `LLVM` is
+  set and not empty, else `gcc`. A record's name may name the compiler of
+  its build as well, as `W=1e`'s does; a producer reads it from the
+  `.config`. The `ARCH` is the machine the kernel built for, which the
   `.config` names whatever the run set `ARCH` to: its header names the
   arch, and an arch that builds two word sizes has its symbols name the
   machine, as kbuild's `UTS_MACHINE` does. On x86, `CONFIG_X86_64=y`
   names `x86_64` and `CONFIG_X86_32=y` names `i386`, so a tinyconfig on
   an x86_64 host is `i386`. The configuration is the make target that
   wrote the `.config`, such as `tinyconfig`, or the profiles of fragments
-  merged into it, joined by `+` in the order of `LC_ALL=C sort`:
-  `block-layer+nvm-express-driver`. `krecord` takes them joined in any
-  order: `nvm-express-driver+block-layer`. A profile is named after the
-  `MAINTAINERS` entry whose code it configures: the entry's title in
-  lower case, each run of other characters a hyphen, `block-layer` for
-  BLOCK LAYER. A profile for no entry's code is named for what it
-  configures, `fstests` for the guest fstests runs in. No profile's name
-  holds a `+`. Directly under a commit, a directory is a build's when the
-  one below it is named for an `ARCH` and the one below that for a
-  compiler. Any other is a tool's, as `make/` and `kernel-doc/` are. No
-  configuration takes the name of a tool's directory under a commit. A
-  record under a build names it again in `subject.build`, with the
-  profiles of its configuration as a list.
-- A record lies under the build its command ran in, and each of its
-  entries has that build's `config`. A record of a tool that reads no
-  build lies directly under the commit, and its entries have none:
-  `checkpatch.pl` reads the commits alone, so one run serves every build.
+  merged into it, a list in the order of `LC_ALL=C sort`. A profile is
+  named after the `MAINTAINERS` entry whose code it configures: the
+  entry's title in lower case, each run of other characters a hyphen,
+  `block-layer` for BLOCK LAYER. A profile for no entry's code is named
+  for what it configures, `fstests` for the guest fstests runs in. Where
+  a build is named as text, as `krecord` takes it and a page's address
+  names it, `+` joins its profiles: `block-layer+nvm-express-driver`,
+  which `krecord` takes in any order, `nvm-express-driver+block-layer`.
+  No profile's name holds a `+`, and the profiles joined are at most 255
+  bytes.
+- A record of a commit lies directly under it, whatever build its
+  command ran in. `checkpatch.pl` reads the commits alone and no build,
+  so one run serves every build.
   A tool that read a range of commits lies under its last commit, and a
   run on another range that ends there replaces the record: it holds the
   latest range checked alone.
-- A QEMU commit has no build level: its records lie directly under the
-  commit, and configure run with another `--target-list` is another
-  entry of `configure.json`.
-- Under a commit, a build or a series, a record is named for the tool
+- Directly under a commit, `config/HEX.config` is a `.config`, and
+  `objects/HEX.json` what it compiles of a series (below), HEX the
+  SHA-256 of the `.config`, as an entry's `config` names it. Two builds
+  of one `.config`, under two configurations, share both files. No
+  tool's directory under a commit is named `config` or `objects`.
+- An entry of QEMU names no build: configure run with another
+  `--target-list` is another entry of `configure.json`.
+- Under a commit or a series, a record is named for the tool
   that was run, as the tool names itself, then for what it was run on:
   - a make target under `make/`, `make/htmldocs/filesystems.json` for
     `make SPHINXDIRS=filesystems htmldocs`, and `make/all.json` for
@@ -416,23 +415,25 @@ qemu/                                    another project
 [commands.json] lists, under `projects`, each project by the name of its
 directory. A project has `env`, the variables to record for each tool,
 and `commands`: each command a producer runs in its tree, with the name
-of its record and whether the record lies under a build, the commit or a
-series. In a record's name, `*` stands for one name, or part of one, and
-`**` for a path. `validate` holds a record to the commands of the project
-it lies under and refuses one the list lacks, so a project and a command
-get their lines there before a producer files a record.
+of its record and what it `reads`: `build`, `commit` or `series`. In a
+record's name, `*` stands for one name, or part of one, and `**` for a
+path. `validate` holds a record to the commands of the project it lies
+under and refuses one the list lacks, so a project and a command get
+their lines there before a producer files a record.
 
 A line may also give `argv`, the command as a record holds it, with `*`
 standing for the same text as in the record's name: `make tinyconfig`
 matches `make *config` and is filed as `make/tinyconfig.json`. `krecord`
 names a record by it.
 
-A command lies under a build when it reads the `.config` or what the
-build made, and under the commit when it reads neither. kbuild's
+A command reads the `build` when it reads the `.config` or what the
+build made, and the `commit` when it reads neither. kbuild's
 `no-dot-config-targets` names the make targets that read no `.config`.
-`checkstack` is one of them and still lies under a build, since it reads
-`vmlinux`. The same command may lie elsewhere in another project: make
-lies under a build in `linux` and under the commit in `qemu`.
+`checkstack` is one of them and still reads the build, since it reads
+`vmlinux`. The same command may read otherwise in another project: make
+reads the build in `linux` and the commit in `qemu`. A command that
+reads the `series` took it by its Message-ID, and its record lies under
+the series.
 
 ## A commit and its series
 
@@ -475,11 +476,13 @@ no message has one as well, with an empty `message_id`:
   change, the directories of Documentation with an `index.rst` they
   change, and the files they add.
 
-Each build of a series holds `objects.json`: the objects it compiles
-from the series' C files, and the C files outside `tools/`, `scripts/`
-and `Documentation/` it does not compile. It names its commit and its
-build, as a record does. No tool prints these lists: the producer reads
-them from the `.cmd` file kbuild writes for each object.
+For each `.config` a series was built with, `objects/HEX.json` holds the
+objects it compiles from the series' C files, and the C files outside
+`tools/`, `scripts/` and `Documentation/` it does not compile. It names
+its commit, and its `.config` as an entry's `config` does, and no build:
+the `.config` alone decides what compiles. No tool prints these lists:
+the producer reads them from the `.cmd` file kbuild writes for each
+object.
 
 A series' own records lie under its Message-ID: `b4/mbox.json` for
 fetching the thread posted, and `b4/shazam.json` for applying the

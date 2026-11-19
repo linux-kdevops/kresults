@@ -12,6 +12,7 @@ Print each file that breaks it, with why, and exit 1 if any does.
 """
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -26,8 +27,9 @@ from jsonschema import Draft7Validator, ValidationError, validators
 from jsonschema.protocols import Validator
 from record import (
     ARCHES,
-    COMPILERS,
+    CONFIGS,
     JOIN,
+    OBJECTS,
     UNTAGGED,
     YEAR,
     is_commit_in,
@@ -49,7 +51,6 @@ class Build(TypedDict):
 class TreeSubject(TypedDict):
     project: str
     commit: str
-    build: NotRequired[Build]
     file: NotRequired[str]
     test: NotRequired[str]
     range: NotRequired[str]
@@ -63,6 +64,7 @@ class SeriesSubject(TypedDict):
 class Entry(TypedDict):
     command: str
     env: dict[str, str]
+    build: NotRequired[Build]
     config: NotRequired[str]
     status: str
     exit: int
@@ -88,7 +90,7 @@ class Posted(TypedDict):
 
 class Objects(TypedDict):
     commit: str
-    build: Build
+    config: str
 
 
 # The versions this validator knows. A file of any other is refused, so a
@@ -100,6 +102,11 @@ HASH = re.compile(r"(?:.+-\d+-g)?([0-9a-f]{12,})")
 # A home directory where a path starts, or right after an option as in
 # -I/home/x. Inside a longer path, home is a directory of the tree.
 HOME = re.compile(r"(?<![\w.~])(?:-\w+)?/(?:home|Users)/[^/\s]")
+# A .config kept under its commit, by the SHA-256 of what it holds.
+KEPT = re.compile(r"([0-9a-f]{64})\.config")
+# The longest name a directory takes, which a page's address makes of a
+# configuration (README.md).
+NAME_MAX = 255
 
 
 def match_pattern(
@@ -133,7 +140,7 @@ SCHEMAS: dict[str, Validator] = {
 # The fields the checks read of a line of commands.json.
 class Command(TypedDict):
     record: str
-    under: str
+    reads: str
 
 
 def names_of(record: str) -> re.Pattern[str]:
@@ -148,8 +155,9 @@ RECORDS = {
     project: [(names_of(command["record"]), command) for command in of["commands"]]
     for project, of in PROJECTS.items()
 }
-# What a record lies under, by the name commands.json gives it in "under".
-UNDER = {"build": "a build", "commit": "the commit", "series": "a series"}
+# What a record lies under: a series, for a command that reads one, and
+# else the commit.
+UNDER = {"commit": "the commit", "series": "a series"}
 # Each project's directories of the tools of a series, as b4/. A directory
 # in a series that holds series.json is a commit's (README.md), so none of
 # them holds one.
@@ -157,7 +165,7 @@ TOOLS = {
     project: {
         name
         for command in of["commands"]
-        if command["under"] == "series"
+        if command["reads"] == "series"
         and (name := command["record"].partition("/")[0]) != command["record"]
     }
     for project, of in PROJECTS.items()
@@ -189,7 +197,7 @@ def closest(error: ValidationError) -> Iterator[ValidationError]:
 
 @dataclass(frozen=True, slots=True)
 class Place:
-    """Where a file lies: under a series, a commit, or a build of a commit."""
+    """Where a file lies: under a series or a commit."""
 
     project: str
     # What the commit or the series lies under: a day's YYYY, MM and DD, or
@@ -197,9 +205,7 @@ class Place:
     home: tuple[str, ...]
     # The directory of the commit, or the series' Message-ID.
     name: str
-    # The build's CONFIGURATION/ARCH/COMPILER; empty outside a build.
-    build: tuple[str, ...]
-    # The path below the build, or else below the commit or the series.
+    # The path below the commit or the series.
     below: tuple[str, ...]
     series: bool = False
     # The Message-ID of the series a commit lies in; empty for one that lies
@@ -208,7 +214,12 @@ class Place:
 
     @property
     def level(self) -> str:
-        return "series" if self.series else "build" if self.build else "commit"
+        return "series" if self.series else "commit"
+
+    @property
+    def kept(self) -> bool:
+        """Whether it lies in a commit's config/ or objects/, which hold no record."""
+        return not self.series and self.below[:1] in ((CONFIGS,), (OBJECTS,))
 
     @property
     def directory(self) -> str:
@@ -233,18 +244,9 @@ def locate(records: Path, parts: tuple[str, ...]) -> Place | None:
     if home == DAY and is_message(name):
         series = records.joinpath(project, *homed, name)
         if not (rest[1:] and is_commit_in(series / rest[0])):
-            return Place(project, homed, name, (), tuple(rest), series=True)
+            return Place(project, homed, name, tuple(rest), series=True)
         within, name, rest = name, rest[0], rest[1:]
-    # A build is its configuration, ARCH and compiler, a directory each, and
-    # a file lies below the compiler.
-    match rest:
-        case [configuration, arch, compiler, *below] if (
-            below and arch in ARCHES and compiler in COMPILERS
-        ):
-            build = (configuration, arch, compiler)
-            return Place(project, homed, name, build, tuple(below), within=within)
-        case _:
-            return Place(project, homed, name, (), tuple(rest), within=within)
+    return Place(project, homed, name, tuple(rest), within=within)
 
 
 def is_day(home: tuple[str, ...]) -> bool:
@@ -271,16 +273,11 @@ def check_home(place: Place) -> Iterator[str]:
 
 def kind_of(place: Place) -> str:
     """Return which schema a JSON file follows, by where it lies."""
-    if place.build and place.below == ("objects.json",):
+    if place.kept:
         return "objects"
-    if not place.build and place.below == ("series.json",):
+    if place.below == ("series.json",):
         return "posted" if place.series else "series"
     return "record"
-
-
-def is_named(place: Place) -> bool:
-    """Return whether the format names a file that is not JSON, where it lies."""
-    return bool(place.build) and place.below == ("config",)
 
 
 def is_record(file: Path, place: Place) -> bool:
@@ -288,16 +285,22 @@ def is_record(file: Path, place: Place) -> bool:
     return named and not file.is_symlink()
 
 
-def command_of(place: Place, level: str) -> Command | None:
-    """Return the command whose record, under a level, has the name of a file."""
+def level_of(command: Command) -> str:
+    """Return what a command's record lies under: a series, or the commit."""
+    return "series" if command["reads"] == "series" else "commit"
+
+
+def command_of(place: Place) -> Command | None:
+    """Return the command whose record has the name of a file, where it lies."""
     path = "/".join(place.below)
     records = RECORDS.get(place.project, [])
-    found = (c for names, c in records if c["under"] == level and names.fullmatch(path))
-    return next(found, None)
+    found = [c for names, c in records if names.fullmatch(path)]
+    here = [c for c in found if level_of(c) == place.level]
+    return next(iter(here or found), None)
 
 
 def ran_in(env: dict[str, str], compiler: str) -> bool:
-    """Return whether an entry's LLVM names the compiler of the build it lies under.
+    """Return whether an entry's LLVM names the compiler of its build.
 
     make compiles with clang under any LLVM that is not empty, and with gcc
     under none. A tool that reads no LLVM names no compiler. The machine a
@@ -318,25 +321,20 @@ def check_commit(place: Place, sha: str) -> Iterator[str]:
         yield f"lies under {place.name}/, which does not name {sha}"
 
 
-def check_build(place: Place, build: Build) -> Iterator[str]:
-    """Yield how the build a file names differs from the one it lies under."""
+def check_build(build: Build) -> Iterator[str]:
+    """Yield what the build an entry names breaks."""
     configuration = build["configuration"]
-    directories = (JOIN.join(configuration), build["arch"], build["compiler"])
     if configuration != sorted(configuration):
         yield "names its configuration out of order; sort it by name"
-    # A path names a build by its ARCH, so one of another ARCH lies under none.
+    # A page's address makes a directory of the configuration.
+    if len(JOIN.join(configuration).encode()) > NAME_MAX:
+        yield f"names a configuration of more than {NAME_MAX} bytes joined by {JOIN}"
     if build["arch"] not in ARCHES:
         yield f"names {build['arch']}, which is no ARCH of kbuild's"
-    elif directories != place.build:
-        yield f"lies outside its build, {'/'.join(directories)}/"
 
 
 def check_tree(place: Place, subject: TreeSubject) -> Iterator[str]:
     yield from check_commit(place, subject["commit"])
-    if "build" in subject:
-        yield from check_build(place, subject["build"])
-    elif place.build:
-        yield "lies under a build that its subject does not name"
     if "range" in subject and not subject["range"].endswith(f"..{subject['commit']}"):
         yield "names a range that does not end at its commit"
     # A record is named for its tool, then for what the tool was run on.
@@ -348,24 +346,36 @@ def check_tree(place: Place, subject: TreeSubject) -> Iterator[str]:
 
 def check_name(place: Place) -> Iterator[str]:
     """Yield the problem of a record that commands.json lists elsewhere or nowhere."""
-    levels = [level for level in UNDER if command_of(place, level)]
+    command = command_of(place)
     if place.project not in RECORDS:
         yield "is of no known project; add its commands to commands.json"
-    elif not levels:
+    elif command is None:
         yield "is of no known command; add its line to commands.json"
-    elif place.level not in levels:
-        here, there = UNDER[place.level], UNDER[levels[0]]
+    elif level_of(command) != place.level:
+        here, there = UNDER[place.level], UNDER[level_of(command)]
         yield f"lies under {here}, and commands.json has it under {there}"
 
 
-def check_entry(place: Place, entry: Entry) -> Iterator[str]:
-    """Yield what an entry breaks, to be told after its number."""
-    if place.build and "config" not in entry:
-        yield "has no config, and lies under a build"
-    if not place.build and "config" in entry:
-        yield "has a config, and lies under no build"
-    if place.build and not ran_in(entry["env"], place.build[-1]):
-        yield "sets an LLVM its build does not name"
+def reads_build(place: Place) -> bool | None:
+    """Return whether a record's command reads a build, or None for one not known."""
+    command = command_of(place)
+    return command["reads"] == "build" if command else None
+
+
+def check_entry(entry: Entry, *, built: bool | None) -> Iterator[str]:
+    """Yield what an entry breaks, to be told after its number.
+
+    built says whether its command reads a build, and None leaves it to the
+    entry.
+    """
+    if built and "build" not in entry:
+        yield "names no build, and commands.json has its command read one"
+    if built is False and "build" in entry:
+        yield "names a build, and commands.json has its command read none"
+    if "build" in entry:
+        yield from check_build(entry["build"])
+        if not ran_in(entry["env"], entry["build"]["compiler"]):
+            yield "sets an LLVM its build does not name"
     texts = (entry["command"], entry.get("output", ""), *entry["env"].values())
     if any(HOME.search(text) for text in texts):
         yield "names a home directory; write it as ~"
@@ -377,10 +387,12 @@ def check_entry(place: Place, entry: Entry) -> Iterator[str]:
 
 def check_entries(place: Place, entries: list[Entry]) -> Iterator[str]:
     runs: dict[str, int] = {}
+    # A series is read before any build of it.
+    built = False if place.series else reads_build(place)
     for number, entry in enumerate(entries, 1):
         if (first := runs.setdefault(run_of(entry), number)) != number:
             yield f"entry {number} is the run of entry {first}; add to its invocations"
-        for problem in check_entry(place, entry):
+        for problem in check_entry(entry, built=built):
             yield f"entry {number} {problem}"
 
 
@@ -433,7 +445,27 @@ def check_posted(place: Place, posted: Posted) -> Iterator[str]:
 
 def check_objects(place: Place, objects: Objects) -> Iterator[str]:
     yield from check_commit(place, objects["commit"])
-    yield from check_build(place, objects["build"])
+    named = objects["config"].removeprefix("sha256:") + ".json"
+    if place.below != (OBJECTS, named):
+        yield f"is not named for its config, {OBJECTS}/{named}"
+
+
+def check_kept(file: Path, place: Place) -> Iterator[str]:
+    """Yield the problem of a file in a commit's config/ or objects/.
+
+    A .config is named by the SHA-256 of what it holds, which an entry names
+    it by.
+    """
+    match place.below:
+        case (directory, name) if directory == CONFIGS and (
+            kept := KEPT.fullmatch(name)
+        ):
+            if hashlib.sha256(file.read_bytes()).hexdigest() != kept[1]:
+                yield "is not named for the SHA-256 of what it holds"
+        case (directory, name) if directory == OBJECTS and name.endswith(".json"):
+            yield from check_json(file, place)
+        case _:
+            yield "is not a file the format names"
 
 
 CHECKS: dict[str, Callable[[Place, Any], Iterator[str]]] = {
@@ -476,11 +508,13 @@ def check_file(file: Path, place: Place | None) -> Iterator[str]:
         yield "is a symbolic link"
     elif place is None:
         yield "lies under no commit or series"
+    elif place.kept:
+        yield from check_kept(file, place)
     elif file.name.endswith(".json"):
         if is_record(file, place):
             yield from check_name(place)
         yield from check_json(file, place)
-    elif not is_named(place):
+    else:
         yield "is not a file the format names"
 
 
@@ -511,7 +545,7 @@ class Walk:
             self.seen.add(home)
             yield from ((home, problem) for problem in check_home(place))
         # A commit in a series lies in the series' directory as well.
-        series = Place(place.project, place.home, place.within, (), (), series=True)
+        series = Place(place.project, place.home, place.within, (), series=True)
         for directory in (series, place) if place.within else (place,):
             if directory.directory not in self.seen:
                 self.seen.add(directory.directory)

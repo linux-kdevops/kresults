@@ -30,7 +30,7 @@ CONFIG = (
     "CONFIG_CC_IS_GCC=y\n"
     "CONFIG_X86_64=y\n"
 )
-BUILD = "linux/v1.2/v1.2/block-layer/x86_64/gcc"
+COMMIT = "linux/v1.2/v1.2"
 VERSION = "v2026.10.01-3-g0123456789ab"
 # The facts of the machine under test, as the run copies them.
 MACHINE = {
@@ -127,7 +127,7 @@ class BlktestsTest(unittest.TestCase):
 
     def read(self, path: str) -> Json:
         self.assertEqual(list(validate.check(self.records)), [])
-        return json.loads((self.records / BUILD / path).read_text("utf-8"))
+        return json.loads((self.records / COMMIT / path).read_text("utf-8"))
 
     def test_a_pass(self) -> None:
         self.result("loop/nodev/loop/001", PASSED)
@@ -135,26 +135,32 @@ class BlktestsTest(unittest.TestCase):
         # What a test left behind is no result.
         self.result("loop/tmpdir.loop.001.qIt/img", "")
         said = self.file()
-        written = (f"{BUILD}/blktests/nodev/loop/001.json", f"{BUILD}/config")
-        written += ("linux/v1.2/v1.2/series.json",)
-        expected = "".join(f"record: {self.records / path}\n" for path in written)
+        digest = hashlib.sha256(CONFIG.encode()).hexdigest()
+        kept = f"{COMMIT}/config/{digest}.config"
+        written = (
+            ("config", kept),
+            ("record", f"{COMMIT}/blktests/nodev/loop/001.json"),
+        )
+        written += (("record", f"{COMMIT}/series.json"),)
+        expected = "".join(f"{kind}: {self.records / path}\n" for kind, path in written)
         self.assertEqual(said, expected)
         record = self.read("blktests/nodev/loop/001.json")
-        build = {"configuration": ["block-layer"], "arch": "x86_64", "compiler": "gcc"}
-        self.assertEqual(record["subject"]["build"], build)
+        self.assertEqual(set(record["subject"]), {"project", "commit", "test"})
         self.assertEqual(record["subject"]["test"], "loop/001")
         self.assertEqual(len(record["subject"]["commit"]), 40)
+        build = {"configuration": ["block-layer"], "arch": "x86_64", "compiler": "gcc"}
         entry: Json = {
             "tools": [{"name": "blktests", "version": "", "build": VERSION}],
             "command": "check loop/001",
             "env": {},
-            "config": "sha256:" + hashlib.sha256(CONFIG.encode()).hexdigest(),
+            "build": build,
+            "config": f"sha256:{digest}",
             "status": "pass",
             "exit": 0,
             "invocations": [INVOCATION],
         }
         self.assertEqual(record["entries"], [entry])
-        self.assertEqual((self.records / BUILD / "config").read_text(), CONFIG)
+        self.assertEqual((self.records / kept).read_text(), CONFIG)
 
     def test_a_fail_with_its_output_and_kernel_log(self) -> None:
         self.result("loop/nodev/loop/002", FAILED)
@@ -181,9 +187,9 @@ class BlktestsTest(unittest.TestCase):
         said = self.file().splitlines()
         self.result("loop.stdout", STDOUT.replace("loop/004", "loop/006"))
         why = "1 of 2 results did not run, and nothing kept their reason"
-        self.assertEqual(said[1], f"no record: {why}")
+        self.assertEqual(said[2], f"no record: {why}")
         self.read("blktests/nodev/loop/001.json")
-        tests = self.records / BUILD / "blktests" / "nodev" / "loop"
+        tests = self.records / COMMIT / "blktests" / "nodev" / "loop"
         self.assertEqual([test.name for test in tests.iterdir()], ["001.json"])
 
     def test_a_test_that_did_not_run_is_a_skip_with_its_reason(self) -> None:
@@ -194,7 +200,7 @@ class BlktestsTest(unittest.TestCase):
         self.result("loop.stdout", STDOUT)
         said = self.file().splitlines()
         why = "1 of 4 results did not run, and nothing kept their reason"
-        self.assertEqual(said[3], f"no record: {why}")
+        self.assertEqual(said[4], f"no record: {why}")
         reasons = {
             "nodev/loop/004": "systemd version is older than 259\nand no udev runs\n",
             "nvme0n1/block/004": "the device does not discard\n",
@@ -204,7 +210,7 @@ class BlktestsTest(unittest.TestCase):
             verdict: Json = {"status": "skip", "exit": 0, "output": reason}
             self.assertEqual({name: entry[name] for name in verdict}, verdict)
             self.assertEqual(entry["invocations"][0]["seconds"], 0)
-        tests = self.records / BUILD / "blktests" / "nvme0n1" / "block"
+        tests = self.records / COMMIT / "blktests" / "nvme0n1" / "block"
         self.assertEqual([test.name for test in tests.iterdir()], ["004.json"])
 
     def test_a_test_under_a_condition_lies_under_its_directory(self) -> None:

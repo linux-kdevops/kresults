@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: copyleft-next-0.3.1
-"""Test objects: a build becomes an objects.json validate accepts, or leaves none."""
+"""Test objects: a build becomes a file of objects validate accepts, or leaves none."""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -116,33 +117,38 @@ class ObjectsTest(unittest.TestCase):
         return said.getvalue()
 
     def test_a_build_of_a_series(self) -> None:
-        # A file that is there is replaced, whatever order the profiles came in.
-        place = self.series / "block+nvme" / "x86_64" / "gcc"
-        place.mkdir(parents=True)
-        (place / "objects.json").write_text("{}\n")
+        # A file that is there is replaced.
+        digest = hashlib.sha256(CONFIG.encode()).hexdigest()
+        place = self.series / "objects" / f"{digest}.json"
+        place.parent.mkdir(parents=True)
+        place.write_text("{}\n")
         before = self.records.stat().st_mtime_ns
         said = self.write("--configuration=nvme+block")
         wanted = "object: block/built.o\nobject: block/includer.o\n"
-        wanted += f"unbuilt: block/unbuilt.c\nobjects: {place / 'objects.json'}\n"
+        wanted += f"unbuilt: block/unbuilt.c\nobjects: {place}\n"
         self.assertEqual(said, wanted)
         self.assertEqual(list(validate.check(self.records)), [])
-        build = {"configuration": ["block", "nvme"], "arch": "x86_64"}
         wanted = {
             "schema": 1,
             "commit": self.head,
-            "build": build | {"compiler": "gcc"},
+            "config": f"sha256:{digest}",
             "objects": ["block/built.o", "block/includer.o"],
             "unbuilt": ["block/unbuilt.c"],
         }
-        self.assertEqual(json.loads((place / "objects.json").read_bytes()), wanted)
+        self.assertEqual(json.loads(place.read_bytes()), wanted)
         self.assertGreaterEqual(self.records.stat().st_mtime_ns, before)
 
-    def test_a_configuration_file_and_a_clang_build(self) -> None:
-        (self.build / ".config").write_text(CONFIG + "CONFIG_CC_IS_CLANG=y\n")
-        (self.build / ".config.name").write_text("defconfig\n")
-        said = self.write("--configuration-file=build/.config.name")
-        place = self.series / "defconfig" / "x86_64" / "clang"
-        self.assertTrue(said.endswith(f"objects: {place / 'objects.json'}\n"))
+    def test_builds_of_one_config_share_the_file(self) -> None:
+        """What compiles is the .config's, whatever build was configured to it."""
+        first = self.write("--configuration=defconfig")
+        (self.build / ".config.name").write_text("block+nvme\n")
+        second = self.write("--configuration-file=build/.config.name")
+        self.write()
+        self.assertEqual(first, second)
+        digest = hashlib.sha256(CONFIG.encode()).hexdigest()
+        place = self.series / "objects" / f"{digest}.json"
+        self.assertTrue(first.endswith(f"objects: {place}\n"))
+        self.assertEqual(list(place.parent.iterdir()), [place])
 
     def test_a_commit_without_a_series_is_refused(self) -> None:
         directory = self.base

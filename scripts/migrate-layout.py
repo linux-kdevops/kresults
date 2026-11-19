@@ -20,31 +20,53 @@ message, or whose message has no series.json, has no day the tree
 gives: --day names it, by its directory, as the day in UTC of its tip's
 commit, or of its message.
 
-In any tree, a build may keep each profile of its configuration a
-directory of its own. The configuration then ends at the first
-directory named for an ARCH with one named for a compiler below it.
-After the moves above, its profiles become one directory, joined by +.
+In any tree, a build was a directory under its commit: its
+configuration, one directory or one for each profile, then its ARCH and
+its compiler. The configuration ends at the first directory named for an
+ARCH with one named for a compiler below it. After the moves above, each
+build's directory goes. Its records move up to the commit, each entry
+naming the build, and the records of one subject from several builds
+become one, an equal run's invocations joined. Its config moves to
+config/HEX.config, HEX its SHA-256, and its objects.json to
+objects/HEX.json, which names that .config in place of the build.
 
-Print each move, and with --dry-run move nothing. Refuse a tree with
-nothing in the old places, a commit with no day, and a move onto a
-directory that is there, before anything moves: print why and exit 1.
+Print each move and each record merged, and with --dry-run move nothing.
+Refuse a tree with nothing in the old places, a commit with no day, a
+move onto a directory that is there, records of one path that name two
+subjects, and an objects.json no .config names, before anything moves:
+print why and exit 1.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
-from record import ARCHES, COMPILERS, JOIN, YEAR, day_of, is_message, release_of
+from record import (
+    ARCHES,
+    COMPILERS,
+    CONFIGS,
+    JOIN,
+    OBJECTS,
+    YEAR,
+    day_of,
+    is_message,
+    release_of,
+    run_of,
+)
+
+type Json = dict[str, Any]
 
 # The directory a project kept its series under.
 SERIES = "series"
@@ -59,6 +81,29 @@ class RefusedError(Exception):
 class Move:
     source: Path
     target: Path
+
+
+# A record to move under its commit: the file it is read from, what it
+# holds, and the build its entries ran in, or None for one of the commit's.
+type Filed = tuple[Path, Json, Json | None]
+
+
+@dataclass(slots=True)
+class Flat:
+    """The builds of a commit, and what their files become under it.
+
+    Each path is where it lies once the moves are done, but for a file
+    read.
+    """
+
+    commit: Path
+    builds: list[Path] = field(default_factory=list[Path])
+    # Each record of the builds by where it goes.
+    filed: dict[Path, list[Filed]] = field(default_factory=dict[Path, list[Filed]])
+    # Each file written under the commit, and how many records each it
+    # merges holds.
+    files: dict[Path, bytes] = field(default_factory=dict[Path, bytes])
+    merged: dict[Path, int] = field(default_factory=dict[Path, int])
 
 
 def subdirs(path: Path) -> list[Path]:
@@ -179,14 +224,14 @@ def commits_in(directory: Path) -> Iterator[Path]:
             yield from commits_in(path)
 
 
-def nested(commit: Path, below: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
-    """Yield each build of a commit whose configuration is two directories or more."""
+def builds_in(commit: Path, below: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
+    """Yield each build's directory under a commit's, as its directories."""
     for path in subdirs(commit.joinpath(*below)):
         parts = (*below, path.name)
-        if not (parts[2:] and parts[-2] in ARCHES and parts[-1] in COMPILERS):
-            yield from nested(commit, parts)
-        elif parts[3:]:
+        if parts[2:] and parts[-2] in ARCHES and parts[-1] in COMPILERS:
             yield parts
+        else:
+            yield from builds_in(commit, parts)
 
 
 def relocated(path: Path, moves: Sequence[Move]) -> Path:
@@ -197,23 +242,178 @@ def relocated(path: Path, moves: Sequence[Move]) -> Path:
     return path
 
 
-def joins_of(records: Path, moves: Sequence[Move]) -> tuple[list[Move], list[Path]]:
-    """Return the moves that join each build's profiles, and what is in their way."""
-    joins: list[Move] = []
-    taken: list[Path] = []
+def files_in(directory: Path) -> list[Path]:
+    """Return the files under a directory."""
+    return sorted(path for path in directory.rglob("*") if path.is_file())
+
+
+def json_of(data: bytes) -> Json:
+    """Return the JSON object a file holds, or an empty one."""
+    try:
+        found: object = json.loads(data)
+    except (ValueError, RecursionError):
+        return {}
+    return cast("Json", found) if isinstance(found, dict) else {}
+
+
+def dumped(data: Mapping[str, object]) -> bytes:
+    """Return a file as krecord writes it."""
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def built(entry: Json, build: Json) -> Json:
+    """Return an entry that names its build, beside its config."""
+    keys = [*entry]
+    at = keys.index("config") if "config" in keys else keys.index("status")
+    named = [*keys[:at], "build", *keys[at:]]
+    return {key: build if key == "build" else entry[key] for key in named}
+
+
+def started(invocation: Json) -> str:
+    return str(invocation.get("started", ""))
+
+
+def united(records: Sequence[Json]) -> Json:
+    """Return one record of the entries of several of one subject.
+
+    An entry equal to one before it adds its invocations to that one's, each
+    once, and invocations are kept oldest first.
+    """
+    entries: list[Json] = []
+    for record in records:
+        for entry in record.get("entries", []):
+            same = [known for known in entries if run_of(known) == run_of(entry)]
+            if not same:
+                entries.append(dict(entry))
+                continue
+            invocations: list[Json] = same[0]["invocations"]
+            invocations += [
+                one for one in entry["invocations"] if one not in invocations
+            ]
+            invocations.sort(key=started)
+    return {**records[0], "entries": entries}
+
+
+def take(flat: Flat, source: Path, parts: Sequence[str]) -> str | None:
+    """Take a build's files into what its commit becomes, or return why not.
+
+    source is the build's directory as the tree has it, and parts its
+    directories under the commit.
+    """
+    *profiles, arch, compiler = parts
+    flat.builds.append(flat.commit.joinpath(*parts))
+    configuration = sorted(name for one in profiles for name in one.split(JOIN))
+    build = {"configuration": configuration, "arch": arch, "compiler": compiler}
+    # The .config the build kept, else that of its latest run.
+    kept = ""
+    runs: list[tuple[str, str]] = []
+    for file in files_in(source):
+        below = file.relative_to(source)
+        target = flat.commit / below
+        data = file.read_bytes()
+        record = json_of(data) if file.suffix == ".json" else {}
+        if below.parts == ("config",):
+            kept = hashlib.sha256(data).hexdigest()
+            flat.files[flat.commit / CONFIGS / f"{kept}.config"] = data
+        elif below.parts == ("objects.json",):
+            continue
+        elif "entries" in record and target not in flat.files:
+            flat.filed.setdefault(target, []).append((file, record, build))
+            runs += [
+                (started(one), str(entry["config"]).removeprefix("sha256:"))
+                for entry in record["entries"]
+                if "config" in entry
+                for one in entry.get("invocations", [])
+            ]
+        # What is no record moves as it is.
+        elif flat.files.setdefault(target, data) != data or target in flat.filed:
+            return f"{below.as_posix()} is another build's file as well"
+    if not (source / "objects.json").is_file():
+        return None
+    digest = kept or max(runs, default=("", ""))[1]
+    if not digest:
+        return "objects.json names no .config"
+    data = json_of((source / "objects.json").read_bytes())
+    data.pop("build", None)
+    named = {"schema": data.get("schema"), "commit": data.get("commit")}
+    named["config"] = f"sha256:{digest}"
+    target = flat.commit / OBJECTS / f"{digest}.json"
+    if flat.files.setdefault(target, dumped(named | data)) != dumped(named | data):
+        return f"objects.json differs from another build's of {digest}"
+    return None
+
+
+def unite(flat: Flat, commit: Path) -> Iterator[Filed]:
+    """Write each record of the builds of a commit, with any the commit holds.
+
+    Yield the first two of records of one path that name two subjects.
+    """
+    for target, sources in flat.filed.items():
+        held = commit / target.relative_to(flat.commit)
+        if held.is_file():
+            sources.insert(0, (held, json_of(held.read_bytes()), None))
+        subjects = [
+            {k: v for k, v in record.get("subject", {}).items() if k != "build"}
+            for _, record, _ in sources
+        ]
+        if any(subject != subjects[0] for subject in subjects):
+            yield from sources[:2]
+            continue
+        rewritten = [
+            record
+            | {
+                "subject": subjects[0],
+                "entries": [
+                    built(entry, build) if build else entry
+                    for entry in record.get("entries", [])
+                ],
+            }
+            for _, record, build in sources
+        ]
+        flat.files[target] = dumped(united(rewritten))
+        if sources[1:]:
+            flat.merged[target] = len(sources)
+
+
+def flat_of(records: Path, commit: Path, into: Path) -> tuple[Flat, list[str]]:
+    """Return what a commit's builds become under it, and why it cannot.
+
+    commit is the commit's directory as the tree has it, and into where it
+    lies once the moves are done.
+    """
+    flat = Flat(into)
+    problems: list[str] = []
+    for parts in builds_in(commit):
+        source = commit.joinpath(*parts)
+        if why := take(flat, source, parts):
+            problems.append(f"{source.relative_to(records).as_posix()}/{why}")
+    clashes = [
+        file.relative_to(records).as_posix() for file, _, _ in unite(flat, commit)
+    ]
+    problems += [
+        f"{clashes[at]} and {clashes[at + 1]} name two subjects"
+        for at in range(0, len(clashes), 2)
+    ]
+    problems += [
+        f"{target.relative_to(records).as_posix()} would lie in a build's directory"
+        for target in flat.files
+        if any(target.is_relative_to(build) for build in flat.builds)
+    ]
+    return flat, problems
+
+
+def flats_of(records: Path, moves: Sequence[Move], problems: list[str]) -> list[Flat]:
+    """Return what the builds of each commit become, and add why not to problems."""
+    flats: list[Flat] = []
     for commit in commits_in(records):
-        into = relocated(commit, moves)
-        for *profiles, arch, compiler in nested(commit):
-            joined = (JOIN.join(profiles), arch, compiler)
-            if commit.joinpath(*joined).exists():
-                taken.append(into.joinpath(*joined))
-            source = into.joinpath(*profiles, arch, compiler)
-            joins.append(Move(source, into.joinpath(*joined)))
-    return joins, taken
+        flat, found = flat_of(records, commit, relocated(commit, moves))
+        flats += [flat] if flat.builds else []
+        problems += found
+    return flats
 
 
-def planned(records: Path, given: Sequence[str]) -> tuple[list[Move], list[Move]]:
-    """Return the tree's moves and its builds' joins, or raise why it does not move."""
+def planned(records: Path, given: Sequence[str]) -> tuple[list[Move], list[Flat]]:
+    """Return the tree's moves and what its builds become, or raise why not."""
     days = days_given(given)
     moves: list[Move] = []
     undated: list[str] = []
@@ -221,13 +421,13 @@ def planned(records: Path, given: Sequence[str]) -> tuple[list[Move], list[Move]
         found, missing = moves_of(project, days)
         moves += found
         undated += missing
-    joins, taken = joins_of(records, moves)
     problems = [
         f"{name} has no day: give --day {name.rpartition('/')[2]}=YYYY-MM-DD"
         for name in undated
     ]
     problems += [f"--day names {name}, which has no day to give" for name in days]
-    if not moves and not joins and not problems:
+    flats = flats_of(records, moves, problems)
+    if not moves and not flats and not problems:
         problems.append(f"{records} holds nothing in the old places")
     sources = [move.source for move in moves]
     targets: set[Path] = set()
@@ -238,43 +438,65 @@ def planned(records: Path, given: Sequence[str]) -> tuple[list[Move], list[Move]
             where = move.target.relative_to(records).as_posix()
             problems.append(f"{where} is there already")
         targets.add(move.target)
-    problems += [
-        f"{path.relative_to(records).as_posix()} is there already" for path in taken
-    ]
     if problems:
         raise RefusedError("\n".join(problems))
-    return moves, joins
+    return moves, flats
+
+
+def flatten(flat: Flat) -> None:
+    """Write what a commit's builds become under it, then remove the builds."""
+    for file, data in flat.files.items():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as temporary:
+            temporary.write(data)
+        Path(temporary.name).chmod(0o644)
+        Path(temporary.name).replace(file)
+    for build in flat.builds:
+        shutil.rmtree(build)
+        for parent in build.parents:
+            if parent == flat.commit or any(parent.iterdir()):
+                break
+            parent.rmdir()
+
+
+def move(records: Path, moves: Sequence[Move]) -> None:
+    """Move each directory to its new place."""
+    # A commit may bear its release's name, as v7.4 does, and a release
+    # would lie in it: every directory moves aside first. A series moves
+    # before the commits that move into it.
+    aside = Path(tempfile.mkdtemp(prefix=".migrate-", dir=records))
+    for number, one in enumerate(moves):
+        one.source.rename(aside / str(number))
+    for number, one in enumerate(moves):
+        one.target.parent.mkdir(parents=True, exist_ok=True)
+        (aside / str(number)).rename(one.target)
+    aside.rmdir()
+    # A directory that held only what moved goes with it.
+    for one in moves:
+        for parent in one.source.parents:
+            if parent == records or not parent.is_dir() or any(parent.iterdir()):
+                break
+            parent.rmdir()
 
 
 def migrate(records: Path, given: Sequence[str], *, dry_run: bool) -> None:
     """Move each directory in the old places to its new one, and say so."""
-    moves, joins = planned(records, given)
+    moves, flats = planned(records, given)
     if not dry_run:
-        # A commit may bear its release's name, as v7.4 does, and a release
-        # would lie in it: every directory moves aside first. A series moves
-        # before the commits that move into it.
-        aside = Path(tempfile.mkdtemp(prefix=".migrate-", dir=records))
-        for number, move in enumerate(moves):
-            move.source.rename(aside / str(number))
-        for number, move in enumerate(moves):
-            move.target.parent.mkdir(parents=True, exist_ok=True)
-            (aside / str(number)).rename(move.target)
-        aside.rmdir()
-        for move in joins:
-            move.target.parent.mkdir(parents=True, exist_ok=True)
-            move.source.rename(move.target)
-        # A directory that held only what moved goes with it.
-        for move in (*moves, *joins):
-            for parent in move.source.parents:
-                if parent == records or not parent.is_dir() or any(parent.iterdir()):
-                    break
-                parent.rmdir()
-    verb = "would move" if dry_run else "moved"
-    for move in (*moves, *joins):
+        move(records, moves)
+        for flat in flats:
+            flatten(flat)
+    verb, merge = ("would move", "would merge") if dry_run else ("moved", "merged")
+    built = [Move(build, flat.commit) for flat in flats for build in flat.builds]
+    for one in (*moves, *built):
         source, target = (
-            path.relative_to(records) for path in (move.source, move.target)
+            path.relative_to(records) for path in (one.source, one.target)
         )
         sys.stdout.write(f"{verb}: {source} to {target}\n")
+    for flat in flats:
+        for file, count in sorted(flat.merged.items()):
+            where = file.relative_to(records)
+            sys.stdout.write(f"{merge}: {where} from {count} records\n")
     if dry_run:
         return
     # A path unit on the top sees no write below it (designs/site.md).

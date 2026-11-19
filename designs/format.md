@@ -13,13 +13,21 @@ public, a change raises the version (`format/CHANGES.md`).
   read: `v7.3-2-g1da4e6e1d71d` says where a commit sits, and a hash says
   nothing. The price is that two clones with different tags can name one
   commit twice. `subject.commit`, the whole hash, tells that they are one.
-- A record lies under a build only when its command ran in it. A tool
-  that reads no build, as `checkpatch.pl`, would otherwise be filed, and
-  run, once for each configuration, architecture and compiler. Its record
-  lies under the commit.
-- A record names its build in `subject.build` as well as in its path. The
-  path is how a record is found, and the field lets one be read, and
-  reported on, away from its directory.
+- Every record of a commit lies directly under it, and an entry names
+  the build its command ran in. The build is part of what ran, as the
+  tools are: runs in two builds are two entries, and two that differ only
+  in what they reported are a flaky test within one build. One record
+  holds a subject's runs in every build, so a test that passes in one
+  build and fails in another reads in one file. A directory for each
+  build would have to be told from a tool's, and would keep each
+  configuration off the names of tools. An entry of a tool that reads no
+  build, as `checkpatch.pl`, names none, and one run serves every build.
+  The cost is that every build of a commit writes to the same records
+  (Open, 5).
+- The entry's field is `build`, the glossary's word for a configuration,
+  `ARCH` and compiler. A tool's exact build is `build` as well, a string
+  in `tools`, a level down: where each lies tells them apart, and another
+  name for the entry's would give the glossary's build two.
 - What writes records is a producer, the schema's word. kdevops-ng, one
   of them, calls what runs its workflows an engine.
 - Two outputs are compared as counted lines, in any order, without what
@@ -31,31 +39,38 @@ public, a change raises the version (`format/CHANGES.md`).
   pushes. A merge would conflict in every record two runs share, and each
   conflict resolves the same way, by keeping both sides. That is the write
   the producer already does, so it writes again and no person merges.
-- A build keeps only the `.config` of its latest run. An entry made under
-  an earlier one keeps its hash, which still tells that the two were
-  configured differently, and a comparison uses no more.
-- The format lists each known command with its record and where the
-  record lies. The naming rule takes a reading for some commands, as for
+- A commit keeps every `.config` an entry names, as `config/HEX.config`,
+  HEX its SHA-256, and what one compiles of a series as
+  `objects/HEX.json`. Named for what it holds, a `.config` is one file
+  whatever builds and producers write it: two configurations that make
+  one `.config` share it, and two producers write the same bytes.
+  `objects/HEX.json` names no build, since the `.config` alone decides
+  what compiles: with a build in it, two builds of one `.config` would
+  write two versions of one file. A build that kept its latest `.config`
+  alone could not show an earlier entry's. No tool's directory under a
+  commit is named `config` or `objects`.
+- An entry's `.config` may be missing, and `validate` refuses only a file
+  in `config/` whose name is not its SHA-256. A tree with a directory for
+  each build kept the latest `.config` of each and moves without the
+  rest: in one tree of 7 builds, 931 of 1,914 entries name a `.config`
+  it no longer holds. The hash still tells two runs apart, which is all
+  a comparison needs.
+- The format lists each known command with its record and what it
+  reads. The naming rule takes a reading for some commands, as for
   `make W=1e` on an object, and two producers that read it differently
-  file one result twice. A command lies under a build when it reads the
-  `.config` or what the build made: kbuild's `no-dot-config-targets` and
-  each script's source say which.
+  file one result twice. A command reads the build when it reads the
+  `.config` or what the build made, as kbuild's `no-dot-config-targets`
+  and each script's source say, and its entries then name the build and
+  its `.config`. The field is `reads`, since no record lies under a
+  build. `series` also says that a record lies under a Message-ID.
 - Profiles are sorted by the code points of their names, as `LC_ALL=C
   sort` does. A locale's order differs between hosts, and two of them
   would name one build twice.
-- A configuration is one directory, its profiles joined by `+`. A build
-  is then always three directories: the configuration, the `ARCH` and
-  the compiler. The directory above the `ARCH` is the configuration
-  whatever its name, and no rule is needed for where it ends. A
-  directory for each profile would end the configuration at the first
-  directory named for an `ARCH` with one named for a compiler below it,
-  and no profile could take either name. A directory under the commit
-  is a build's or a tool's and never both: no configuration takes the
-  name of a tool's directory there, as `make`. `subject.build` holds the
-  profiles as a list: a reader takes them without splitting a name, and
-  a build's files stay the same bytes whatever directory holds them. A
-  directory's name is at most 255 bytes, room for 15 profiles of 16
-  characters.
+- An entry holds a configuration's profiles as a list, which a reader
+  takes without splitting a name. Where a build is named as text, in
+  `krecord --configuration` and a page's address, `+` joins them, and no
+  profile's name holds one. A page's address makes the joined name a
+  directory, at most 255 bytes: room for 15 profiles of 16 characters.
 - The text describes every field of a subject and of `series.json`, so
   that a producer can write a record from it. The schemas stay the exact
   form.
@@ -67,9 +82,9 @@ public, a change raises the version (`format/CHANGES.md`).
   sends patches makes one, and an escape would be a rule to write and to
   check for a case not yet met.
 - `validate` holds every record to `commands.json`, and refuses one the
-  list lacks. A table in the text alone was advice: `checkpatch.pl.json`
-  under a build still passed.
-- A build made with no `ARCH` set is filed under the machine its `.config`
+  list lacks. A table in the text alone was advice: a `checkpatch.pl`
+  entry that named a build still passed.
+- A build made with no `ARCH` set is named for the machine its `.config`
   names, like every build. The kernel picks its machine by itself, and a
   format that asked a developer to set it would refuse the plainest build
   there is.
@@ -81,9 +96,9 @@ public, a change raises the version (`format/CHANGES.md`).
   the run set stays in `env`. Other arches that build two word sizes name
   their symbols when a producer meets them.
 - A commit that has a record holds `series.json`, which says how the
-  commit came, with or without a message. A build's `config` and
-  `objects.json` are not required, so a tree stays valid while a run is
-  still writing it.
+  commit came, with or without a message. The files of its `config/` and
+  `objects/` are not required, so a tree stays valid while a run is still
+  writing it.
 - A `pass` has an exit status of 0 and a `skip` gives its reason. A `fail`
   may exit 0, since some tools exit 0 whatever they find and the producer
   reads the verdict from what they printed.
@@ -201,8 +216,9 @@ public, a change raises the version (`format/CHANGES.md`).
 ## Open
 
 1. A configuration that fails. A `make tinyconfig` that fails writes no
-   `.config`, and an entry under a build has to carry the hash of one, so
-   the failure cannot be filed. A producer leaves no record of it.
+   `.config`, and an entry that names a build needs one for its hash and
+   its `ARCH`, so the failure cannot be filed. A producer leaves no
+   record of it.
 2. A `-dirty` directory against its commit. `validate` holds a directory
    named by a hash to `subject.commit`, and does not read the hash in a
    name that ends in `-dirty`.
@@ -213,3 +229,22 @@ public, a change raises the version (`format/CHANGES.md`).
    given, and only `validate` refuses a record the list lacks. It also
    applies the path rules to the output alone, and leaves `command` and
    `env` as given.
+5. Parallel builds of one commit. Every build of a commit writes to the
+   same records, as `make/all.json`, so in a matrix of jobs that each
+   build one, as GitHub's runners do, all but one push is refused. Under
+   the rule for a refused push (Decided), n jobs that push together make
+   up to n(n-1)/2 refusals. The ways out:
+   - One job collects the records of the matrix from the jobs' uploads
+     and commits them once. It costs a job and the uploads, and a run
+     whose collector fails files nothing. GitHub Pages' soft limit of 10
+     builds an hour needs one commit for each matrix anyway.
+   - The rule as it stands. It works and costs nothing to write, but the
+     retries grow as above.
+   - A merge driver, set in `.gitattributes` for the records, that
+     merges two versions of a record by uniting their entries and
+     invocations, the merge each conflict resolves to (Decided). A
+     refused job then pulls and pushes with Git alone, though the
+     retries grow as before. It costs a program each clone installs and
+     names in its own Git configuration, since Git runs no driver a
+     fetched tree names. A merge where no driver runs, as GitHub's web
+     merge, still conflicts.

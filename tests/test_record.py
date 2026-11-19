@@ -32,9 +32,12 @@ GCC = (
     "CONFIG_X86_64=y\n"
 )
 CLANG = GCC.replace("GCC", "CLANG")
-BUILD = "linux/v1.2/v1.2/tinyconfig/x86_64/gcc"
-MAKE = f"{BUILD}/make/all.json"
-CHECKPATCH = "linux/v1.2/v1.2/checkpatch.pl.json"
+COMMIT = "linux/v1.2/v1.2"
+MAKE = f"{COMMIT}/make/all.json"
+# The .config of GCC, kept by its hash.
+KEPT = f"{COMMIT}/config/{hashlib.sha256(GCC.encode()).hexdigest()}.config"
+CHECKPATCH = f"{COMMIT}/checkpatch.pl.json"
+TINY = {"configuration": ["tinyconfig"], "arch": "x86_64", "compiler": "gcc"}
 # The programs record runs, but for git, as scripts at the front of PATH.
 FAKES = {
     # The manager's answer for the unit, the last word asked of it.
@@ -263,11 +266,14 @@ class RecordTest(unittest.TestCase):
 
     def test_a_pass_without_output(self) -> None:
         said = self.make()
-        written = (MAKE, f"{BUILD}/config", "linux/v1.2/v1.2/series.json")
-        expected = "".join(f"record: {self.records / path}\n" for path in written)
+        written = (
+            ("config", KEPT),
+            ("record", MAKE),
+            ("record", f"{COMMIT}/series.json"),
+        )
+        expected = "".join(f"{kind}: {self.records / path}\n" for kind, path in written)
         self.assertEqual(said, expected)
-        build = {"configuration": ["tinyconfig"], "arch": "x86_64", "compiler": "gcc"}
-        subject = {"project": "linux", "commit": self.commit, "build": build}
+        subject = {"project": "linux", "commit": self.commit}
         self.assertEqual(self.read(MAKE)["subject"], subject)
         (entry,) = self.entries()
         (invocation,) = entry.pop("invocations")
@@ -275,6 +281,7 @@ class RecordTest(unittest.TestCase):
             "tools": [tool("make", "4.4.1"), tool("gcc", "14.2.0")],
             "command": "make -s",
             "env": {"KCFLAGS": "-Wextra"},
+            "build": TINY,
             "config": "sha256:" + hashlib.sha256(GCC.encode()).hexdigest(),
             "status": "pass",
             "exit": 0,
@@ -287,7 +294,7 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(invocation, who | when)
         self.assertEqual(machine["cpu"], "Example CPU")
         self.assertEqual(machine["cpus"], len(os.sched_getaffinity(0)))
-        self.assertEqual((self.records / BUILD / "config").read_text(), GCC)
+        self.assertEqual((self.records / KEPT).read_text(), GCC)
 
     def test_series_of_a_commit_from_no_message(self) -> None:
         self.make()
@@ -318,13 +325,11 @@ class RecordTest(unittest.TestCase):
                 (self.records / day).mkdir(parents=True)
                 (self.records / day / "series.json").write_text(json.dumps(series))
                 said = self.make()
-                build = f"{day}/tinyconfig/x86_64/gcc"
-                written = "".join(
-                    f"record: {self.records / build / path}\n"
-                    for path in ("make/all.json", "config")
-                )
+                kept = KEPT.replace(COMMIT, day)
+                written = f"config: {self.records / kept}\n"
+                written += f"record: {self.records / day / 'make' / 'all.json'}\n"
                 self.assertEqual(said, written)
-                self.assertEqual(len(self.entries(f"{build}/make/all.json")), 1)
+                self.assertEqual(len(self.entries(f"{day}/make/all.json")), 1)
                 self.assertFalse((self.records / "linux" / "v1.2").exists())
 
     def test_a_fail_with_output(self) -> None:
@@ -416,7 +421,7 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(entry["tools"][0]["version"], "0.32")
         subject = {"project": "linux", "commit": self.commit}
         self.assertEqual(self.read(CHECKPATCH)["subject"], subject)
-        self.assertFalse((self.records / BUILD).exists())
+        self.assertFalse((self.records / COMMIT / "config").exists())
 
     def test_a_range_names_the_commits_checked(self) -> None:
         self.git("commit", "--quiet", "--allow-empty", "--message", "init: another")
@@ -654,13 +659,12 @@ class RecordTest(unittest.TestCase):
             "--file=init/main.o",
             "--output=sparse/{file}.json",
         )
-        path = f"{BUILD}/sparse/init/main.o.json"
+        path = f"{COMMIT}/sparse/init/main.o.json"
         self.assertIn(f"record: {self.records / path}\n", said)
         (entry,) = self.entries(path)
         self.assertEqual(entry["command"], "make C=2 CF=-Wsparse-error init/main.o")
-        build = {"configuration": ["tinyconfig"], "arch": "x86_64", "compiler": "gcc"}
-        subject = {"project": "linux", "commit": self.commit, "build": build}
-        subject |= {"file": "init/main.o"}
+        self.assertEqual(entry["build"], TINY)
+        subject = {"project": "linux", "commit": self.commit, "file": "init/main.o"}
         self.assertEqual(self.read(path)["subject"], subject)
 
     def test_a_record_named_for_the_builds_compiler(self) -> None:
@@ -671,9 +675,9 @@ class RecordTest(unittest.TestCase):
                 "--file=init/main.o",
                 "--output={compiler}/{file}.json",
             )
-            build = f"linux/v1.2/v1.2/tinyconfig/x86_64/{compiler}"
-            path = f"{build}/{compiler}/init/main.o.json"
-            self.assertEqual(len(self.entries(path)), 1)
+            path = f"{COMMIT}/{compiler}/init/main.o.json"
+            (entry,) = self.entries(path)
+            self.assertEqual(entry["build"], TINY | {"compiler": compiler})
 
     def test_a_file_without_a_build(self) -> None:
         options = (
@@ -731,7 +735,8 @@ class RecordTest(unittest.TestCase):
     def test_the_config_names_the_machine_not_the_run(self) -> None:
         self.config.write_text(CLANG)
         self.make(ARCH="arm64", LLVM="1")
-        (entry,) = self.entries("linux/v1.2/v1.2/tinyconfig/x86_64/clang/make/all.json")
+        (entry,) = self.entries()
+        self.assertEqual(entry["build"], TINY | {"compiler": "clang"})
         tools = [tool("make", "4.4.1"), tool("clang", "19.1.7")]
         self.assertEqual(entry["tools"], tools)
         self.assertEqual(
@@ -741,8 +746,8 @@ class RecordTest(unittest.TestCase):
     def test_a_config_of_the_other_word_size(self) -> None:
         self.config.write_text(GCC.replace("CONFIG_X86_64=y", "CONFIG_X86_32=y"))
         self.make()
-        i386 = "linux/v1.2/v1.2/tinyconfig/i386/gcc/make/all.json"
-        self.assertEqual(len(self.entries(i386)), 1)
+        (entry,) = self.entries()
+        self.assertEqual(entry["build"], TINY | {"arch": "i386"})
 
     def test_a_compiler_named_as_a_tool_is_there_once(self) -> None:
         self.make("--tool=gcc")
@@ -762,10 +767,7 @@ class RecordTest(unittest.TestCase):
         self.git("add", "Makefile")
         self.make()
         name = f"v1.2-1-g{self.git('rev-parse', 'HEAD')[:12]}-dirty"
-        self.assertEqual(
-            len(self.entries(f"linux/v1.2/{name}/tinyconfig/x86_64/gcc/make/all.json")),
-            1,
-        )
+        self.assertEqual(len(self.entries(f"linux/v1.2/{name}/make/all.json")), 1)
 
     def test_started_is_now_when_the_manager_names_no_time(self) -> None:
         (self.root / "bin" / "systemctl").write_text("#!/bin/sh\nexit 1\n")
@@ -922,20 +924,29 @@ class RecordTest(unittest.TestCase):
         (self.tree / "build" / "name").write_text(" tinyconfig \n# Not a name.\n")
         names = ("--output=make/{configuration}.json", "--command=make {configuration}")
         self.make("--configuration-file=build/name", *names)
-        (entry,) = self.entries(f"{BUILD}/make/tinyconfig.json")
+        (entry,) = self.entries(f"{COMMIT}/make/tinyconfig.json")
         self.assertEqual(entry["command"], "make tinyconfig")
 
-    def test_a_configuration_of_profiles_is_one_directory_sorted(self) -> None:
+    def test_a_configuration_of_profiles_is_sorted(self) -> None:
         self.without = ("--configuration",)
         (self.tree / "build" / "name").write_text("b+a\n")
         names = ("--output=make/all.json", "--command=make {configuration}")
         self.make("--configuration-file=build/name", *names)
-        build = "linux/v1.2/v1.2/a+b/x86_64/gcc"
-        (entry,) = self.entries(f"{build}/make/all.json")
+        (entry,) = self.entries()
         self.assertEqual(entry["command"], "make b+a")
-        subject = self.read(f"{build}/make/all.json")["subject"]
-        self.assertEqual(subject["build"]["configuration"], ["a", "b"])
-        self.assertTrue((self.records / build / "config").is_file())
+        self.assertEqual(entry["build"]["configuration"], ["a", "b"])
+        self.assertTrue((self.records / KEPT).is_file())
+
+    def test_builds_share_a_record(self) -> None:
+        """Each build's runs are entries of one record, and each .config kept."""
+        self.make()
+        self.config.write_text(CLANG)
+        self.make()
+        builds = [entry["build"]["compiler"] for entry in self.entries()]
+        self.assertEqual(builds, ["gcc", "clang"])
+        kept = sorted(path.name for path in (self.records / KEPT).parent.iterdir())
+        names = (hashlib.sha256(text.encode()).hexdigest() for text in (GCC, CLANG))
+        self.assertEqual(kept, sorted(f"{name}.config" for name in names))
 
     def test_an_arguments_file_ends_the_command(self) -> None:
         fragments = "build/core/64bit.config\n\nbuild/my fragments/x.config\n"
@@ -949,7 +960,7 @@ class RecordTest(unittest.TestCase):
             "--output=merge_config.sh.json",
         )
         self.make(*options)
-        (entry,) = self.entries(f"{BUILD}/merge_config.sh.json")
+        (entry,) = self.entries(f"{COMMIT}/merge_config.sh.json")
         command = (
             "scripts/kconfig/merge_config.sh -n -O build"
             " build/core/64bit.config 'build/my fragments/x.config'"
@@ -977,7 +988,7 @@ class RecordTest(unittest.TestCase):
         self.without = ("--configuration", "--output", "--tool")
         (self.tree / "build" / "name").write_text("tinyconfig\n")
         self.make("--configuration-file=build/name", "--command=make {configuration}")
-        (entry,) = self.entries(f"{BUILD}/make/tinyconfig.json")
+        (entry,) = self.entries(f"{COMMIT}/make/tinyconfig.json")
         self.assertEqual(entry["command"], "make tinyconfig")
 
     def test_no_record_of_a_command_the_list_names_no_record_for(self) -> None:
@@ -1016,11 +1027,11 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(self.read(configure)["subject"], subject)
         (entry,) = self.entries("qemu/v1.2/v1.2/make/all.json")
         self.assertEqual(entry["env"], {})
-        # The kernel's make reads a build, and its record under the commit
-        # is refused.
+        # The kernel's make reads a build, and an entry that names none is
+        # refused.
         self.file(options=("--command=make",))
-        problem = "lies under the commit, and commands.json has it under a build"
-        problems = [("linux/v1.2/v1.2/make/all.json", problem)]
+        problem = "entry 1 names no build, and commands.json has its command read one"
+        problems = [(MAKE, problem)]
         self.assertEqual(list(validate.check(self.records)), problems)
 
     def test_no_record_of_a_project_the_list_lacks(self) -> None:
@@ -1042,9 +1053,7 @@ class RecordTest(unittest.TestCase):
         self.make(**set_)
         self.without = ()
         self.make("--env=EXAMPLE", "--env=LLVM", **set_)
-        first, second = self.entries(
-            "linux/v1.2/v1.2/tinyconfig/x86_64/clang/make/all.json"
-        )
+        first, second = self.entries()
         listed = {"LLVM": "1", "KCFLAGS": "-O1"}
         self.assertEqual(list(first["env"].items()), list(listed.items()))
         self.assertEqual(second["env"], first["env"] | {"EXAMPLE": "y"})

@@ -36,7 +36,6 @@ from record import (
     add_build,
     add_producer,
     add_tree,
-    build_under,
     built,
     commit_under,
     configuration_of,
@@ -45,6 +44,7 @@ from record import (
     exit_of,
     filed_from,
     installed,
+    keep_config,
     machine_of,
     made_by,
     merged,
@@ -102,16 +102,16 @@ def file_sample(args: argparse.Namespace) -> None:
     who = made_by(args, lab)
     settings = config.read_bytes()
     subject, name = placed(None, commit, args.project)
-    subject["build"] = names = built(config, settings, str(configuration_of(args)))
     directory = commit_under(args.records / args.project, name)
-    build = build_under(directory, names)
     # A tool in the tree is named without its directory (README.md, "Tools").
     first = Path(args.command.partition(" ")[0]).name
     need(first, "the command is empty")
     tools = [installed(first, args.install)]
     tools += [qemu_of(args.qemu)] if args.qemu else []
     entry: Json = {"tools": tools, "command": args.command}
-    entry |= {"env": env_of(args, first), "config": digest_of(settings)}
+    entry |= {"env": env_of(args, first)}
+    entry |= {"build": built(config, settings, str(configuration_of(args)))}
+    entry |= {"config": digest_of(settings)}
     entry |= {"job": digest_of(job.read_bytes())} if job else {}
     entry |= {"status": "fail" if args.exit else "pass", "exit": args.exit}
     printed = printed_in(args.output_file)
@@ -121,10 +121,10 @@ def file_sample(args: argparse.Namespace) -> None:
     invocation = {**who, "started": args.started, "seconds": args.seconds}
     invocation |= {"metrics": metrics} if metrics else {}
     entry["invocations"] = [invocation | {"machine": machine_of(args.machine)}]
-    filed = build / args.output
+    filed = directory / args.output
     need(not recorded(filed, subject, entry), f"{filed} holds the run already")
+    keep_config(directory, settings)
     write(filed, merged(filed, subject, entry))
-    write(build / "config", settings)
     write_base(directory, subject["commit"], name)
     touch(args.records)
 
@@ -135,7 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--command", required=True)
     parser.add_argument("--output", required=True, metavar="NAME")
     add_producer(parser)
-    # A run's record lies under the build of the kernel it ran on.
+    # A run names the build of the kernel it ran on.
     add_build(parser, required=True)
     # What krecord run reads of its unit, and of the host it runs on.
     parser.add_argument("--exit", type=int, required=True, metavar="STATUS")

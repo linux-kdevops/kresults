@@ -20,14 +20,15 @@ Records
       Avoid: *report*, *result*, *artifact*.
 
    Subject
-      What a record is about: a commit of a project, narrowed to a
-      :term:`build <Build>`, a file, an object or a test in it, or a
-      :term:`series <Series>` by its Message-ID.
+      What a record is about: a commit of a project, narrowed to a file,
+      an object or a test in it, or a :term:`series <Series>` by its
+      Message-ID.
 
    Entry
       One distinct run in a record: the tools and their builds, the
-      command, its environment and ``.config``, and what the run reported.
-      A run that differs in any of these is another entry.
+      command, its environment and ``.config``, the :term:`build <Build>`
+      it ran in, and what the run reported. A run that differs in any of
+      these is another entry.
 
    Invocation
       One time an entry's command ran: the :term:`producer <Producer>`,
@@ -57,9 +58,9 @@ Where records lie
 
    Build
       A :term:`configuration <Configuration>`, the machine the kernel
-      built for, and a compiler, each a directory under a commit:
-      ``tinyconfig/x86_64/clang/``. A record lies under the build its
-      command ran in.
+      built for, and a compiler, as a page's address names them:
+      ``tinyconfig/x86_64/clang``. An entry names the build its command
+      ran in.
 
       Avoid: *build dir*, *output*, *objects*.
 

@@ -2,6 +2,7 @@
 """Test validate: a tree in the format passes, and each break of it is named."""
 
 import contextlib
+import hashlib
 import io
 import json
 import sys
@@ -36,19 +37,28 @@ BASE_SERIES = "linux/v1.2/v1.2/series.json"
 CHECKPATCH = f"{COMMIT}/checkpatch.pl.json"
 HTMLDOCS = f"{COMMIT}/make/htmldocs/filesystems.json"
 KERNEL_DOC = f"{COMMIT}/kernel-doc/init/main.c.json"
+# The builds of the commit, as a page's address names them.
 TINY = "tinyconfig/x86_64/clang"
-OBJECTS = f"{COMMIT}/{TINY}/objects.json"
-MAKE = f"{COMMIT}/{TINY}/make/all.json"
-SPARSE = f"{COMMIT}/{TINY}/sparse/init/main.o.json"
 PROFILES = "block-layer+nvm-express-driver/x86_64/gcc"
-JOINED = f"{COMMIT}/{PROFILES}/make/all.json"
 GUEST = "fstests+xfs-filesystem/x86_64/clang"
-TEST = f"{COMMIT}/{GUEST}/fstests/xfs_4k/generic/001.json"
+MAKE = f"{COMMIT}/make/all.json"
+SPARSE = f"{COMMIT}/sparse/init/main.o.json"
+TEST = f"{COMMIT}/fstests/xfs_4k/generic/001.json"
 UNAPPLIED = "20260103030405.1234-1-dev@example.org"
 SHAZAM = f"linux/2026/01/03/{UNAPPLIED}/b4/shazam.json"
 POSTED = f"{DAY}/{APPLIED}/series.json"
-CONFIG = "sha256:" + 64 * "1"
+# The .config of TINY, which GUEST was configured to as well, and that of
+# PROFILES, each kept by its hash. A tree written before kept the latest
+# .config of each build alone, and none holds OTHER_CONFIG.
+SETTINGS = "CONFIG_EXAMPLE=y\n"
+PROFILE_SETTINGS = "CONFIG_EXAMPLE=m\n"
+HEX = hashlib.sha256(SETTINGS.encode()).hexdigest()
+PROFILE_HEX = hashlib.sha256(PROFILE_SETTINGS.encode()).hexdigest()
+CONFIG = f"sha256:{HEX}"
+PROFILE_CONFIG = f"sha256:{PROFILE_HEX}"
 OTHER_CONFIG = "sha256:" + 64 * "2"
+KEPT = f"{COMMIT}/config/{HEX}.config"
+OBJECTS = f"{COMMIT}/objects/{HEX}.json"
 CLANG = {"ARCH": "x86_64", "LLVM": "1"}
 GCC = {"ARCH": "x86_64"}
 SAME_RUN = [(SPARSE, "entry 2 is the run of entry 1; add to its invocations")]
@@ -89,15 +99,15 @@ def record(subject: Json, *entries: Json) -> Json:
 
 
 def build(path: str) -> Json:
-    """Return the build that lies at path, as a file names it."""
+    """Return the build a page's address names, as an entry names it."""
     configuration, arch, compiler = path.split("/")
     profiles = configuration.split("+")
     return {"configuration": profiles, "arch": arch, "compiler": compiler}
 
 
-def built(path: str, *entries: Json, **subject: str) -> Json:
-    """Return a record of the tip in the build that lies at path."""
-    return record({"commit": TIP, "build": build(path), **subject}, *entries)
+def built(path: str, entry: Json) -> Json:
+    """Return an entry run in the build a page's address names."""
+    return {**entry, "build": build(path)}
 
 
 def series(commit: str, message_id: str, *commits: str) -> Json:
@@ -162,7 +172,11 @@ def good() -> Files:
     """Return a tree in the format, with a file in each place one can lie."""
     warning = "init/main.c:15:2: warning: symbol 'x' was not declared\n"
     objects = {"objects": ["init/main.o"], "unbuilt": []}
-    make = [entry("make -s", CLANG, config=config) for config in (CONFIG, OTHER_CONFIG)]
+    make = [
+        built(TINY, entry("make -s", CLANG, config=config))
+        for config in (CONFIG, OTHER_CONFIG)
+    ]
+    make.append(built(PROFILES, entry("make -s", GCC, config=PROFILE_CONFIG)))
     sparse = entry("make -s C=2 init/main.o", CLANG, config=CONFIG, output=warning)
     check = entry("./check -s xfs_4k generic/001", {"FSTYP": "xfs"}, config=CONFIG)
     return {
@@ -179,12 +193,12 @@ def good() -> Files:
             {"commit": TIP, "file": "init/main.c"},
             entry("scripts/kernel-doc -none init/main.c"),
         ),
-        f"{COMMIT}/{TINY}/config": "CONFIG_EXAMPLE=y\n",
-        OBJECTS: {"schema": 1, "commit": TIP, "build": build(TINY), **objects},
-        MAKE: built(TINY, *make),
-        SPARSE: built(TINY, sparse, file="init/main.o"),
-        JOINED: built(PROFILES, entry("make -s", GCC, config=CONFIG)),
-        TEST: built(GUEST, check, test="generic/001"),
+        KEPT: SETTINGS,
+        f"{COMMIT}/config/{PROFILE_HEX}.config": PROFILE_SETTINGS,
+        OBJECTS: {"schema": 1, "commit": TIP, "config": CONFIG, **objects},
+        MAKE: record({"commit": TIP}, *make),
+        SPARSE: record({"commit": TIP, "file": "init/main.o"}, built(TINY, sparse)),
+        TEST: record({"commit": TIP, "test": "generic/001"}, built(GUEST, check)),
         **posted(APPLIED, "2026/01/02"),
         **posted(
             UNAPPLIED,
@@ -270,12 +284,13 @@ class Validate(unittest.TestCase):
             with self.subTest(kind=kind):
                 Draft7Validator.check_schema(schema.schema)
 
-    # A record under the commit, of a tool that reads no build.
+    # An entry of a tool that reads no build.
 
     def test_commit_record_names_build(self) -> None:
         files = good()
-        at(files, CHECKPATCH)["subject"]["build"] = build(TINY)
-        self.assert_problem(files, CHECKPATCH, f"lies outside its build, {TINY}/")
+        first_entry(files, CHECKPATCH).update(build=build(TINY), config=CONFIG)
+        problem = "entry 1 names a build, and commands.json has its command read none"
+        self.assert_problem(files, CHECKPATCH, problem)
 
     def test_range_ends_at_another_commit(self) -> None:
         files = good()
@@ -285,73 +300,79 @@ class Validate(unittest.TestCase):
     def test_commit_record_has_config(self) -> None:
         files = good()
         first_entry(files, HTMLDOCS)["config"] = CONFIG
-        self.assert_problem(files, HTMLDOCS, "entry 1 has a config")
+        self.assert_problem(files, HTMLDOCS, "'build' is a dependency of 'config'")
 
-    def test_series_record_has_config(self) -> None:
+    def test_series_record_names_build(self) -> None:
         files = good()
-        first_entry(files, SHAZAM)["config"] = CONFIG
-        self.assert_problem(files, SHAZAM, "entry 1 has a config")
+        first_entry(files, SHAZAM).update(build=build(TINY), config=CONFIG)
+        self.assert_problem(files, SHAZAM, "entry 1 names a build")
 
-    # A record under a build.
+    # An entry of a command that ran in a build.
 
     def test_build_record_names_no_build(self) -> None:
         files = good()
-        del at(files, SPARSE)["subject"]["build"]
-        self.assert_problem(files, SPARSE, "a build that its subject does not name")
-
-    def test_build_record_names_other_build(self) -> None:
-        files = good()
-        at(files, SPARSE)["subject"]["build"]["compiler"] = "gcc"
-        named = "tinyconfig/x86_64/gcc"
-        self.assert_problem(files, SPARSE, f"lies outside its build, {named}/")
+        for key in ("build", "config"):
+            del first_entry(files, SPARSE)[key]
+        problem = "entry 1 names no build, and commands.json has its command read one"
+        self.assert_problem(files, SPARSE, problem)
 
     def test_build_record_has_no_config(self) -> None:
         files = good()
         del first_entry(files, TEST)["config"]
-        self.assert_problem(files, TEST, "entry 1 has no config")
+        self.assert_problem(files, TEST, "'config' is a dependency of 'build'")
+
+    def test_builds_share_a_record(self) -> None:
+        """One record holds each build's runs, each build its own entries."""
+        files = good()
+        builds = [entry["build"] for entry in at(files, MAKE)["entries"]]
+        self.assertEqual(builds, [build(TINY), build(TINY), build(PROFILES)])
+        self.assertEqual(problems(files), [])
+
+    def test_config_not_kept(self) -> None:
+        """An entry's .config may be missing, as a tree written before kept one."""
+        files = good()
+        del files[f"{COMMIT}/config/{PROFILE_HEX}.config"]
+        self.assertEqual(problems(files), [])
 
     def test_configuration_order(self) -> None:
         files = good()
         profiles = "nvm-express-driver+block-layer/x86_64/gcc"
-        path = JOINED.replace(PROFILES, profiles)
-        del files[JOINED]
-        files[path] = built(profiles, entry("make -s", GCC, config=CONFIG))
-        self.assert_problem(files, path, "names its configuration out of order")
+        at(files, MAKE)["entries"][2]["build"] = build(profiles)
+        self.assert_problem(files, MAKE, "entry 3 names its configuration out of order")
+
+    def test_configuration_too_long(self) -> None:
+        # A page's address makes a directory of it.
+        files = good()
+        profiles = [f"{n:02}" + 14 * "x" for n in range(16)]
+        at(files, MAKE)["entries"][2]["build"]["configuration"] = profiles
+        problem = "entry 3 names a configuration of more than 255 bytes joined by +"
+        self.assert_problem(files, MAKE, problem)
+        del profiles[-1]
+        self.assertEqual(problems(files), [])
 
     def test_arch(self) -> None:
         # uname calls riscv64 the machine that kbuild builds as riscv.
         files = good()
-        path = JOINED.replace("x86_64", "riscv64")
-        del files[JOINED]
-        files[path] = built(PROFILES.replace("x86_64", "riscv64"), entry("make -s"))
-        # A directory of no ARCH is no build, so the record lies under the commit.
-        named = "names riscv64, which is no ARCH of kbuild's"
-        self.assertEqual(problems(files), [(path, UNKNOWN), (path, named)])
+        at(files, MAKE)["entries"][2]["build"]["arch"] = "riscv64"
+        named = "entry 3 names riscv64, which is no ARCH of kbuild's"
+        self.assert_problem(files, MAKE, named)
 
     def test_arch_alias(self) -> None:
         files = good()
-        path = JOINED.replace("x86_64", "sparc64")
-        del files[JOINED]
         sparc = entry("make -s", {"ARCH": "sparc64"}, config=CONFIG)
-        files[path] = built(PROFILES.replace("x86_64", "sparc64"), sparc)
+        at(files, MAKE)["entries"].append(built("tinyconfig/sparc64/gcc", sparc))
         self.assertEqual(problems(files), [])
 
-    def test_configuration_named_for_an_arch_or_a_compiler(self) -> None:
-        # The directory above the ARCH is the configuration, whatever its name.
-        for profiles in ("x86/x86_64/gcc", "gcc/x86_64/gcc", "clang+x86_64/i386/gcc"):
+    def test_configuration_of_any_name(self) -> None:
+        # No directory holds a build: a configuration may take a tool's name.
+        for profiles in ("make", "x86", "gcc", "clang+x86_64"):
             with self.subTest(profiles=profiles):
                 files = good()
-                path = JOINED.replace(PROFILES, profiles)
-                files[path] = built(profiles, entry("make -s", GCC, config=CONFIG))
+                ran = built(
+                    f"{profiles}/x86_64/gcc", entry("make -s", GCC, config=CONFIG)
+                )
+                at(files, MAKE)["entries"].append(ran)
                 self.assertEqual(problems(files), [])
-
-    def test_configuration_of_a_directory_each(self) -> None:
-        # A record whose profiles are a directory each lies under no build.
-        files = good()
-        path = JOINED.replace(PROFILES, PROFILES.replace("+", "/"))
-        files[path] = files.pop(JOINED)
-        found = problems(files)
-        self.assertIn((path, f"lies outside its build, {PROFILES}/"), found)
 
     def test_env_arch(self) -> None:
         # The .config names the machine, so the ARCH an entry sets, of make
@@ -363,8 +384,8 @@ class Validate(unittest.TestCase):
 
     def test_env_llvm(self) -> None:
         files = good()
-        first_entry(files, JOINED)["env"] = CLANG
-        self.assert_problem(files, JOINED, OTHER_BUILD)
+        at(files, MAKE)["entries"][2]["env"] = CLANG
+        self.assert_problem(files, MAKE, "entry 3 sets an LLVM its build does not name")
 
     def test_env_without_llvm_names_no_compiler(self) -> None:
         files = good()
@@ -374,12 +395,13 @@ class Validate(unittest.TestCase):
     def test_env_without_arch(self) -> None:
         # A run that sets no ARCH builds as its .config says: a tinyconfig
         # of an x86_64 host is i386.
-        native = "tinyconfig/i386/gcc"
-        path = f"{COMMIT}/{native}/make/all.json"
         for env in ({}, {"ARCH": ""}):
             with self.subTest(env=env):
                 files = good()
-                files[path] = built(native, entry("make -s", env, config=CONFIG))
+                native = built(
+                    "tinyconfig/i386/gcc", entry("make -s", env, config=CONFIG)
+                )
+                at(files, MAKE)["entries"].append(native)
                 self.assertEqual(problems(files), [])
 
     def test_env_llvm_suffix(self) -> None:
@@ -399,23 +421,45 @@ class Validate(unittest.TestCase):
                 at(files, path)["subject"][key] = target
                 self.assert_problem(files, path, f"is not named for {target}")
 
-    # A build's objects.json.
+    # A commit's config/ and objects/.
+
+    def test_config_named_for_another_hash(self) -> None:
+        files = good()
+        files[KEPT] = "CONFIG_EXAMPLE=n\n"
+        problem = "is not named for the SHA-256 of what it holds"
+        self.assert_problem(files, KEPT, problem)
 
     def test_objects_commit(self) -> None:
         files = good()
         at(files, OBJECTS)["commit"] = BASE
         self.assert_problem(files, OBJECTS, f"which does not name {BASE}")
 
-    def test_objects_build(self) -> None:
+    def test_objects_named_for_another_config(self) -> None:
         files = good()
-        at(files, OBJECTS)["build"]["arch"] = "arm64"
-        named = "tinyconfig/arm64/clang"
-        self.assert_problem(files, OBJECTS, f"lies outside its build, {named}/")
+        at(files, OBJECTS)["config"] = PROFILE_CONFIG
+        problem = f"is not named for its config, objects/{PROFILE_HEX}.json"
+        self.assert_problem(files, OBJECTS, problem)
 
-    def test_objects_names_no_build(self) -> None:
+    def test_objects_names_a_build(self) -> None:
         files = good()
-        del at(files, OBJECTS)["build"]
-        self.assert_problem(files, OBJECTS, "'build' is a required property")
+        at(files, OBJECTS)["build"] = build(TINY)
+        self.assert_problem(files, OBJECTS, "'build' was unexpected")
+        del at(files, OBJECTS)["config"]
+        self.assertIn((OBJECTS, "'config' is a required property"), problems(files))
+
+    def test_kept_holds_no_record(self) -> None:
+        for path in (
+            f"{COMMIT}/config/make.json",
+            f"{COMMIT}/config/{HEX}.txt",
+            f"{COMMIT}/config/{HEX[:12]}.config",
+            f"{COMMIT}/config/x/{HEX}.config",
+            f"{COMMIT}/objects/{HEX}.config",
+            f"{COMMIT}/objects/x/{HEX}.json",
+        ):
+            with self.subTest(path=path):
+                files = good()
+                files[path] = SETTINGS
+                self.assert_problem(files, path, "is not a file the format names")
 
     # Two entries of one run.
 
@@ -468,6 +512,7 @@ class Validate(unittest.TestCase):
             "tools": [{"name": "tool", "version": "1.0", "build": "v1.1"}],
             "command": "make -s C=2 CF=-Wsparse-error init/main.o",
             "env": {**CLANG, "KCFLAGS": "-O3"},
+            "build": build(GUEST),
             "config": OTHER_CONFIG,
             "job": CONFIG,
             "status": "error",
@@ -685,11 +730,12 @@ class Validate(unittest.TestCase):
 
     def test_file_in_another_place(self) -> None:
         for file, path in (
-            (SERIES, f"{COMMIT}/{TINY}/series.json"),
+            (SERIES, f"{COMMIT}/make/series.json"),
             (SERIES, POSTED),
             (POSTED, SERIES),
             (OBJECTS, f"{COMMIT}/objects.json"),
-            (OBJECTS, f"{DAY}/{APPLIED}/{TINY}/objects.json"),
+            (OBJECTS, f"{COMMIT}/{TINY}/objects.json"),
+            (OBJECTS, f"{DAY}/{APPLIED}/objects/{HEX}.json"),
         ):
             with self.subTest(path=path):
                 found = problems(copied(file, path))
@@ -722,11 +768,10 @@ class Validate(unittest.TestCase):
         self.assertIn(problem, found[CHECKPATCH])
 
     def test_commit_without_records(self) -> None:
-        tiny = f"{COMMIT}/{TINY}/"
         files = {
             path.replace(COMMIT, "linux/v1.2/v1.2"): data
             for path, data in good().items()
-            if path.startswith(tiny) and path not in (MAKE, SPARSE)
+            if path in (KEPT, OBJECTS)
         }
         self.assertEqual(problems(files), [])
 
@@ -794,23 +839,28 @@ class Validate(unittest.TestCase):
                     self.check_command(command)
 
     def check_command(self, command: Json) -> None:
-        self.assertEqual(set(command) - {"argv"}, {"command", "record", "under"})
+        self.assertEqual(set(command) - {"argv"}, {"command", "record", "reads"})
         self.assertIsInstance(command.get("argv", ""), str)
         self.assertIsInstance(command["command"], str)
-        self.assertIn(command["under"], ("build", "commit", "series"))
+        self.assertIn(command["reads"], ("build", "commit", "series"))
         self.assertIsInstance(command["record"], str)
         self.assertRegex(command["record"], r"\A[^/]+(/[^/]+)*\.json\Z")
         # Under a series, series.json is its own, and a directory that holds
         # one a commit's.
-        if command["under"] == "series":
+        if command["reads"] == "series":
             self.assertNotRegex(command["record"], r"\A([^/]+/)?series\.json\Z")
+        # Under a commit, config/ and objects/ hold the files of its builds.
+        else:
+            self.assertNotRegex(command["record"], r"\A(config|objects)/")
 
     def test_unknown_command(self) -> None:
         for path, to in (
             (CHECKPATCH, f"{COMMIT}/checkpatch.json"),
             (HTMLDOCS, f"{COMMIT}/make/allconfig/filesystems.json"),
-            (MAKE, f"{COMMIT}/{TINY}/make/modules.json"),
-            (SPARSE, f"{COMMIT}/{TINY}/lint/init/main.o.json"),
+            (MAKE, f"{COMMIT}/make/modules.json"),
+            (SPARSE, f"{COMMIT}/lint/init/main.o.json"),
+            # No directory holds a build.
+            (MAKE, f"{COMMIT}/{TINY}/make/all.json"),
             (SHAZAM, SHAZAM.replace("shazam", "am")),
         ):
             with self.subTest(to=to):
@@ -839,26 +889,23 @@ class Validate(unittest.TestCase):
         self.assertEqual(problems(files), [(path, NO_PROJECT)])
 
     def test_command_named_in_part(self) -> None:
-        path = f"{COMMIT}/{TINY}/make/tinyconfig.json"
+        path = f"{COMMIT}/make/tinyconfig.json"
         files = good()
-        files[path] = built(TINY, entry("make -s tinyconfig", CLANG, config=CONFIG))
+        configure = built(TINY, entry("make -s tinyconfig", CLANG, config=CONFIG))
+        files[path] = record({"commit": TIP}, configure)
         self.assertEqual(problems(files), [])
 
     def test_command_of_another_level(self) -> None:
         checkpatch = f"scripts/checkpatch.pl --git {BASE}..{TIP}"
-        patch = built(TINY, entry(checkpatch, config=CONFIG))
         sent = record({"message_id": APPLIED}, entry(checkpatch))
-        make = record({"commit": TIP}, entry("make -s", GCC))
         shazam = record({"commit": TIP}, entry(f"b4 shazam {APPLIED}"))
         cases: tuple[tuple[str, Json, str, str], ...] = (
-            (f"{COMMIT}/{TINY}/checkpatch.pl.json", patch, "a build", "the commit"),
             (
                 f"{DAY}/{APPLIED}/checkpatch.pl.json",
                 sent,
                 "a series",
                 "the commit",
             ),
-            (f"{COMMIT}/make/all.json", make, "the commit", "a build"),
             (f"{COMMIT}/b4/shazam.json", shazam, "the commit", "a series"),
         )
         for path, data, here, there in cases:
@@ -982,8 +1029,14 @@ class Validate(unittest.TestCase):
 
     def test_subject_field(self) -> None:
         files = good()
-        del at(files, SPARSE)["subject"]["build"]["compiler"]
-        self.assert_problem(files, SPARSE, "subject/build: 'compiler' is a required")
+        at(files, SPARSE)["subject"]["build"] = build(TINY)
+        self.assert_problem(files, SPARSE, "'build' was unexpected")
+
+    def test_build_field(self) -> None:
+        files = good()
+        del first_entry(files, SPARSE)["build"]["compiler"]
+        problem = "entries/0/build: 'compiler' is a required"
+        self.assert_problem(files, SPARSE, problem)
 
     def test_line_break_after_commit(self) -> None:
         files = good()
@@ -995,13 +1048,14 @@ class Validate(unittest.TestCase):
     def test_stray_file(self) -> None:
         for path in (
             f"{COMMIT}/cover.mbx",
-            f"{COMMIT}/config",
-            f"{COMMIT}/{TINY}/make/config",
-            f"{COMMIT}/{TINY}/.config",
-            f"{COMMIT}/{TINY}/b4/mbox.mbx",
+            "linux/v1.2/v1.2/config",
+            f"{COMMIT}/{TINY}/config",
+            f"{COMMIT}/make/config",
+            f"{COMMIT}/.config",
+            f"{COMMIT}/b4/mbox.mbx",
             f"{DAY}/{APPLIED}/b4/mbox.mbx",
             f"{DAY}/{APPLIED}/config",
-            f"{DAY}/{APPLIED}/{TINY}/config",
+            f"{DAY}/{APPLIED}/config/{HEX}.config",
         ):
             with self.subTest(path=path):
                 files = good()

@@ -4,6 +4,7 @@
 import contextlib
 import dataclasses
 import functools
+import hashlib
 import io
 import json
 import os
@@ -25,6 +26,7 @@ from http.client import HTTPConnection
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from itertools import takewhile
 from pathlib import Path
+from typing import cast
 from urllib.parse import unquote, urljoin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
@@ -41,10 +43,9 @@ LINK = "https://patch.msgid.link/20260101-topic-v1-1-0123456789ab@example.org"
 SHA = "0123456789abcdef" * 2 + "01234567"
 CHECK = f'<span class="pass" title="{render.CLEAN}">\u2713</span>'
 SERIES = render.Series("b" * 40, "v1", (render.Commit("c" * 40, "s", "A B <a@x>"),), ())
-# A build as the format nests it: its configuration, ARCH and compiler; and
-# the build's record of make, under it.
+# A build as a page's address names it: its configuration, ARCH and
+# compiler.
 B = "b/x86_64/clang"
-MAKE_ALL = ("make", "all.json")
 TIP = "c" * 40
 RANGE = f"{'b' * 40}..{TIP}"
 CLANG = {"name": "clang", "version": "21.1.8", "build": "/nix/store/x-clang-21.1.8"}
@@ -65,9 +66,10 @@ INVOKED = frozenset(
         "metrics",
     }
 )
-SUBJECT = frozenset({"file", "test", "range", "commit", "build"})
-# B as a subject or an objects.json names it.
+SUBJECT = frozenset({"file", "test", "range", "commit"})
+# B as an entry names it, and a .config an entry names.
 BUILT = {"configuration": ["b"], "arch": "x86_64", "compiler": "clang"}
+CONFIGURED = "sha256:" + 64 * "c"
 # Where the site links a revision of the producer in PRODUCER.
 COMMITS = "https://github.com/linux-kdevops/kdevops-ng/commit/"
 # What a report says of CLANG, under the command.
@@ -172,6 +174,35 @@ def put(path: Path, data: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = data if isinstance(data, str) else json.dumps(data)
     path.write_text(text, encoding="utf-8")
+
+
+def build_of(build: str) -> dict[str, object]:
+    """A build a page's address names, as an entry names it."""
+    configuration, arch, compiler = build.split("/")
+    return {
+        "configuration": configuration.split("+"),
+        "arch": arch,
+        "compiler": compiler,
+    }
+
+
+def put_built(commit: Path, name: str, data: object, build: str = B) -> None:
+    """Write a record under a commit, its entries run in build, after any there.
+
+    What is no record is written as it is.
+    """
+    file = commit / name
+    if not isinstance(data, dict):
+        put(file, data)
+        return
+    data = cast("dict[str, object]", data)
+    entries = [
+        {**entry, "build": build_of(build)}
+        for entry in cast("list[dict[str, object]]", data["entries"])
+    ]
+    if file.is_file():
+        entries = [*json.loads(file.read_text(encoding="utf-8"))["entries"], *entries]
+    put(file, {**data, "entries": entries})
 
 
 # The day the tests' series were posted, which a series' Message-ID and the
@@ -1028,7 +1059,7 @@ class Coverage(unittest.TestCase):
         )
 
     def test_by_objects_json(self) -> None:
-        """Without objects.json, a build's objects are not the series' own."""
+        """Without objects/HEX.json, a build's objects are not the series' own."""
         unbuilt = dataclasses.replace(OWN_SERIES, objects=None)
         labels = self.labels(unbuilt)
         self.assertEqual(labels["clang/block/a.o"], "passes on both")
@@ -1169,17 +1200,28 @@ class ConfiguredSite(unittest.TestCase):
     def make(
         self, base: str | None, series: str, *, record_configs: bool = False
     ) -> str:
-        """A base v1 and a series on it, built as B with the given .config."""
+        """A base v1 and a series on it, built as B with the given .config.
+
+        With record_configs, each ran sparse earlier, under a .config of its
+        own that its commit does not keep.
+        """
         trees = (
-            (released(self.records, "p", "v1"), base, "sha256:a"),
-            (dated(self.records, "p", "v1-1-gx"), series, "sha256:b"),
+            (released(self.records, "p", "v1"), base, "a"),
+            (dated(self.records, "p", "v1-1-gx"), series, "b"),
         )
-        for directory, config, digest in trees:
-            tree_dir = directory.joinpath(B)
-            extra = {"config": digest} if record_configs else {}
-            put(tree_dir.joinpath(*MAKE_ALL), record("pass", "", **extra))
+        for directory, config, digit in trees:
+            extra: dict[str, str] = {}
             if config is not None:
-                put(tree_dir / "config", config)
+                digest = hashlib.sha256(config.encode()).hexdigest()
+                put(directory / "config" / f"{digest}.config", config)
+                extra = {"config": f"sha256:{digest}"}
+            put_built(directory, "make/all.json", record("pass", "", **extra))
+            if record_configs:
+                earlier = {
+                    "config": f"sha256:{digit * 64}",
+                    "started": "2026-11-10T08:00:00Z",
+                }
+                put_built(directory, "sparse/x.json", record("pass", "", **earlier))
         put(dated(self.records, "p", "v1-1-gx") / "series.json", series_json(commit()))
         render.make_site(self.records, self.output)
         page = self.output.joinpath("p", "v1-1-gx", B, "index.html")
@@ -1241,7 +1283,7 @@ class B4Log(unittest.TestCase):
         """
         shutil.rmtree(self.records, ignore_errors=True)
         name = applied(self.records, "p", message_id, "v1-1-gx")
-        put(name.joinpath(B, *MAKE_ALL), record())
+        put_built(name, "make/all.json", record())
         put(name / "series.json", series_json(commit(), message_id=message_id))
         if log is not None:
             shazam = dated(self.records, "p", "m@x") / "b4" / "shazam.json"
@@ -1361,7 +1403,7 @@ class NotApplied(unittest.TestCase):
         long = "".join(f"line {n}\n" for n in range(render.CUT + 1))
         local = record("fail", long, command="b4 shazam -m xfs.mbx", env={})
         unapplied(self.records, MBOX_ID, "b4/shazam", local)
-        put(released(self.records, "linux", "v1").joinpath(B, *MAKE_ALL), record())
+        put_built(released(self.records, "linux", "v1"), "make/all.json", record())
 
     def page(self, *parts: str) -> str:
         render.make_site(self.records, self.output)
@@ -1446,7 +1488,7 @@ class NotApplied(unittest.TestCase):
 
     def test_named_by_a_commit(self) -> None:
         name = applied(self.records, "linux", MESSAGE_ID, "v1-1-gx")
-        put(name.joinpath(B, *MAKE_ALL), record())
+        put_built(name, "make/all.json", record())
         put(name / "series.json", series_json(commit(), message_id=MESSAGE_ID))
         trees = render.load(self.records, {})
         found = render.load_unapplied(self.records, {}, trees)
@@ -1722,12 +1764,19 @@ class Parse(unittest.TestCase):
             ({**record(), "subject": {"commit": TIP}}, "no project"),
             ({**record(), "subject": {"project": "linux"}}, "no commit"),
             (record(file=1), "file is not a string"),
-            (record(build="b"), "build is not a JSON object"),
+            (record(build="b"), "entry 1: build is not a JSON object"),
             (
                 record(build={**BUILT, "compiler": "tcc"}),
-                "compiler is not clang or gcc",
+                "entry 1: compiler is not clang or gcc",
             ),
-            (record(build={**BUILT, "configuration": []}), "configuration is empty"),
+            (
+                record(build={**BUILT, "configuration": []}),
+                "entry 1: configuration is empty",
+            ),
+            (
+                record(build={**BUILT, "arch": "x86_64/x"}),
+                "entry 1: arch is no ARCH of kbuild's",
+            ),
             (
                 {**record(), "subject": {"project": "linux", "message_id": "a/b@c"}},
                 "message_id is not a Message-ID",
@@ -1860,7 +1909,7 @@ class Parse(unittest.TestCase):
                 self.assertEqual(str(raised.exception), reason)
 
     def test_objects(self) -> None:
-        objects: dict[str, object] = {"schema": 1, "commit": TIP, "build": BUILT}
+        objects: dict[str, object] = {"schema": 1, "commit": TIP, "config": CONFIGURED}
         none: list[str] = []
         self.assertEqual(
             render.parse_objects({**objects, "objects": ["a.o"], "unbuilt": ["b.c"]}),
@@ -1869,7 +1918,7 @@ class Parse(unittest.TestCase):
         for data, reason in (
             ({**objects, "objects": none}, "no unbuilt"),
             (without(objects, "commit"), "no commit"),
-            ({**without(objects, "build"), "unbuilt": none}, "no build"),
+            ({**without(objects, "config"), "unbuilt": none}, "no config"),
         ):
             with self.subTest(reason=reason):
                 with self.assertRaises(render.RecordError) as raised:
@@ -2113,15 +2162,15 @@ class SeriesPage(unittest.TestCase):
         fields go into the series' series.json.
         """
         producer = kdevops_ng(revision) if revision else PRODUCER
-        base = released(self.records, "linux", "v1").joinpath(B1)
-        put(base.joinpath(*MAKE_ALL), record(producer=producer))
-        put(base / "sparse" / "x.json", record("fail", "w\n", producer=producer))
+        base = released(self.records, "linux", "v1")
+        put_built(base, "make/all.json", record(producer=producer), B1)
+        put_built(base, "sparse/x.json", record("fail", "w\n", producer=producer), B1)
         patch = commit("nvme: x", link=link or "")
         message_id = fields.pop("message_id", THREAD if cover else "")
         series = applied(self.records, "linux", str(message_id), "v1-1-gabc")
         for build in (B1, B2):
-            put(series.joinpath(build, *MAKE_ALL), record(producer=producer))
-            put(series / build / "sparse" / "x.json", record("fail", "w\nnew\n"))
+            put_built(series, "make/all.json", record(producer=producer), build)
+            put_built(series, "sparse/x.json", record("fail", "w\nnew\n"), build)
         if "cover_kept" in fields:
             fields["cover"] = fields.pop("cover_kept")
         put(series / "series.json", series_json(patch, message_id=message_id, **fields))
@@ -2282,31 +2331,33 @@ class SeriesPage(unittest.TestCase):
         self.assertNotIn("series output", alone)
 
     def test_differing_first(self) -> None:
-        base = released(self.records, "p", "v1").joinpath(B)
-        series = dated(self.records, "p", "v1-1-gx").joinpath(B)
-        for tree_dir, extra in ((base, ""), (series, "z\n")):
-            put(tree_dir / "sparse" / "a.json", record("pass", "same\n"))
-            put(tree_dir / "sparse" / "b.json", record("fail", "y\n" + extra))
+        base = released(self.records, "p", "v1")
+        series = dated(self.records, "p", "v1-1-gx")
+        for directory, extra in ((base, ""), (series, "z\n")):
+            put_built(directory, "sparse/a.json", record("pass", "same\n"))
+            put_built(directory, "sparse/b.json", record("fail", "y\n" + extra))
         put(dated(self.records, "p", "v1-1-gx") / "series.json", series_json(commit()))
         render.make_site(self.records, self.output)
         page = self.page("p", "v1-1-gx", *B.split("/"))
         self.assertLess(page.index('id="r-sparse-b"'), page.index('id="r-sparse-a"'))
 
     def test_own_records_and_others(self) -> None:
-        base = released(self.records, "p", "v1").joinpath(B)
-        series = dated(self.records, "p", "v1-1-gx").joinpath(B)
-        put(base / "clang" / "a.o.json", record(file="a.o"))
-        put(base / "clang" / "other.o.json", record("fail", "other\n", file="other.o"))
-        put(series / "clang" / "a.o.json", record(file="a.o"))
-        put(series / "clang" / "new.o.json", record("fail", "w\n", file="new.o"))
-        tip = series.parent.parent.parent
+        base = released(self.records, "p", "v1")
+        tip = dated(self.records, "p", "v1-1-gx")
+        put_built(base, "clang/a.o.json", record(file="a.o"))
+        put_built(base, "clang/other.o.json", record("fail", "other\n", file="other.o"))
+        configured = {"config": CONFIGURED}
+        put_built(tip, "clang/a.o.json", record(file="a.o", **configured))
+        put_built(
+            tip, "clang/new.o.json", record("fail", "w\n", file="new.o", **configured)
+        )
         put(tip / "checkpatch.pl.json", record("fail", "e\n", range=RANGE))
         put(tip / "get_maintainer.pl.json", record("pass", "m\n", range=RANGE))
-        objects = {"schema": 1, "commit": TIP, "build": BUILT}
+        objects = {"schema": 1, "commit": TIP, "config": CONFIGURED}
         objects |= {"objects": ["a.o", "new.o"], "unbuilt": ["x/y.c"]}
-        put(series / "objects.json", objects)
+        put(tip / "objects" / f"{CONFIGURED[7:]}.json", objects)
         put(
-            series.parent.parent.parent / "series.json",
+            tip / "series.json",
             series_json(commit(), sources=["a.c", "new.c"], added=["new.c"]),
         )
         render.make_site(self.records, self.output)
@@ -2610,7 +2661,7 @@ class SeriesPage(unittest.TestCase):
 
 
 class Layout(unittest.TestCase):
-    """Builds nest under a commit; a Message-ID's directory is no commit."""
+    """A commit's entries make a tree for each build; a Message-ID is no commit."""
 
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp())
@@ -2624,37 +2675,25 @@ class Layout(unittest.TestCase):
             "block-layer+nvm-express-driver/x86_64/clang",
             "fstests/arm64/gcc",
             "x86_64/x86_64/gcc",
+            "block-layer/x86_64/clang",
         ):
-            put(commit_dir.joinpath(build, *MAKE_ALL), record())
+            put_built(commit_dir, "make/all.json", record(), build)
         put(commit_dir / "notes" / "x.json", record())
-        put(commit_dir / "x86_64" / "clang" / "make" / "all.json", record())
-        nested = ("block-layer", "nvm-express-driver", "x86_64", "gcc")
-        put(commit_dir.joinpath(*nested, *MAKE_ALL), record())
+        # A directory named as a build's was is a tool's.
+        put(commit_dir / "a" / "x86_64" / "clang" / "make" / "all.json", record())
         in_series = dated(self.records, "linux", "m@x")
-        put(in_series / "b" / "x86_64" / "clang" / "b4.json", record())
-        self.assertEqual(
-            render.builds_of(commit_dir),
-            [
-                ("block-layer+nvm-express-driver", "x86_64", "clang"),
-                ("fstests", "arm64", "gcc"),
-                ("tinyconfig", "x86_64", "clang"),
-                ("x86_64", "x86_64", "gcc"),
-            ],
-        )
+        put_built(in_series, "b4.json", record())
         commit_tree, *trees = render.load(self.records, {})
         self.assertEqual(commit_tree.build, render.NO_BUILD)
         self.assertEqual(commit_tree.parts[2:], (render.NO_BUILD_DIR,))
         self.assertEqual(
-            list(commit_tree.records),
-            [
-                "block-layer/nvm-express-driver/x86_64/gcc/make/all",
-                "notes/x",
-                "x86_64/clang/make/all",
-            ],
+            list(commit_tree.records), ["a/x86_64/clang/make/all", "notes/x"]
         )
+        # The order of their directories, as when each build had its own.
         self.assertEqual(
             [tree.build for tree in trees],
             [
+                "block-layer/x86_64/clang",
                 "block-layer+nvm-express-driver/x86_64/clang",
                 "fstests/arm64/gcc",
                 "tinyconfig/x86_64/clang",
@@ -2662,7 +2701,7 @@ class Layout(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            trees[0].parts,
+            trees[1].parts,
             (
                 "linux",
                 "v7.3-2-g1da4e6e1d71d",
@@ -2671,21 +2710,43 @@ class Layout(unittest.TestCase):
                 "clang",
             ),
         )
-        self.assertEqual(list(trees[0].records), ["make/all"])
+        self.assertEqual(list(trees[1].records), ["make/all"])
         output = self.dir / "public"
         render.make_site(self.records, output)
-        page = output.joinpath(*trees[0].parts, "index.html").read_text()
+        page = output.joinpath(*trees[1].parts, "index.html").read_text()
         self.assertIn(
             '<p><a href="../../../../../linux/v7.3-2-g1da4e6e1d71d/index.html">',
             page,
         )
 
+    def test_a_build_that_names_no_page(self) -> None:
+        """A build no page's address can name makes its record unreadable."""
+        commit_dir = released(self.records, "linux", "v1")
+        for name, build, reason in (
+            ("a", {**BUILT, "arch": ".."}, "arch is no ARCH of kbuild's"),
+            ("b", {**BUILT, "configuration": ["a/b"]}, "configuration names what"),
+            ("c", {**BUILT, "configuration": [".."]}, "configuration names what"),
+            ("d", {**BUILT, "configuration": ["a" * 128] * 2}, "configuration is"),
+        ):
+            with self.subTest(build=build):
+                put(commit_dir / f"{name}.json", record(build=build))
+                (tree,) = render.load(self.records, {})
+                self.assertEqual(tree.build, render.NO_BUILD)
+                found = tree.records[name]
+                self.assertIsInstance(found, render.Unreadable)
+                self.assertIn(f"entry 1: {reason}", str(found))
+                (commit_dir / f"{name}.json").unlink()
+
     def test_a_link_to_a_build_of_profiles(self) -> None:
         # A link writes the + between profiles as %2B, which a file server
         # reads back as +. Reading a + as a space is form decoding's alone.
         commit = "v7.3-2-g1da4e6e1d71d"
-        build = released(self.records, "linux", commit) / "a+b" / "x86_64" / "gcc"
-        put(build.joinpath(*MAKE_ALL), record())
+        put_built(
+            released(self.records, "linux", commit),
+            "make/all.json",
+            record(),
+            "a+b/x86_64/gcc",
+        )
         output = self.dir / "public"
         render.make_site(self.records, output)
         page = f"/linux/{commit}/index.html"
@@ -2713,20 +2774,24 @@ class Layout(unittest.TestCase):
 
     def test_record_keys(self) -> None:
         commit_dir = released(self.records, "linux", "v1")
-        build = commit_dir / B
+        settings = "CONFIG_64BIT=y\n"
+        digest = hashlib.sha256(settings.encode()).hexdigest()
+        config = f"sha256:{digest}"
         for key in (
             "make/all",
             "sparse/init/main.o",
             "fstests/xfs_bs4k_ss512/generic/001",
         ):
-            put(build / f"{key}.json", record(build=BUILT))
-        # What reads no build lies under the commit, beside its series.json.
+            put_built(commit_dir, f"{key}.json", record(config=config))
+        # What reads no build names none, beside the commit's series.json.
         for key in ("make/htmldocs/filesystems", "checkpatch.pl"):
             put(commit_dir / f"{key}.json", record())
         put(commit_dir / "series.json", series_json(base=TIP))
-        objects = {"schema": 1, "commit": TIP, "build": BUILT}
-        put(build / "objects.json", {**objects, "objects": [], "unbuilt": []})
-        put(build / "config", "CONFIG_64BIT=y\n")
+        none: list[str] = []
+        objects = {"schema": 1, "commit": TIP, "config": config}
+        objects |= {"objects": none, "unbuilt": none}
+        put(commit_dir / "objects" / f"{digest}.json", objects)
+        put(commit_dir / "config" / f"{digest}.config", settings)
         commit_tree, tree = render.load(self.records, {})
         self.assertEqual(
             list(commit_tree.records), ["checkpatch.pl", "make/htmldocs/filesystems"]
@@ -2740,28 +2805,45 @@ class Layout(unittest.TestCase):
                 "sparse/init/main.o",
             ],
         )
-        self.assertEqual(tree.config, b"CONFIG_64BIT=y\n")
+        self.assertEqual(tree.config, settings.encode())
         # Started together, so by name.
         commit_page, page = render.pages_of([commit_tree, tree])
         self.assertEqual(render.suites(page), ["fstests", "make", "sparse"])
         self.assertEqual(render.suites(commit_page), ["checkpatch.pl", "make"])
 
+    def test_the_config_of_the_latest_run_kept(self) -> None:
+        """A build's .config is its latest run's that the commit keeps."""
+        commit_dir = released(self.records, "linux", "v1")
+        kept: list[str] = []
+        for hour, text in ((9, "A=y\n"), (10, "A=m\n"), (11, "A=n\n")):
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            started = f"2026-11-10T{hour:02}:00:00Z"
+            ran = record(output=f"{hour}\n", config=f"sha256:{digest}", started=started)
+            put_built(commit_dir, "make/all.json", ran)
+            kept.append(digest)
+            if text != "A=n\n":
+                put(commit_dir / "config" / f"{digest}.config", text)
+        put(commit_dir / "config" / "x.config", "X=y\n")
+        (tree,) = render.load(self.records, {})
+        self.assertEqual(tree.config, b"A=m\n")
+        self.assertEqual(render.kept_by(tree.runs), kept[::-1])
+
     def test_suites(self) -> None:
         def at(hour: int) -> str:
             return f"2026-11-10T{hour:02}:00:00Z"
 
-        base = released(self.records, "linux", "v1").joinpath(B)
-        series = dated(self.records, "linux", "s").joinpath(B)
-        put(series.parent.parent.parent / "series.json", series_json(commit()))
+        base = released(self.records, "linux", "v1")
+        series = dated(self.records, "linux", "s")
+        put(series / "series.json", series_json(commit()))
         # Run again after every other tool: its first invocation places it.
         again = [invocation(started=at(9)), invocation(started=at(20))]
         configured = {**record(), "entries": [{**entry(), "invocations": again}]}
-        put(series / "merge_config.sh.json", configured)
+        put_built(series, "merge_config.sh.json", configured)
         for key, hour in (("make/all", 10), ("sparse/a.o", 11), ("blktests/x", 11)):
-            put(series / f"{key}.json", record(started=at(hour)))
+            put_built(series, f"{key}.json", record(started=at(hour)))
         # The base's make started before any of the series', its kunit too.
         for key, hour in (("make/all", 6), ("kunit/x", 7)):
-            put(base / f"{key}.json", record(started=at(hour)))
+            put_built(base, f"{key}.json", record(started=at(hour)))
         output = self.dir / "public"
         render.make_site(self.records, output)
         for name, order in (
@@ -2777,8 +2859,8 @@ class Layout(unittest.TestCase):
         base = released(self.records, "linux", "v7.4-rc2-470-g7e1392a42ea2")
         tip = applied(self.records, "linux", "m@x", "v7.4-rc2-472-gc05380122469")
         self.assertEqual(base.parent.name, "v7.4")
-        put(base.joinpath(B, *MAKE_ALL), record("fail", "old\n"))
-        put(tip.joinpath(B, *MAKE_ALL), record("fail", "old\nnew\n"))
+        put_built(base, "make/all.json", record("fail", "old\n"))
+        put_built(tip, "make/all.json", record("fail", "old\nnew\n"))
         came = series_json(commit(), message_id="m@x", base_name=base.name)
         put(tip / "series.json", came)
         sent = "Sun, 15 Nov 2026 02:15:37 +0000"
@@ -2800,7 +2882,7 @@ class Layout(unittest.TestCase):
         """A series applied again on a newer base became a second commit."""
         for name, base in (("v1-1-gx", "v1"), ("v2-1-gy", "v2")):
             tip = applied(self.records, "linux", "m@x", name)
-            put(tip.joinpath(B, *MAKE_ALL), record())
+            put_built(tip, "make/all.json", record())
             came = series_json(commit(), message_id="m@x", base_name=base)
             put(tip / "series.json", came)
         sent = "Sun, 15 Nov 2026 02:15:37 +0000"
@@ -2823,29 +2905,24 @@ class Layout(unittest.TestCase):
             return "/".join(directory) == inside
 
         for path, key in (
-            (f"{inside}/checkpatch.pl.json", series),
-            (f"{inside}/{B}/config", (*series, *B.split("/"))),
+            (f"{inside}/checkpatch.pl.json", (*series, "checkpatch.pl.json")),
+            (f"{inside}/config/0a.config", (*series, "config/0a.config")),
             (f"{inside}/series.json", None),
             ("linux/2026/11/15/m@x/b4/shazam.json", ("linux", "m@x")),
             ("linux/2026/11/15/m@y/v1-1-gx/a.json", ("linux", "m@y")),
-            (
-                "linux/v1/v1/b/x86_64/clang/make/all.json",
-                ("linux", "v1", *B.split("/")),
-            ),
-            ("linux/2026/11/15/m@x/b4/shazam.json", ("linux", "m@x")),
+            ("linux/v1/v1/make/all.json", ("linux", "v1", "make/all.json")),
             ("linux/2026/11/15/m@x/series.json", ("linux", "m@x")),
             ("linux/2026/11/15/README", None),
             ("linux/2026/11/15/m@x", None),
             ("linux/v1/v1/series.json", None),
-            ("linux/v1/v1/b/x86_64/clang", None),
-            ("linux/v1/v1/checkpatch.pl.json", ("linux", "v1")),
-            ("linux/v1/v1/make/htmldocs/block.json", ("linux", "v1")),
-            ("linux/v1/v1/b/x86/gcc/config", ("linux", "v1", "b", "x86", "gcc")),
-            ("linux/v1/v1/notes", None),
+            ("linux/v1/v1/objects/0a.json", ("linux", "v1", "objects/0a.json")),
+            ("linux/v1/v1/notes", ("linux", "v1", "notes")),
             ("linux/2026/11/15/v1-1-gx/series.json", None),
-            ("linux/2026/11/15/v1-1-gx/checkpatch.pl.json", series),
-            (f"linux/2026/11/15/v1-1-gx/{B}/config", (*series, *B.split("/"))),
-            ("linux/untagged/0123456789ab/a.json", ("linux", "0123456789ab")),
+            (
+                "linux/2026/11/15/v1-1-gx/checkpatch.pl.json",
+                (*series, "checkpatch.pl.json"),
+            ),
+            ("linux/untagged/0123456789ab/a.json", ("linux", "0123456789ab", "a.json")),
             ("linux", None),
             ("", None),
         ):
@@ -2862,7 +2939,7 @@ def add_series(
     """
     message_id = f"{name}@x" if cover is not None else ""
     tip = applied(records, "linux", message_id, name)
-    put(tip.joinpath(B, *MAKE_ALL), record())
+    put_built(tip, "make/all.json", record())
     put(
         tip / "series.json",
         series_json(commit(name), message_id=message_id, lists=list(lists)),
@@ -2874,7 +2951,7 @@ def add_series(
 
 def base_build(records: Path) -> None:
     """The base v1, built as B."""
-    put(released(records, "linux", "v1").joinpath(B, *MAKE_ALL), record())
+    put_built(released(records, "linux", "v1"), "make/all.json", record())
 
 
 class Index(unittest.TestCase):
@@ -3014,17 +3091,17 @@ class Index(unittest.TestCase):
     def test_names_reserved(self) -> None:
         for name in sorted(render.RESERVED | {"index-2.html"}):
             with self.subTest(name=name):
-                put(released(self.records, name, "v1").joinpath(B, *MAKE_ALL), record())
+                put_built(released(self.records, name, "v1"), "make/all.json", record())
                 with self.assertRaises(render.RenderError):
                     self.index()
                 shutil.rmtree(self.records / name)
         for name in ("index.html", render.REPORT):
             with self.subTest(build=name):
-                build = (name, "x86_64", "clang", *MAKE_ALL)
-                put(released(self.records, "linux", "v1").joinpath(*build), record())
+                base = released(self.records, "linux", "v1")
+                put_built(base, "make/all.json", record(), f"{name}/x86_64/clang")
                 with self.assertRaisesRegex(render.RenderError, name):
                     self.index()
-                shutil.rmtree(released(self.records, "linux", "v1") / name)
+                (base / "make" / "all.json").unlink()
 
     def test_layout_shared(self) -> None:
         add_series(self.records, "s", letter("s" * 200, None))
@@ -3203,14 +3280,16 @@ class Index(unittest.TestCase):
 
     def test_stats(self) -> None:
         base = released(self.records, "linux", "v1")
-        put(base.joinpath(B, "sparse", "x.json"), record())
+        put_built(base, "sparse/x.json", record())
         dates = ("Mon, 2 Mar 2026 10:00:00 +0000", "Fri, 13 Mar 2026 23:30:00 -0200")
         tips = {
             name: add_series(self.records, name, letter(name, date))
             for name, date in (("s1", dates[0]), ("s2", dates[1]), ("s3", None))
         }
-        for name, data in (("s1", record("fail")), ("s2", record()), ("s3", "{")):
-            put(tips[name].joinpath(B, "sparse", "x.json"), data)
+        # A record of a build that cannot be read is that build's.
+        broken = record(exit="x")
+        for name, data in (("s1", record("fail")), ("s2", record()), ("s3", broken)):
+            put_built(tips[name], "sparse/x.json", data)
         unapplied(self.records, "m@x", "b4/shazam", record("fail"))
         post(self.records, "m@x", letter("b4", "Tue, 3 Mar 2026 11:00:00 +0000"))
         stats = self.index("stats.html")
@@ -3329,9 +3408,9 @@ class Machines(unittest.TestCase):
 
     def series(self, name: str, day: int, host: Mapping[str, object]) -> None:
         date = f"{day} Mar 2026 10:00:00 +0000"
-        build = add_series(self.records, name, letter(name, date)).joinpath(B)
+        tip = add_series(self.records, name, letter(name, date))
         for file, seconds in (("make/all.json", 600 * day), ("sparse/x.json", 1)):
-            put(build / file, record(seconds=seconds, machine=host))
+            put_built(tip, file, record(seconds=seconds, machine=host))
 
     def chart(self) -> str:
         render.make_site(self.records, self.output)
@@ -3606,7 +3685,7 @@ class Versions(unittest.TestCase):
         kept = {"subject": subject, "author": "A <a@x>", "date": "2026-03-16T10:00:00Z"}
         kept |= {"change_id": "", "revision": 3, "text": ""}
         tip = applied(self.records, "linux", "s3@x", "s3")
-        put(tip.joinpath(B, *MAKE_ALL), record())
+        put_built(tip, "make/all.json", record())
         put(
             tip / "series.json",
             series_json(commit("s3"), message_id="s3@x", cover=kept),
@@ -3790,7 +3869,7 @@ class Site(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.records = self.dir / "records"
         self.output = self.dir / "public"
-        self.build = released(self.records, "p", "c").joinpath(B)
+        self.commit = released(self.records, "p", "c")
 
     def make(self) -> None:
         render.make_site(self.records, self.output)
@@ -3802,15 +3881,15 @@ class Site(unittest.TestCase):
     def test_injection(self) -> None:
         project = self.records / "javascript:alert(1)"
         base = released(self.records, project.name, "<x>base")
-        base = base.joinpath("<x>", "x86_64", "clang")
         tip = applied(self.records, project.name, "m@x", "<x>series")
-        series = tip.joinpath("<x>", "x86_64", "clang")
         x = "<x>\"'&"
+        digest = hashlib.sha256(x.encode()).hexdigest()
         bad = {"command": x, "env": {"X": x}, "producer": {"name": x, "version": x}}
-        put(base.joinpath(*MAKE_ALL), record("fail", f"{x}\n", **bad))
-        put(base / "sparse" / f"{x}.json", "{")
-        put(series.joinpath(*MAKE_ALL), record("fail", f"{x} new\n{x}\n", **bad))
-        put(series / "sparse" / f"{x}.json", record("fail", x, **bad))
+        bad |= {"config": f"sha256:{digest}"}
+        put_built(base, "make/all.json", record("fail", f"{x}\n", **bad))
+        put_built(base, f"sparse/{x}.json", record("fail", x, **bad, exit=x))
+        put_built(tip, "make/all.json", record("fail", f"{x} new\n{x}\n", **bad))
+        put_built(tip, f"sparse/{x}.json", record("fail", x, **bad))
         patch = {"commit": x, "subject": x, "author": x, "link": "javascript:x"}
         put(
             tip / "series.json",
@@ -3823,8 +3902,12 @@ class Site(unittest.TestCase):
                 trees=[{"remote": x, "url": "javascript:x"}],
             ),
         )
-        put(series / "objects.json", {"schema": 1, "objects": [x], "unbuilt": [x]})
-        put(series / "config", x)
+        objects = {"schema": 1, "commit": TIP, "config": f"sha256:{digest}"}
+        put(
+            tip / "objects" / f"{digest}.json",
+            objects | {"objects": [x], "unbuilt": [x]},
+        )
+        put(tip / "config" / f"{digest}.config", x)
         hostile = letter(x, "Mon, 2 Mar 2026 10:00:00 +0000", x, x, x)
         post(self.records, "m@x", hostile, project.name)
         shazam = dated(self.records, project.name, "m@x") / "b4" / "shazam.json"
@@ -3841,20 +3924,24 @@ class Site(unittest.TestCase):
         self.assertIn("Content-Security-Policy", html)
 
     def test_unreadable(self) -> None:
-        put(self.build / "a.json", "{")
-        put(self.build / "b.json", record(output="\udcff"))
-        put(self.build / "notes.json", {"not": "a record"})
-        (self.build / "c.json").write_bytes(b'{"output": "\xff"}')
+        # A file of no build that can be read is its commit's.
+        put(self.commit / "a.json", "{")
+        put_built(self.commit, "b.json", record(output="\udcff"))
+        put(self.commit / "notes.json", {"not": "a record"})
+        (self.commit / "c.json").write_bytes(b'{"output": "\xff"}')
+        put_built(self.commit, "d.json", record(exit="1"))
         self.make()
         html = self.html()
-        self.assertIn(f"p/untagged/c/{B}/a.json: not JSON", html)
-        self.assertIn(f"p/untagged/c/{B}/c.json: not UTF-8 at byte 12", html)
-        self.assertIn(f"p/untagged/c/{B}/notes.json: no schema", html)
+        self.assertIn("p/untagged/c/a.json: not JSON", html)
+        self.assertIn("p/untagged/c/c.json: not UTF-8 at byte 12", html)
+        self.assertIn("p/untagged/c/notes.json: no schema", html)
         self.assertIn("3 unreadable", html)
-        self.assertIn("\\udcff", html)
+        page = self.output.joinpath("p", "c", B, "index.html").read_text()
+        self.assertIn("p/untagged/c/d.json: entry 1: exit is not an integer", page)
+        self.assertIn("\\udcff", page)
 
     def test_series_without_lists(self) -> None:
-        put(self.build.joinpath(*MAKE_ALL), record())
+        put_built(self.commit, "make/all.json", record())
         put(
             released(self.records, "p", "c") / "series.json",
             without(series_json(), "lists"),
@@ -3865,20 +3952,22 @@ class Site(unittest.TestCase):
         self.assertIn('<span class="badge warn">unreadable</span>', html)
 
     def test_symlinks_skipped(self) -> None:
-        put(self.build.joinpath(*MAKE_ALL), record())
+        digest = 64 * "c"
+        put_built(self.commit, "make/all.json", record(config=f"sha256:{digest}"))
         outside = self.dir / "outside"
         put(outside, record(output="outside"))
-        (self.build / "config").symlink_to(outside)
-        (self.build / "x.json").symlink_to(outside)
+        (self.commit / "config").mkdir()
+        (self.commit / "config" / f"{digest}.config").symlink_to(outside)
+        (self.commit / "x.json").symlink_to(outside)
         (self.records / "q").symlink_to(self.records / "p")
-        other = released(self.records, "p", "d").joinpath("e", "x86_64")
-        other.mkdir(parents=True)
-        (other / "clang").symlink_to(self.build)
+        other = released(self.records, "p", "d")
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.symlink_to(self.commit)
         message = self.dir / "message"
         put(message / "series.json", letter("outside", None) | {"message_id": "m@x"})
         put(message / "b4" / "shazam.json", record(output="outside"))
         # A commit in a series linked from outside is no part of the records.
-        put(message / "s" / B / "make" / "all.json", record(output="outside"))
+        put_built(message / "s", "make/all.json", record(output="outside"))
         put(message / "s" / "series.json", series_json(commit(), message_id="m@x"))
         linked = dated(self.records, "p", "m@x")
         linked.parent.mkdir(parents=True)
@@ -3892,7 +3981,7 @@ class Site(unittest.TestCase):
 
     def test_cut(self) -> None:
         output = "".join(f"line {n}\r\n" for n in range(render.CUT + 1))
-        put(self.build / "sparse" / "big.json", record("fail", output))
+        put_built(self.commit, "sparse/big.json", record("fail", output))
         self.make()
         page = self.output.joinpath("p", "c", B, "index.html").read_text()
         self.assertIn(f"The first {render.CUT} of {render.CUT + 1} lines", page)
@@ -3904,7 +3993,7 @@ class Site(unittest.TestCase):
 
     def test_colours_kept(self) -> None:
         output = "".join(f"\x1b[31m{n}\x1b[0m\n" for n in range(render.CUT + 1))
-        put(self.build / "sparse" / "big.json", record("fail", output))
+        put_built(self.commit, "sparse/big.json", record("fail", output))
         self.make()
         page = self.output.joinpath("p", "c", B, "index.html").read_text()
         self.assertIn('<pre><span class="fail">0</span>\n<span class="fail">1', page)
@@ -3919,7 +4008,7 @@ class Site(unittest.TestCase):
             self.records, "p", "v1-1-gx"
         )
         for directory in (base, tip):
-            put(directory.joinpath(B, "big.json"), record("fail", output))
+            put_built(directory, "big.json", record("fail", output))
         put(tip / "series.json", series_json(commit()))
         self.make()
         page = self.output.joinpath("p", "v1-1-gx", B, "index.html").read_text()
@@ -3930,7 +4019,7 @@ class Site(unittest.TestCase):
             self.assertEqual(whole.read_text(), output)
 
     def test_refusals(self) -> None:
-        put(self.build.joinpath(*MAKE_ALL), record())
+        put_built(self.commit, "make/all.json", record())
         with self.assertRaisesRegex(render.RenderError, "inside --records"):
             render.make_site(self.records, self.records / "public")
         put(self.output / "kept", "")
@@ -3939,14 +4028,14 @@ class Site(unittest.TestCase):
         self.assertEqual([p.name for p in self.output.iterdir()], ["kept"])
         shutil.rmtree(self.output)
         for name in ("style.css", "search.js"):
-            put(released(self.records, name, "c").joinpath(B, *MAKE_ALL), record())
+            put_built(released(self.records, name, "c"), "make/all.json", record())
             with self.assertRaisesRegex(render.RenderError, name):
                 self.make()
             self.assertFalse(self.output.exists())
             shutil.rmtree(self.records / name)
 
     def test_replaces_its_own_site(self) -> None:
-        put(self.build.joinpath(*MAKE_ALL), record())
+        put_built(self.commit, "make/all.json", record())
         self.make()
         put(self.output / "stale.html", "")
         self.make()
@@ -3959,7 +4048,7 @@ class Site(unittest.TestCase):
         )
 
     def test_footer(self) -> None:
-        put(self.build.joinpath(*MAKE_ALL), record())
+        put_built(self.commit, "make/all.json", record())
         render.make_site(self.records, self.output, epoch=0)
         self.assertIn("records on 1970-01-01 00:00 UTC", self.html())
 
@@ -4033,7 +4122,7 @@ class Git(unittest.TestCase):
         )
 
     def checkout(self, top: Path, records: Path) -> None:
-        put(released(records, "p", "c").joinpath(B, *MAKE_ALL), record())
+        put_built(released(records, "p", "c"), "make/all.json", record())
         self.git(top, "init", "--quiet")
         self.git(top, "add", ".")
         self.git(top, "commit", "--quiet", "--message", "run one")
@@ -4055,7 +4144,7 @@ class Git(unittest.TestCase):
     def test_dated_in_a_series(self) -> None:
         records = self.dir / "records"
         tip = applied(records, "p", "m@x", "v1-1-gx")
-        put(tip.joinpath(B, *MAKE_ALL), record())
+        put_built(tip, "make/all.json", record())
         put(tip / "series.json", series_json(commit(), message_id="m@x"))
         self.checkout(records, records)
         trees = render.load(records, render.history_of(self.path, records))
@@ -4603,25 +4692,32 @@ class Format(unittest.TestCase):
         self.output = root / "public"
         tiny = test_validate.TINY
         clang, config = test_validate.CLANG, test_validate.CONFIG
-        base = {"commit": test_validate.BASE, "build": test_validate.build(tiny)}
+        base = {"commit": test_validate.BASE}
         make = test_validate.entry("make -s", clang, config=config)
         sparse = test_validate.entry("make -s C=2 init/main.o", clang, config=config)
-        took = test_validate.entry("make", config=config, output="a.c:3: note: x\n")
+        settings = "# Linux/x86 1.2.0\n"
+        digest = hashlib.sha256(settings.encode()).hexdigest()
+        took = test_validate.entry(
+            "make", config=f"sha256:{digest}", output="a.c:3: note: x\n"
+        )
         took["invocations"][0]["resources"] = RESOURCES
-        host = {"commit": test_validate.BASE, "build": test_validate.build(self.HOST)}
         own = test_validate.series(test_validate.BASE, "")
         files = {
             **test_validate.good(),
-            f"linux/v1.2/v1.2/{tiny}/make/all.json": test_validate.record(base, make),
-            f"linux/v1.2/v1.2/{tiny}/sparse/init/main.o.json": test_validate.record(
-                {**base, "file": "init/main.o"}, sparse
+            "linux/v1.2/v1.2/make/all.json": test_validate.record(
+                base, test_validate.built(tiny, make)
             ),
-            f"linux/v1.2/v1.2/{tiny}/config": "CONFIG_EXAMPLE=y\n",
+            "linux/v1.2/v1.2/sparse/init/main.o.json": test_validate.record(
+                {**base, "file": "init/main.o"}, test_validate.built(tiny, sparse)
+            ),
+            f"linux/v1.2/v1.2/config/{test_validate.HEX}.config": (
+                test_validate.SETTINGS
+            ),
             f"linux/v1.2/{self.DIRTY}/series.json": {**own, "base_name": self.DIRTY},
-            f"linux/v1.2/{self.DIRTY}/{self.HOST}/make/all.json": test_validate.record(
-                host, took
+            f"linux/v1.2/{self.DIRTY}/make/all.json": test_validate.record(
+                base, test_validate.built(self.HOST, took)
             ),
-            f"linux/v1.2/{self.DIRTY}/{self.HOST}/config": "# Linux/x86 1.2.0\n",
+            f"linux/v1.2/{self.DIRTY}/config/{digest}.config": settings,
         }
         for path, data in files.items():
             put(self.records / path, data)
@@ -4774,7 +4870,7 @@ class Listing(unittest.TestCase):
             (released(self.records, "linux", "v1"), "pass"),
             (built, "fail"),
         ):
-            put(directory.joinpath(B, "sparse", "x.json"), record(status))
+            put_built(directory, "sparse/x.json", record(status))
         add_series(self.records, "local", None)
         unapplied(self.records, "fetched@x", "b4/mbox", record(env={}))
         hostile = "[PATCH v2 0/3] a\x1b[31m\tred\u202e\x07 one\nSTATE"

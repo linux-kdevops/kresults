@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: copyleft-next-0.3.1
-"""Write the objects.json of one build of a series (README.md).
+"""Write what one build of a series compiles of it (README.md).
 
 Run at the top of the Git work tree that was built, its HEAD the series'
 tip, once krecord series has written the series:
 
-    krecord objects --config build/.config --configuration-file build/.config.name
+    krecord objects --config build/.config
 
-Print each object and each file not built, then the file written, and exit
-0, or why there is none and exit 1.
+The file is named by the hash of the .config, and names no build: what
+compiles is the .config's alone. --configuration and --configuration-file
+are taken as krecord run takes them, and change nothing. Print each object
+and each file not built, then the file written, and exit 0, or why there is
+none and exit 1.
 """
 
 import argparse
@@ -18,13 +21,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from record import (
+    OBJECTS,
     Json,
     add_build,
     add_tree,
-    build_under,
-    built,
     commit_under,
-    configuration_of,
+    digest_of,
     exit_of,
     need,
     parser_of,
@@ -68,7 +70,7 @@ def object_of(source: str, build: Path) -> str | None:
 
 
 def objects_of(args: argparse.Namespace) -> tuple[Path, Json]:
-    """Return a build's objects.json and where it lies, or raise why it has none."""
+    """Return what a build compiles of its series and where, or raise why not."""
     config: Path = args.config
     need(config.is_file(), f"{config} does not exist")
     commit = whole("HEAD")
@@ -76,16 +78,17 @@ def objects_of(args: argparse.Namespace) -> tuple[Path, Json]:
     directory = commit_under(args.records / args.project, named(commit, args.project))
     sources = sources_of(directory / "series.json")
     need((config.parent / ".vmlinux.o.cmd").is_file(), f"{config.parent} is not built")
-    build = built(config, config.read_bytes(), str(configuration_of(args)))
+    digest = digest_of(config.read_bytes())
     found = {source: object_of(source, config.parent) for source in sources}
-    objects: Json = {"schema": 1, "commit": commit, "build": build}
+    objects: Json = {"schema": 1, "commit": commit, "config": digest}
     objects["objects"] = sorted({object_ for object_ in found.values() if object_})
     objects["unbuilt"] = sorted(source for source in found if not found[source])
-    return build_under(directory, build) / "objects.json", objects
+    name = digest.removeprefix("sha256:")
+    return directory / OBJECTS / f"{name}.json", objects
 
 
 def write_objects(args: argparse.Namespace) -> None:
-    """Write a build's objects.json and print what it lists, or raise why not."""
+    """Write what a build compiles of its series and print it, or raise why not."""
     file, objects = objects_of(args)
     for kind, paths in (("object", "objects"), ("unbuilt", "unbuilt")):
         sys.stderr.write("".join(f"{kind}: {path}\n" for path in objects[paths]))
@@ -95,7 +98,9 @@ def write_objects(args: argparse.Namespace) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = parser_of(__doc__, "objects")
-    add_build(parser, required=True)
+    add_build(parser, required=False)
     add_tree(parser)
     args = parser.parse_args(argv)
+    if args.config is None:
+        parser.error("the following arguments are required: --config")
     return exit_of(lambda: write_objects(args), "objects", fails=True)

@@ -29,7 +29,7 @@ CONFIG = (
     "CONFIG_CC_IS_GCC=y\n"
     "CONFIG_X86_64=y\n"
 )
-BUILD = "linux/v1.2/v1.2/block-layer/x86_64/gcc"
+COMMIT = "linux/v1.2/v1.2"
 RECORD = "fio/nvme0n1/atomic-merge.json"
 VERSION = "fio-3.41-12-g0123456789ab"
 JOB = "[merge]\nrw=write\nbs=4k\n"
@@ -110,7 +110,7 @@ class SampleTest(unittest.TestCase):
 
     def read(self) -> Json:
         self.assertEqual(list(validate.check(self.records)), [])
-        return json.loads((self.records / BUILD / RECORD).read_text("utf-8"))
+        return json.loads((self.records / COMMIT / RECORD).read_text("utf-8"))
 
     def metrics(self, text: str) -> str:
         """Return why a metrics file leaves no record, less the file's name."""
@@ -122,19 +122,22 @@ class SampleTest(unittest.TestCase):
     def test_a_run_with_its_numbers(self) -> None:
         options = (f"--metrics={self.home / 'metrics'}", "--job=atomic-merge.fio")
         said = self.file(*options, "--env=TEST_DEVS")
+        digest = hashlib.sha256(CONFIG.encode()).hexdigest()
         written = (
-            f"{BUILD}/{RECORD}",
-            f"{BUILD}/config",
-            "linux/v1.2/v1.2/series.json",
+            ("config", f"{COMMIT}/config/{digest}.config"),
+            ("record", f"{COMMIT}/{RECORD}"),
+            ("record", f"{COMMIT}/series.json"),
         )
-        expected = "".join(f"record: {self.records / path}\n" for path in written)
+        expected = "".join(f"{kind}: {self.records / path}\n" for kind, path in written)
         self.assertEqual(said, expected)
         (entry,) = self.read()["entries"]
+        build = {"configuration": ["block-layer"], "arch": "x86_64", "compiler": "gcc"}
         expected_entry: Json = {
             "tools": [{"name": "fio", "version": "", "build": VERSION}],
             "command": "fio atomic-merge.fio",
             "env": {"TEST_DEVS": "/dev/nvme0n1"},
-            "config": "sha256:" + hashlib.sha256(CONFIG.encode()).hexdigest(),
+            "build": build,
+            "config": f"sha256:{digest}",
             "job": "sha256:" + hashlib.sha256(JOB.encode()).hexdigest(),
             "status": "pass",
             "exit": 0,
@@ -152,7 +155,7 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(values, [12000.5, 11000])
         # The same sample filed again adds nothing.
         said = self.file(*options, started="2026-11-18T12:05:00Z")
-        held = f"{self.records / BUILD / RECORD} holds the run already"
+        held = f"{self.records / COMMIT / RECORD} holds the run already"
         self.assertEqual(said, f"no record: {held}\n")
         self.assertEqual(len(self.read()["entries"][0]["invocations"]), 2)
 

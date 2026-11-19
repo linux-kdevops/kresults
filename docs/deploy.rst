@@ -135,20 +135,20 @@ that of a patch of the thread, at the revision of its first message.
 ``krecord series`` exits 1 on a file it cannot read, or whose Message-ID holds a
 ``/``.
 
-``krecord objects`` writes the ``objects.json`` of one build of a series. Run it
+``krecord objects`` writes what one build of a series compiles of it. Run it
 at the top of the tree once the build is done and ``krecord series`` has named
-the series, with the ``.config`` and the configuration's name as
-``krecord run`` takes them:
+the series, with the ``.config``:
 
 .. code-block:: console
 
-   $ krecord objects --config build/.config --configuration defconfig
+   $ krecord objects --config build/.config
 
 It lists the objects the build compiles from the series' C files, and the
-C files it does not compile, beside the build's ``config``. It takes
-``--configuration-file``, ``--project`` and ``--records`` as ``krecord run``
-does, and exits 1 with the reason when the commit has no series or the
-build is not finished.
+C files it does not compile, in ``objects/`` of the commit's directory,
+named by the hash of the ``.config``. It takes ``--project`` and
+``--records`` as ``krecord run`` does, and ignores ``--configuration`` and
+``--configuration-file``. It exits 1 with the reason when the commit has
+no series or the build is not finished.
 
 ``krecord blktests`` files the results of a `blktests`_ run, one record for
 each test. Run it at the top of the tree of the kernel that ran, with

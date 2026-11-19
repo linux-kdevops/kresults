@@ -49,7 +49,16 @@ from statistics import median
 from typing import TypeIs
 from urllib.parse import quote, unquote, urlsplit
 
-from record import ARCHES, COMPILERS, JOIN, YEAR, is_message, unmoved
+from record import (
+    ARCHES,
+    COMPILERS,
+    CONFIGS,
+    JOIN,
+    OBJECTS,
+    YEAR,
+    is_message,
+    unmoved,
+)
 
 SCHEMA = 1
 # A record's first directory is the tool that ran; make's, the build, comes
@@ -119,13 +128,20 @@ CITED = re.compile(r"(?<![\w/.-])(?:\.\.?/)?((?:[\w.+-]+/)*[\w+-][\w.+-]*\.\w+):
 DESCRIBED = re.compile(r"-g([0-9a-f]{7,40})(?:-dirty)?$")
 # What ends the name of a tree with changes not committed (README.md).
 DIRTY = "-dirty"
-# The directory, under a commit's on the site, of the page of its records
-# that lie under no build. A configuration's name starts with a letter or a
+# The directory, under a commit's on the site, of the page of its entries
+# that name no build. A configuration's name starts with a letter or a
 # digit, so no build has it.
 NO_BUILD_DIR = "-"
 # What that page is called where a build is named.
 NO_BUILD = "no build"
-# The targets a configure of a tree with no build level was given.
+# A profile's name, which a page's address makes part of a directory's, and
+# the longest name a directory takes (README.md).
+PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+NAME_MAX = 255
+# How an entry names its .config: by the SHA-256 that names the file under
+# its commit that holds it.
+DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
+# The targets a configure was given, in a tree whose entries name no build.
 TARGET_LIST = re.compile(r"configure\b.* --target-list=(\S+)")
 # What an anchor of a record's key keeps; anything else becomes "-".
 ANCHOR = re.compile(r"[^A-Za-z0-9._-]")
@@ -850,7 +866,8 @@ class Series:
     base_name: str
     commits: tuple[Commit, ...]
     # The series' C files the build does not compile, and the objects it
-    # compiles of them, from the build's objects.json; None without one.
+    # compiles of them, from objects/HEX.json of its .config; None without
+    # one.
     unbuilt: tuple[str, ...]
     objects: tuple[str, ...] | None = None
     # The C files and headers it changes, the Documentation directories it
@@ -914,11 +931,11 @@ class Tree:
     # changes not committed.
     commit: str
     # Its configuration, ARCH and compiler, as a path; NO_BUILD for the
-    # commit's records of tools that read no build.
+    # commit's entries of tools that read no build.
     build: str
     records: Mapping[str, Entry]
     series: Series | Unreadable | None
-    # The .config of the build's last record, as the producer kept it.
+    # The .config of the build's latest run that its commit keeps.
     config: bytes | None
     recorded: Recorded | None
     cover: Cover | Unreadable | None = None
@@ -967,10 +984,8 @@ APPLIERS = (
     (Applier.B4, "b4/shazam"),
     (Applier.B4, FETCH),
 )
-# A commit's series.json and a series' own, and a build's objects.json,
-# which are no records.
+# A commit's series.json and a series' own, which are no records.
 SERIES_JSON = "series.json"
-OBJECTS = "objects"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1176,8 +1191,6 @@ class Subject:
     # The commit, whole; "" for a series, which message_id names.
     commit: str = ""
     message_id: str = ""
-    # The build its command ran in, as its directories; "" for none.
-    build: str = ""
     file: str | None = None
     test: str | None = None
     # BASE..COMMIT, for a tool that read the commits as patches.
@@ -1185,16 +1198,29 @@ class Subject:
 
 
 def parse_build(data: object) -> str:
-    """A build as a subject or an objects.json names it, as its directories."""
+    """A build as an entry names it, as the directories of its pages."""
     fields = json_object(data, "build is not a JSON object")
     configuration = strings(fields, "configuration")
     if not configuration:
         raise RecordError("configuration is empty")
+    if not all(PROFILE.fullmatch(name) for name in configuration):
+        raise RecordError("configuration names what is no profile")
+    joined = JOIN.join(configuration)
+    if len(joined.encode()) > NAME_MAX:
+        raise RecordError(f"configuration is longer than {NAME_MAX} bytes")
     arch = want(fields, "arch", str, "a string")
+    if arch not in ARCHES:
+        raise RecordError("arch is no ARCH of kbuild's")
     compiler = want(fields, "compiler", str, "a string")
     if compiler not in COMPILERS:
         raise RecordError("compiler is not clang or gcc")
-    return "/".join((JOIN.join(configuration), arch, compiler))
+    return f"{joined}/{arch}/{compiler}"
+
+
+def build_of(data: object) -> str:
+    """The build an entry names, as the directories of its pages; NO_BUILD for none."""
+    fields = json_object(data, "an entry is not a JSON object")
+    return parse_build(fields["build"]) if "build" in fields else NO_BUILD
 
 
 def parse_subject(data: object) -> Subject:
@@ -1209,7 +1235,6 @@ def parse_subject(data: object) -> Subject:
     return Subject(
         project,
         commit=want(fields, "commit", str, "a string"),
-        build=parse_build(fields["build"]) if "build" in fields else "",
         file=optional(fields, "file", str, "a string"),
         test=optional(fields, "test", str, "a string"),
         range=optional(fields, "range", str, "a string"),
@@ -1226,6 +1251,9 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
     seen = items(fields, "invocations", empty=False)
     invoked = list(map(parse_invocation, seen))
     last = latest(invoked, lambda invocation: invocation.started)
+    # by_build() sorts the entry into its build's tree by it; here it is
+    # only read.
+    build_of(fields)
     return Record(
         status=status,
         exit=want(fields, "exit", int, "an integer"),
@@ -1319,13 +1347,13 @@ def parse_series(data: object) -> Series:
 
 
 def parse_objects(data: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """A build's objects.json: the objects it compiles, and the C files not.
+    """What a .config compiles of a series: the objects, and the C files not.
 
-    It names its commit and its build as well, which its path already gives.
+    It names its commit and its .config as well, which its path already gives.
     """
     fields = schema(data)
     want(fields, "commit", str, "a string")
-    parse_build(member(fields, "build"))
+    want(fields, "config", str, "a string")
     return strings(fields, "objects"), strings(fields, "unbuilt")
 
 
@@ -1423,30 +1451,6 @@ def subdirs(path: Path) -> list[Path]:
     return sorted(p for p in path.iterdir() if p.is_dir() and not p.is_symlink())
 
 
-def build_end(parts: Sequence[str]) -> int | None:
-    """Where a build ends among the directories below its commit, or None.
-
-    A build is its configuration, then a directory named for an ARCH and
-    one named for a compiler.
-    """
-    match parts:
-        case [_, arch, compiler, *_] if arch in ARCHES and compiler in COMPILERS:
-            return 3
-        case _:
-            return None
-
-
-def builds_of(commit: Path) -> list[tuple[str, ...]]:
-    """The builds under a commit's directory, each as its directories."""
-    found = (
-        (configuration.name, arch.name, compiler.name)
-        for configuration in subdirs(commit)
-        for arch in subdirs(configuration)
-        for compiler in subdirs(arch)
-    )
-    return [parts for parts in found if build_end(parts)]
-
-
 def load_entry(records: Path, file: Path) -> Entry:
     try:
         return parse_record(read_json(file))
@@ -1494,57 +1498,131 @@ def load_came(records: Path, commit: Path) -> Came:
 
 
 def commit_files(commit: Path) -> list[Path]:
-    """The records under a commit that lie under no build; series.json is none."""
-    found: list[Path] = []
-    for file in json_files(commit):
-        parts = file.relative_to(commit).parts
-        if build_end(parts) is None and parts != (SERIES_JSON,):
-            found.append(file)
-    return found
+    """The records under a commit: no series.json, nor the files of its builds."""
+    kept = (CONFIGS, OBJECTS)
+    return [
+        file
+        for file in json_files(commit)
+        if (parts := file.relative_to(commit).parts) != (SERIES_JSON,)
+        and parts[0] not in kept
+    ]
+
+
+type Built = tuple[Record, ...] | Unreadable
+
+
+def by_build(records: Path, file: Path) -> dict[str, Built]:
+    """The entries of a record file by the build each names, NO_BUILD for none.
+
+    A build any of whose entries cannot be read has the file unreadable, and
+    so does NO_BUILD of a file whose builds cannot be read.
+    """
+    where = file.relative_to(records).as_posix()
+    try:
+        fields = schema(read_json(file))
+        subject = parse_subject(member(fields, "subject"))
+        entries = items(fields, "entries", empty=False)
+    except RecordError as error:
+        return {NO_BUILD: Unreadable(where, str(error))}
+    found: dict[str, list[Record] | Unreadable] = {}
+    for number, data in enumerate(entries, 1):
+        build = NO_BUILD
+        try:
+            build = build_of(data)
+            entry = parse_entry(data, subject)
+        except RecordError as error:
+            if not isinstance(found.get(build), Unreadable):
+                found[build] = Unreadable(where, f"entry {number}: {error}")
+            continue
+        if isinstance(held := found.setdefault(build, []), list):
+            held.append(entry)
+    return {
+        build: held if isinstance(held, Unreadable) else tuple(held)
+        for build, held in found.items()
+    }
+
+
+def kept_by(runs: Mapping[str, Sequence[Record]]) -> list[str]:
+    """The SHA-256 of each .config a build's runs name, the latest run's first."""
+    named = sorted(
+        (
+            (run.started, found[1])
+            for one in runs.values()
+            for run in one
+            if run.config and (found := DIGEST.fullmatch(run.config))
+        ),
+        reverse=True,
+    )
+    return list(dict.fromkeys(digest for _, digest in named))
+
+
+def kept_file(directory: Path, kind: str, digests: Sequence[str]) -> Path | None:
+    """The first file under a commit's config/ or objects/ of the digests given."""
+    suffix = ".config" if kind == CONFIGS else ".json"
+    for digest in digests:
+        file = inside(directory, f"{kind}/{digest}{suffix}")
+        if file is not None and regular(file):
+            return file
+    return None
 
 
 def load_tree(
-    records: Path,
-    directory: Path,
-    key: Key,
-    history: Mapping[tuple[str, ...], Recorded],
-    came: Came,
-) -> Tree:
-    """A build's records, its objects.json read into its series'.
+    records: Path, directory: Path, key: Key, found: Mapping[str, Built], came: Came
+) -> tuple[Tree, list[str]]:
+    """A build's records, with the .config and the objects of its latest run.
 
-    directory is the commit's. Of NO_BUILD, the commit's records that lie
-    under no build.
+    directory is the commit's, and found the build's records by name. Of
+    NO_BUILD, the commit's entries that name no build. With the tree, the
+    paths under the commit of the files it was read from.
     """
     project, commit, build = key
-    under = () if build == NO_BUILD else tuple(build.split("/"))
-    path = directory.joinpath(*under)
-    entries: dict[str, Entry] = {}
-    runs: dict[str, tuple[Record, ...]] = {}
+    runs = {name: one for name, one in found.items() if not isinstance(one, Unreadable)}
+    entries: dict[str, Entry] = {
+        name: one if isinstance(one, Unreadable) else representative(one)
+        for name, one in found.items()
+    }
+    files = [f"{name}.json" for name in found]
     series = came.series
-    for file in json_files(path) if under else commit_files(path):
-        name = file.relative_to(path).with_suffix("").as_posix()
-        try:
-            data = read_json(file)
-            if name != OBJECTS or not under:
-                runs[name] = parse_entries(data)
-                entries[name] = representative(runs[name])
-            elif isinstance(series, Series):
-                objects, unbuilt = parse_objects(data)
-                series = dataclasses.replace(series, objects=objects, unbuilt=unbuilt)
-        except RecordError as error:
-            entries[name] = Unreadable(file.relative_to(records).as_posix(), str(error))
-    return Tree(
+    config = None
+    if build != NO_BUILD:
+        digests = kept_by(runs)
+        if file := kept_file(directory, CONFIGS, digests):
+            config = read_config(file)
+            files.append(file.relative_to(directory).as_posix())
+        objects = kept_file(directory, OBJECTS, digests)
+        if objects and isinstance(series, Series):
+            files.append(objects.relative_to(directory).as_posix())
+            try:
+                compiled, unbuilt = parse_objects(read_json(objects))
+                series = dataclasses.replace(series, objects=compiled, unbuilt=unbuilt)
+            except RecordError as error:
+                where = objects.relative_to(records).as_posix()
+                entries[OBJECTS] = Unreadable(where, str(error))
+    tree = Tree(
         project,
         commit,
         build,
         records=entries,
         series=series,
-        config=read_config(path / "config") if under else None,
-        recorded=history.get((project, commit, *under)),
+        config=config,
+        recorded=None,
         cover=came.cover,
         b4_log=came.b4_log,
         runs=runs,
     )
+    return tree, files
+
+
+def last_of(
+    history: Mapping[tuple[str, ...], Recorded], tree: Tree, files: Iterable[str]
+) -> Recorded | None:
+    """The last commit of the records that changed a file a tree was read from.
+
+    A run of one build changes the records its builds share, so it dates
+    each of them.
+    """
+    found = [one for file in files if (one := history.get((*tree.key[:2], file)))]
+    return max(found, key=lambda one: one.when, default=None)
 
 
 def projects(records: Path) -> list[Path]:
@@ -1571,27 +1649,31 @@ def directories(project: Path) -> list[Path]:
 
 
 def load(records: Path, history: Mapping[tuple[str, ...], Recorded]) -> list[Tree]:
-    """Every commit's records, under no build first, then of each of its builds.
+    """Every commit's records, of no build first, then of each of its builds.
 
-    The directory of a series, its Message-ID, is no commit.
+    The directory of a series, its Message-ID, is no commit. A build's
+    records are its entries in each record file under the commit.
     """
     trees: list[Tree] = []
     for project in projects(records):
         for commit in directories(project):
             if is_message(commit.name):
                 continue
-            builds = ["/".join(build) for build in builds_of(commit)]
-            if commit_files(commit):
-                builds.insert(0, NO_BUILD)
+            builds: dict[str, dict[str, Built]] = {}
+            for file in commit_files(commit):
+                name = file.relative_to(commit).with_suffix("").as_posix()
+                for build, found in by_build(records, file).items():
+                    builds.setdefault(build, {})[name] = found
             if not builds:
                 continue
             came = load_came(records, commit)
-            trees.extend(
-                load_tree(
-                    records, commit, (project.name, commit.name, build), history, came
-                )
-                for build in builds
-            )
+            for build in sorted(
+                builds, key=lambda one: (one != NO_BUILD, one.split("/"))
+            ):
+                key = (project.name, commit.name, build)
+                tree, files = load_tree(records, commit, key, builds[build], came)
+                recorded = last_of(history, tree, files)
+                trees.append(dataclasses.replace(tree, recorded=recorded))
     return trees
 
 
@@ -1717,13 +1799,14 @@ def head_of(git: str, records: Path) -> Head | None:
 def tree_of(
     parts: Sequence[str], is_commit: Callable[[tuple[str, ...]], bool]
 ) -> tuple[str, ...] | None:
-    """The directories of the tree a file of the records lies in, or None.
+    """What a file of the records is of, or None.
 
-    A series is its project and Message-ID; a build its project, commit and
-    build; the records of a commit under no build its project and commit.
-    The day, the release or the series they lie in is no part of a page's
-    address. is_commit tells a commit in a series from a tool's directory
-    there, by its directories from the top of the records.
+    A file of a series is its project and Message-ID's, and a file under a
+    commit its project's, commit's and own path below the commit: a tree is
+    of its builds' files there. The day, the release or the series they lie
+    in is no part of a page's address. is_commit tells a commit in a series
+    from a tool's directory there, by its directories from the top of the
+    records.
     """
     project, *rest = parts
     dated = bool(rest) and YEAR.fullmatch(rest[0]) is not None
@@ -1735,16 +1818,16 @@ def tree_of(
         case [name, *below] if below and is_message(name):
             return (project, name)
         case [commit, *below] if below and below != [SERIES_JSON]:
-            end = build_end(below)
-            if end is None:
-                return (project, commit) if below[-1].endswith(".json") else None
-            return (project, commit, *below[:end]) if end < len(below) else None
+            return (project, commit, "/".join(below))
         case _:
             return None
 
 
 def history_of(git: str, records: Path) -> dict[tuple[str, ...], Recorded]:
-    """When each tree's records were last committed, and by which run."""
+    """When each file's records were last committed, and by which run.
+
+    A file of a series is its series', and git commits no directory.
+    """
     out = run_git(
         git,
         records,

@@ -31,7 +31,6 @@ from record import (
     add_build,
     add_producer,
     add_tree,
-    build_under,
     built,
     commit_under,
     configuration_of,
@@ -39,6 +38,7 @@ from record import (
     exit_of,
     filed_from,
     installed,
+    keep_config,
     machine_of,
     made_by,
     merged,
@@ -186,7 +186,8 @@ def entry_of(result: Result, ran: Json, top: str, reason: Sequence[str]) -> Json
     need(verdict, f"{file} has the status {status!r}")
     devices = {} if device == "nodev" else {"TEST_DEVS": f"/dev/{device}"}
     entry: Json = {"tools": ran["tools"], "command": f"check {result.test}"}
-    entry |= {"env": devices, "config": ran["config"], "status": verdict, "exit": 0}
+    entry |= {"env": devices, "build": ran["build"], "config": ran["config"]}
+    entry |= {"status": verdict, "exit": 0}
     if verdict == "skip":
         entry["output"] = output_of(reason, top)
     if verdict == "fail":
@@ -215,11 +216,10 @@ def file_results(args: argparse.Namespace) -> None:
     who = made_by(args, lab)
     settings = config.read_bytes()
     subject, name = placed(None, commit, args.project)
-    subject["build"] = names = built(config, settings, str(configuration_of(args)))
     directory = commit_under(args.records / args.project, name)
-    build = build_under(directory, names)
     ran: Json = {"tools": [installed("blktests", facts)]}
     ran["tools"] += [qemu_of(args.qemu)] if args.qemu else []
+    ran["build"] = built(config, settings, str(configuration_of(args)))
     ran["config"] = digest_of(settings)
     where = {"machine": machine_of(facts)}
     reasons = reasons_in(results)
@@ -236,13 +236,14 @@ def file_results(args: argparse.Namespace) -> None:
             continue
         entry = entry_of(result, ran, top, reason)
         entry["invocations"] = [{**who, **entry["invocations"][0], **where}]
-        filed = build / "blktests" / result.directory / f"{result.test}.json"
+        filed = directory / "blktests" / result.directory / f"{result.test}.json"
         runs.append((filed, {**subject, "test": result.test}, entry))
-    wrote = 0
-    for filed, tested, entry in runs:
-        if not recorded(filed, tested, entry):
-            write(filed, merged(filed, tested, entry))
-            wrote += 1
+    new = [one for one in runs if not recorded(*one)]
+    if new:
+        keep_config(directory, settings)
+    for filed, tested, entry in new:
+        write(filed, merged(filed, tested, entry))
+    wrote = len(new)
     left = {
         "did not run, and nothing kept their reason": len(found) - len(runs),
         "are recorded already": len(runs) - wrote,
@@ -251,7 +252,6 @@ def file_results(args: argparse.Namespace) -> None:
         if count:
             sys.stderr.write(f"no record: {count} of {len(found)} results {why}\n")
     if wrote:
-        write(build / "config", settings)
         write_base(directory, subject["commit"], name)
         touch(args.records)
 
@@ -261,7 +261,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--results", type=Path, required=True, metavar="DIR")
     add_tree(parser)
     add_producer(parser)
-    # A test's record lies under the build of the kernel it ran on.
+    # A test names the build of the kernel it ran on.
     add_build(parser, required=True)
     parser.add_argument("--qemu", type=Path, metavar="FILE")
     args = parser.parse_args(argv)
