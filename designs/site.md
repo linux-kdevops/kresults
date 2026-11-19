@@ -32,6 +32,11 @@ About is Octicons', under MIT.
   `quote()` under a content security policy that allows no inline
   script. A directory named `javascript:...` once came out as a live
   link.
+- A link writes the `+` of a configuration or a Message-ID as `%2B`,
+  which a file server reads back as `+`. Only form decoding reads a `+`
+  as a space. Python's file server and GitHub Pages serve a file whose
+  path holds a `+` at `+` and at `%2B` alike: Pages served Homebrew's
+  `gtk+3.json` either way, and nothing with `%20` for the `+`.
 - Output is split on newlines only. `splitlines()` broke a tool's
   verbatim output at a carriage return. A control character shows as its
   control picture, and matching keeps it raw.

@@ -79,7 +79,7 @@
       ],
       "properties": {
         "configuration": {
-          "description": "The make target that wrote the .config, or the profiles merged into it, sorted by name; one directory each",
+          "description": "The make target that wrote the .config, or the profiles merged into it, sorted by name; their directory joins them with +",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,

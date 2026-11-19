@@ -43,6 +43,19 @@ public, a change raises the version (`format/CHANGES.md`).
 - Profiles are sorted by the code points of their names, as `LC_ALL=C
   sort` does. A locale's order differs between hosts, and two of them
   would name one build twice.
+- A configuration is one directory, its profiles joined by `+`. A build
+  is then always three directories: the configuration, the `ARCH` and
+  the compiler. The directory above the `ARCH` is the configuration
+  whatever its name, and no rule is needed for where it ends. A
+  directory for each profile would end the configuration at the first
+  directory named for an `ARCH` with one named for a compiler below it,
+  and no profile could take either name. A directory under the commit
+  is a build's or a tool's and never both: no configuration takes the
+  name of a tool's directory there, as `make`. `subject.build` holds the
+  profiles as a list: a reader takes them without splitting a name, and
+  a build's files stay the same bytes whatever directory holds them. A
+  directory's name is at most 255 bytes, room for 15 profiles of 16
+  characters.
 - The text describes every field of a subject and of `series.json`, so
   that a producer can write a record from it. The schemas stay the exact
   form.

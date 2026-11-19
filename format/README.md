@@ -291,11 +291,11 @@ linux/                                   the project
 │           │   │   └── checkstack.json
 │           │   ├── clang-tidy/init/main.o.json
 │           │   └── sparse/init/main.o.json  make C=2 init/main.o
-│           ├── block-layer/nvm-express-driver/x86_64/clang/
+│           ├── block-layer+nvm-express-driver/x86_64/clang/
 │           │   ├── make/all.json
 │           │   ├── blktests/nvme0n1/block/003.json
 │           │   └── fio/nvme0n1/atomic-merge.json
-│           └── fstests/xfs-filesystem/x86_64/clang/
+│           └── fstests+xfs-filesystem/x86_64/clang/
 │               └── fstests/xfs_bs4k_ss512/generic/001.json
 └── v7.4/                                a release
     └── v7.4-rc2-470-g7e1392a42ea2/      a base, of every series on it
@@ -346,8 +346,8 @@ qemu/                                    another project
   `untagged`. Under a year lie only its months, `01` to `12`, under a
   month only its days, and under a day only its series and the tips of
   branches. No directory or file is a symbolic link.
-- A build is its configuration, kbuild's `ARCH` and the compiler, each
-  a directory. The compiler is `clang` when `LLVM` is set and not empty,
+- A build is three directories: its configuration, kbuild's `ARCH` and
+  the compiler. The compiler is `clang` when `LLVM` is set and not empty,
   else `gcc`. A record's name may name the compiler of its build as
   well, as `W=1e`'s does; a producer reads it from the `.config`. The
   `ARCH` is the machine the kernel built for, which the
@@ -355,19 +355,21 @@ qemu/                                    another project
   arch, and an arch that builds two word sizes has its symbols name the
   machine, as kbuild's `UTS_MACHINE` does. On x86, `CONFIG_X86_64=y`
   names `x86_64` and `CONFIG_X86_32=y` names `i386`, so a tinyconfig on
-  an x86_64 host is `i386`. The configuration is the make target
-  that wrote the `.config`, such as `tinyconfig`, or the profiles of
-  fragments merged into it, one directory each, in the order of
-  `LC_ALL=C sort`: `block-layer/nvm-express-driver/`. `krecord` takes
-  them as one name, joined by `+` in any order:
-  `nvm-express-driver+block-layer`. A profile is named
-  after the `MAINTAINERS` entry whose code it configures: the entry's
-  title in lower case, each run of other characters a hyphen,
-  `block-layer` for BLOCK LAYER. A profile for no entry's code is named
-  for what it configures, `fstests` for the guest fstests runs in. The
-  configuration ends at the first directory named for an `ARCH` with one
-  named for a compiler below it, so no profile takes either name, nor a
-  tool's. A record under a build names it again in `subject.build`.
+  an x86_64 host is `i386`. The configuration is the make target that
+  wrote the `.config`, such as `tinyconfig`, or the profiles of fragments
+  merged into it, joined by `+` in the order of `LC_ALL=C sort`:
+  `block-layer+nvm-express-driver`. `krecord` takes them joined in any
+  order: `nvm-express-driver+block-layer`. A profile is named after the
+  `MAINTAINERS` entry whose code it configures: the entry's title in
+  lower case, each run of other characters a hyphen, `block-layer` for
+  BLOCK LAYER. A profile for no entry's code is named for what it
+  configures, `fstests` for the guest fstests runs in. No profile's name
+  holds a `+`. Directly under a commit, a directory is a build's when the
+  one below it is named for an `ARCH` and the one below that for a
+  compiler. Any other is a tool's, as `make/` and `kernel-doc/` are. No
+  configuration takes the name of a tool's directory under a commit. A
+  record under a build names it again in `subject.build`, with the
+  profiles of its configuration as a list.
 - A record lies under the build its command ran in, and each of its
   entries has that build's `config`. A record of a tool that reads no
   build lies directly under the commit, and its entries have none:

@@ -65,7 +65,8 @@ Where records lie
 
    Configuration
       What made a build's ``.config``: a make target, as ``tinyconfig``, or
-      the :term:`profiles <Profile>` merged into it.
+      the :term:`profiles <Profile>` merged into it, joined by ``+``, as
+      ``block-layer+nvm-express-driver``.
 
       Avoid: *config*, and *defconfig* for a target of another name.
 

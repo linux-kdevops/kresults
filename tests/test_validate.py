@@ -40,9 +40,9 @@ TINY = "tinyconfig/x86_64/clang"
 OBJECTS = f"{COMMIT}/{TINY}/objects.json"
 MAKE = f"{COMMIT}/{TINY}/make/all.json"
 SPARSE = f"{COMMIT}/{TINY}/sparse/init/main.o.json"
-PROFILES = "block-layer/nvm-express-driver/x86_64/gcc"
-NESTED = f"{COMMIT}/{PROFILES}/make/all.json"
-GUEST = "fstests/xfs-filesystem/x86_64/clang"
+PROFILES = "block-layer+nvm-express-driver/x86_64/gcc"
+JOINED = f"{COMMIT}/{PROFILES}/make/all.json"
+GUEST = "fstests+xfs-filesystem/x86_64/clang"
 TEST = f"{COMMIT}/{GUEST}/fstests/xfs_4k/generic/001.json"
 UNAPPLIED = "20260103030405.1234-1-dev@example.org"
 SHAZAM = f"linux/2026/01/03/{UNAPPLIED}/b4/shazam.json"
@@ -90,8 +90,9 @@ def record(subject: Json, *entries: Json) -> Json:
 
 def build(path: str) -> Json:
     """Return the build that lies at path, as a file names it."""
-    *configuration, arch, compiler = path.split("/")
-    return {"configuration": configuration, "arch": arch, "compiler": compiler}
+    configuration, arch, compiler = path.split("/")
+    profiles = configuration.split("+")
+    return {"configuration": profiles, "arch": arch, "compiler": compiler}
 
 
 def built(path: str, *entries: Json, **subject: str) -> Json:
@@ -182,7 +183,7 @@ def good() -> Files:
         OBJECTS: {"schema": 1, "commit": TIP, "build": build(TINY), **objects},
         MAKE: built(TINY, *make),
         SPARSE: built(TINY, sparse, file="init/main.o"),
-        NESTED: built(PROFILES, entry("make -s", GCC, config=CONFIG)),
+        JOINED: built(PROFILES, entry("make -s", GCC, config=CONFIG)),
         TEST: built(GUEST, check, test="generic/001"),
         **posted(APPLIED, "2026/01/02"),
         **posted(
@@ -311,17 +312,17 @@ class Validate(unittest.TestCase):
 
     def test_configuration_order(self) -> None:
         files = good()
-        profiles = "nvm-express-driver/block-layer/x86_64/gcc"
-        path = NESTED.replace(PROFILES, profiles)
-        del files[NESTED]
+        profiles = "nvm-express-driver+block-layer/x86_64/gcc"
+        path = JOINED.replace(PROFILES, profiles)
+        del files[JOINED]
         files[path] = built(profiles, entry("make -s", GCC, config=CONFIG))
         self.assert_problem(files, path, "names its configuration out of order")
 
     def test_arch(self) -> None:
         # uname calls riscv64 the machine that kbuild builds as riscv.
         files = good()
-        path = NESTED.replace("x86_64", "riscv64")
-        del files[NESTED]
+        path = JOINED.replace("x86_64", "riscv64")
+        del files[JOINED]
         files[path] = built(PROFILES.replace("x86_64", "riscv64"), entry("make -s"))
         # A directory of no ARCH is no build, so the record lies under the commit.
         named = "names riscv64, which is no ARCH of kbuild's"
@@ -329,11 +330,28 @@ class Validate(unittest.TestCase):
 
     def test_arch_alias(self) -> None:
         files = good()
-        path = NESTED.replace("x86_64", "sparc64")
-        del files[NESTED]
+        path = JOINED.replace("x86_64", "sparc64")
+        del files[JOINED]
         sparc = entry("make -s", {"ARCH": "sparc64"}, config=CONFIG)
         files[path] = built(PROFILES.replace("x86_64", "sparc64"), sparc)
         self.assertEqual(problems(files), [])
+
+    def test_configuration_named_for_an_arch_or_a_compiler(self) -> None:
+        # The directory above the ARCH is the configuration, whatever its name.
+        for profiles in ("x86/x86_64/gcc", "gcc/x86_64/gcc", "clang+x86_64/i386/gcc"):
+            with self.subTest(profiles=profiles):
+                files = good()
+                path = JOINED.replace(PROFILES, profiles)
+                files[path] = built(profiles, entry("make -s", GCC, config=CONFIG))
+                self.assertEqual(problems(files), [])
+
+    def test_configuration_of_a_directory_each(self) -> None:
+        # A record whose profiles are a directory each lies under no build.
+        files = good()
+        path = JOINED.replace(PROFILES, PROFILES.replace("+", "/"))
+        files[path] = files.pop(JOINED)
+        found = problems(files)
+        self.assertIn((path, f"lies outside its build, {PROFILES}/"), found)
 
     def test_env_arch(self) -> None:
         # The .config names the machine, so the ARCH an entry sets, of make
@@ -345,8 +363,8 @@ class Validate(unittest.TestCase):
 
     def test_env_llvm(self) -> None:
         files = good()
-        first_entry(files, NESTED)["env"] = CLANG
-        self.assert_problem(files, NESTED, OTHER_BUILD)
+        first_entry(files, JOINED)["env"] = CLANG
+        self.assert_problem(files, JOINED, OTHER_BUILD)
 
     def test_env_without_llvm_names_no_compiler(self) -> None:
         files = good()

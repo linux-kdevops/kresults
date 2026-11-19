@@ -117,7 +117,7 @@ class ObjectsTest(unittest.TestCase):
 
     def test_a_build_of_a_series(self) -> None:
         # A file that is there is replaced, whatever order the profiles came in.
-        place = self.series / "block" / "nvme" / "x86_64" / "gcc"
+        place = self.series / "block+nvme" / "x86_64" / "gcc"
         place.mkdir(parents=True)
         (place / "objects.json").write_text("{}\n")
         before = self.records.stat().st_mtime_ns

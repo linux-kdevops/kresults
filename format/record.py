@@ -104,6 +104,9 @@ ARCHES = frozenset(
     }
 )
 COMPILERS = frozenset({"clang", "gcc"})
+# What joins the profiles of a configuration, in the name krecord is given
+# and in the build's directory (README.md).
+JOIN = "+"
 # The machines an arch of two word sizes builds, which the .config's symbols
 # name as kbuild's UTS_MACHINE does (README.md). An arch not here builds one.
 MACHINES = {
@@ -761,14 +764,14 @@ def built(config: Path, settings: bytes, configuration: str) -> Json:
     )
     need(arch, f"{config} names no ARCH")
     compiler = "clang" if find(r"^(CONFIG_CC_IS_CLANG=y)$", text) else "gcc"
-    names = {"configuration": sorted(configuration.split("+")), "arch": arch}
+    names = {"configuration": sorted(configuration.split(JOIN)), "arch": arch}
     return {**names, "compiler": compiler}
 
 
 def build_under(directory: Path, build: Json) -> Path:
     """Return the directory of a build, under its commit's."""
-    names = (*build["configuration"], build["arch"], build["compiler"])
-    return directory.joinpath(*names)
+    configuration = JOIN.join(build["configuration"])
+    return directory / configuration / build["arch"] / build["compiler"]
 
 
 def digest_of(settings: bytes) -> str:

@@ -49,7 +49,7 @@ from statistics import median
 from typing import TypeIs
 from urllib.parse import quote, unquote, urlsplit
 
-from record import ARCHES, COMPILERS, YEAR, is_message, unmoved
+from record import ARCHES, COMPILERS, JOIN, YEAR, is_message, unmoved
 
 SCHEMA = 1
 # A record's first directory is the tool that ran; make's, the build, comes
@@ -913,8 +913,8 @@ class Tree:
     # The commit's directory: its name, which ends in DIRTY for a tree with
     # changes not committed.
     commit: str
-    # Its configuration's directories, ARCH and compiler, as a path; NO_BUILD
-    # for the commit's records of tools that read no build.
+    # Its configuration, ARCH and compiler, as a path; NO_BUILD for the
+    # commit's records of tools that read no build.
     build: str
     records: Mapping[str, Entry]
     series: Series | Unreadable | None
@@ -1194,7 +1194,7 @@ def parse_build(data: object) -> str:
     compiler = want(fields, "compiler", str, "a string")
     if compiler not in COMPILERS:
         raise RecordError("compiler is not clang or gcc")
-    return "/".join((*configuration, arch, compiler))
+    return "/".join((JOIN.join(configuration), arch, compiler))
 
 
 def parse_subject(data: object) -> Subject:
@@ -1426,25 +1426,25 @@ def subdirs(path: Path) -> list[Path]:
 def build_end(parts: Sequence[str]) -> int | None:
     """Where a build ends among the directories below its commit, or None.
 
-    Its configuration runs to the first ARCH directory with a compiler's
-    below it, which end the build.
+    A build is its configuration, then a directory named for an ARCH and
+    one named for a compiler.
     """
-    for at in range(1, len(parts) - 1):
-        if parts[at] in ARCHES and parts[at + 1] in COMPILERS:
-            return at + 2
-    return None
+    match parts:
+        case [_, arch, compiler, *_] if arch in ARCHES and compiler in COMPILERS:
+            return 3
+        case _:
+            return None
 
 
-def builds_of(commit: Path, below: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+def builds_of(commit: Path) -> list[tuple[str, ...]]:
     """The builds under a commit's directory, each as its directories."""
-    found: list[tuple[str, ...]] = []
-    for path in subdirs(commit.joinpath(*below)):
-        parts = (*below, path.name)
-        if build_end(parts) == len(parts):
-            found.append(parts)
-        else:
-            found += builds_of(commit, parts)
-    return found
+    found = (
+        (configuration.name, arch.name, compiler.name)
+        for configuration in subdirs(commit)
+        for arch in subdirs(configuration)
+        for compiler in subdirs(arch)
+    )
+    return [parts for parts in found if build_end(parts)]
 
 
 def load_entry(records: Path, file: Path) -> Entry:
@@ -4063,11 +4063,11 @@ TARGETS = re.compile(r"(?:tiny|def|all(?:no|yes|mod|def)|rand)config|\w+_defconf
 
 
 def family_of(build: str) -> tuple[str, str, str]:
-    """The configuration family of a build, by its configuration's directories."""
-    configuration = build.split("/")[:-2]
-    if configuration == ["allmodconfig"]:
+    """The configuration family of a build, by its configuration's directory."""
+    configuration = build.partition("/")[0]
+    if configuration == "allmodconfig":
         return FAMILIES[1]
-    if len(configuration) == 1 and TARGETS.fullmatch(configuration[0]):
+    if TARGETS.fullmatch(configuration):
         return OTHER_FAMILY
     return FAMILIES[0]
 

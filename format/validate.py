@@ -27,6 +27,7 @@ from jsonschema.protocols import Validator
 from record import (
     ARCHES,
     COMPILERS,
+    JOIN,
     UNTAGGED,
     YEAR,
     is_commit_in,
@@ -234,15 +235,16 @@ def locate(records: Path, parts: tuple[str, ...]) -> Place | None:
         if not (rest[1:] and is_commit_in(series / rest[0])):
             return Place(project, homed, name, (), tuple(rest), series=True)
         within, name, rest = name, rest[0], rest[1:]
-    # A configuration is one directory or more, and a file lies below the
-    # compiler.
-    for at in range(1, len(rest) - 2):
-        if rest[at] in ARCHES and rest[at + 1] in COMPILERS:
-            build, below = rest[: at + 2], rest[at + 2 :]
-            return Place(
-                project, homed, name, tuple(build), tuple(below), within=within
-            )
-    return Place(project, homed, name, (), tuple(rest), within=within)
+    # A build is its configuration, ARCH and compiler, a directory each, and
+    # a file lies below the compiler.
+    match rest:
+        case [configuration, arch, compiler, *below] if (
+            below and arch in ARCHES and compiler in COMPILERS
+        ):
+            build = (configuration, arch, compiler)
+            return Place(project, homed, name, build, tuple(below), within=within)
+        case _:
+            return Place(project, homed, name, (), tuple(rest), within=within)
 
 
 def is_day(home: tuple[str, ...]) -> bool:
@@ -319,7 +321,7 @@ def check_commit(place: Place, sha: str) -> Iterator[str]:
 def check_build(place: Place, build: Build) -> Iterator[str]:
     """Yield how the build a file names differs from the one it lies under."""
     configuration = build["configuration"]
-    directories = (*configuration, build["arch"], build["compiler"])
+    directories = (JOIN.join(configuration), build["arch"], build["compiler"])
     if configuration != sorted(configuration):
         yield "names its configuration out of order; sort it by name"
     # A path names a build by its ARCH, so one of another ARCH lies under none.

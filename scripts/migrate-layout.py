@@ -4,7 +4,7 @@
 # requires-python = ">=3.13"
 # dependencies = []
 # ///
-"""Move a tree of records to its days, releases and series (format/README.md).
+"""Move a tree of records to the layout of format/README.md.
 
     migrate-layout.py --records DIR [--day NAME=YYYY-MM-DD]... [--dry-run]
 
@@ -20,6 +20,11 @@ message, or whose message has no series.json, has no day the tree
 gives: --day names it, by its directory, as the day in UTC of its tip's
 commit, or of its message.
 
+In any tree, a build may keep each profile of its configuration a
+directory of its own. The configuration then ends at the first
+directory named for an ARCH with one named for a compiler below it.
+After the moves above, its profiles become one directory, joined by +.
+
 Print each move, and with --dry-run move nothing. Refuse a tree with
 nothing in the old places, a commit with no day, and a move onto a
 directory that is there, before anything moves: print why and exit 1.
@@ -31,7 +36,7 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -39,7 +44,7 @@ from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
-from record import YEAR, day_of, is_message, release_of
+from record import ARCHES, COMPILERS, JOIN, YEAR, day_of, is_message, release_of
 
 # The directory a project kept its series under.
 SERIES = "series"
@@ -162,8 +167,53 @@ def moves_of(project: Path, days: dict[str, str]) -> tuple[list[Move], list[str]
     return moves, undated
 
 
-def planned(records: Path, given: Sequence[str]) -> list[Move]:
-    """Return every move of the tree, or raise why it does not move."""
+def commits_in(directory: Path) -> Iterator[Path]:
+    """Yield the directory of each commit below a directory, in any layout.
+
+    A commit's holds series.json, as a series' own does under its Message-ID.
+    """
+    for path in subdirs(directory):
+        if (path / "series.json").is_file() and not is_message(path.name):
+            yield path
+        else:
+            yield from commits_in(path)
+
+
+def nested(commit: Path, below: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
+    """Yield each build of a commit whose configuration is two directories or more."""
+    for path in subdirs(commit.joinpath(*below)):
+        parts = (*below, path.name)
+        if not (parts[2:] and parts[-2] in ARCHES and parts[-1] in COMPILERS):
+            yield from nested(commit, parts)
+        elif parts[3:]:
+            yield parts
+
+
+def relocated(path: Path, moves: Sequence[Move]) -> Path:
+    """Return where a directory lies once the moves are done."""
+    for move in moves:
+        if path.is_relative_to(move.source):
+            return move.target / path.relative_to(move.source)
+    return path
+
+
+def joins_of(records: Path, moves: Sequence[Move]) -> tuple[list[Move], list[Path]]:
+    """Return the moves that join each build's profiles, and what is in their way."""
+    joins: list[Move] = []
+    taken: list[Path] = []
+    for commit in commits_in(records):
+        into = relocated(commit, moves)
+        for *profiles, arch, compiler in nested(commit):
+            joined = (JOIN.join(profiles), arch, compiler)
+            if commit.joinpath(*joined).exists():
+                taken.append(into.joinpath(*joined))
+            source = into.joinpath(*profiles, arch, compiler)
+            joins.append(Move(source, into.joinpath(*joined)))
+    return joins, taken
+
+
+def planned(records: Path, given: Sequence[str]) -> tuple[list[Move], list[Move]]:
+    """Return the tree's moves and its builds' joins, or raise why it does not move."""
     days = days_given(given)
     moves: list[Move] = []
     undated: list[str] = []
@@ -171,12 +221,13 @@ def planned(records: Path, given: Sequence[str]) -> list[Move]:
         found, missing = moves_of(project, days)
         moves += found
         undated += missing
+    joins, taken = joins_of(records, moves)
     problems = [
         f"{name} has no day: give --day {name.rpartition('/')[2]}=YYYY-MM-DD"
         for name in undated
     ]
     problems += [f"--day names {name}, which has no day to give" for name in days]
-    if not moves and not problems:
+    if not moves and not joins and not problems:
         problems.append(f"{records} holds nothing in the old places")
     sources = [move.source for move in moves]
     targets: set[Path] = set()
@@ -187,14 +238,17 @@ def planned(records: Path, given: Sequence[str]) -> list[Move]:
             where = move.target.relative_to(records).as_posix()
             problems.append(f"{where} is there already")
         targets.add(move.target)
+    problems += [
+        f"{path.relative_to(records).as_posix()} is there already" for path in taken
+    ]
     if problems:
         raise RefusedError("\n".join(problems))
-    return moves
+    return moves, joins
 
 
 def migrate(records: Path, given: Sequence[str], *, dry_run: bool) -> None:
     """Move each directory in the old places to its new one, and say so."""
-    moves = planned(records, given)
+    moves, joins = planned(records, given)
     if not dry_run:
         # A commit may bear its release's name, as v7.4 does, and a release
         # would lie in it: every directory moves aside first. A series moves
@@ -206,14 +260,17 @@ def migrate(records: Path, given: Sequence[str], *, dry_run: bool) -> None:
             move.target.parent.mkdir(parents=True, exist_ok=True)
             (aside / str(number)).rename(move.target)
         aside.rmdir()
+        for move in joins:
+            move.target.parent.mkdir(parents=True, exist_ok=True)
+            move.source.rename(move.target)
         # A directory that held only what moved goes with it.
-        for move in moves:
+        for move in (*moves, *joins):
             for parent in move.source.parents:
                 if parent == records or not parent.is_dir() or any(parent.iterdir()):
                     break
                 parent.rmdir()
     verb = "would move" if dry_run else "moved"
-    for move in moves:
+    for move in (*moves, *joins):
         source, target = (
             path.relative_to(records) for path in (move.source, move.target)
         )

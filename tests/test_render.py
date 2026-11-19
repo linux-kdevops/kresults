@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: copyleft-next-0.3.1
 """Tests of render: matching, comparison, loading, escaping and writing."""
 
+import contextlib
 import dataclasses
+import functools
+import io
 import json
 import os
 import random
@@ -10,15 +13,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from email import policy
 from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
+from http import HTTPStatus
+from http.client import HTTPConnection
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from itertools import takewhile
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urljoin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
@@ -2614,37 +2621,44 @@ class Layout(unittest.TestCase):
         commit_dir = released(self.records, "linux", "v7.3-2-g1da4e6e1d71d")
         for build in (
             "tinyconfig/x86_64/clang",
-            "block-layer/nvm-express-driver/x86_64/clang",
+            "block-layer+nvm-express-driver/x86_64/clang",
             "fstests/arm64/gcc",
-            "x86_64/clang/x86_64/gcc",
+            "x86_64/x86_64/gcc",
         ):
             put(commit_dir.joinpath(build, *MAKE_ALL), record())
         put(commit_dir / "notes" / "x.json", record())
         put(commit_dir / "x86_64" / "clang" / "make" / "all.json", record())
+        nested = ("block-layer", "nvm-express-driver", "x86_64", "gcc")
+        put(commit_dir.joinpath(*nested, *MAKE_ALL), record())
         in_series = dated(self.records, "linux", "m@x")
-        put(in_series / "x86_64" / "clang" / "b4.json", record())
+        put(in_series / "b" / "x86_64" / "clang" / "b4.json", record())
         self.assertEqual(
             render.builds_of(commit_dir),
             [
-                ("block-layer", "nvm-express-driver", "x86_64", "clang"),
+                ("block-layer+nvm-express-driver", "x86_64", "clang"),
                 ("fstests", "arm64", "gcc"),
                 ("tinyconfig", "x86_64", "clang"),
-                ("x86_64", "clang", "x86_64", "gcc"),
+                ("x86_64", "x86_64", "gcc"),
             ],
         )
         commit_tree, *trees = render.load(self.records, {})
         self.assertEqual(commit_tree.build, render.NO_BUILD)
         self.assertEqual(commit_tree.parts[2:], (render.NO_BUILD_DIR,))
         self.assertEqual(
-            list(commit_tree.records), ["notes/x", "x86_64/clang/make/all"]
+            list(commit_tree.records),
+            [
+                "block-layer/nvm-express-driver/x86_64/gcc/make/all",
+                "notes/x",
+                "x86_64/clang/make/all",
+            ],
         )
         self.assertEqual(
             [tree.build for tree in trees],
             [
-                "block-layer/nvm-express-driver/x86_64/clang",
+                "block-layer+nvm-express-driver/x86_64/clang",
                 "fstests/arm64/gcc",
                 "tinyconfig/x86_64/clang",
-                "x86_64/clang/x86_64/gcc",
+                "x86_64/x86_64/gcc",
             ],
         )
         self.assertEqual(
@@ -2652,8 +2666,7 @@ class Layout(unittest.TestCase):
             (
                 "linux",
                 "v7.3-2-g1da4e6e1d71d",
-                "block-layer",
-                "nvm-express-driver",
+                "block-layer+nvm-express-driver",
                 "x86_64",
                 "clang",
             ),
@@ -2663,9 +2676,40 @@ class Layout(unittest.TestCase):
         render.make_site(self.records, output)
         page = output.joinpath(*trees[0].parts, "index.html").read_text()
         self.assertIn(
-            '<p><a href="../../../../../../linux/v7.3-2-g1da4e6e1d71d/index.html">',
+            '<p><a href="../../../../../linux/v7.3-2-g1da4e6e1d71d/index.html">',
             page,
         )
+
+    def test_a_link_to_a_build_of_profiles(self) -> None:
+        # A link writes the + between profiles as %2B, which a file server
+        # reads back as +. Reading a + as a space is form decoding's alone.
+        commit = "v7.3-2-g1da4e6e1d71d"
+        build = released(self.records, "linux", commit) / "a+b" / "x86_64" / "gcc"
+        put(build.joinpath(*MAKE_ALL), record())
+        output = self.dir / "public"
+        render.make_site(self.records, output)
+        page = f"/linux/{commit}/index.html"
+        links = re.findall(r'href="([^"]*a%2Bb[^"]*)"', (output / page[1:]).read_text())
+        wanted = f"../../linux/{commit}/a%2Bb/x86_64/gcc/index.html"
+        self.assertEqual(set(links), {wanted})
+        files = functools.partial(SimpleHTTPRequestHandler, directory=output)
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            ThreadingHTTPServer(("127.0.0.1", 0), files) as server,
+        ):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                for link in (wanted, wanted.replace("%2B", "+")):
+                    with self.subTest(link=link):
+                        site = HTTPConnection("127.0.0.1", server.server_port)
+                        site.request("GET", urljoin(page, link))
+                        got = site.getresponse()
+                        self.assertEqual(got.status, HTTPStatus.OK)
+                        title = f"<title>{commit} a+b/x86_64/gcc</title>"
+                        self.assertIn(title, got.read().decode())
+                        site.close()
+            finally:
+                server.shutdown()
 
     def test_record_keys(self) -> None:
         commit_dir = released(self.records, "linux", "v1")
@@ -3245,9 +3289,9 @@ class Index(unittest.TestCase):
             ("allmodconfig/x86_64/clang", "allmodconfig"),
             ("tinyconfig/x86_64/clang", "other"),
             ("x86_64_defconfig/x86_64/gcc", "other"),
-            ("block-layer/nvm-express-driver/x86_64/clang", "profile"),
+            ("block-layer+nvm-express-driver/x86_64/clang", "profile"),
             ("kconfig/x86_64/clang", "profile"),
-            ("allmodconfig/block-layer/x86_64/clang", "profile"),
+            ("allmodconfig+block-layer/x86_64/clang", "profile"),
         ):
             with self.subTest(build=build):
                 self.assertEqual(render.family_of(build)[0], family)
