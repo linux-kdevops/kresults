@@ -340,6 +340,47 @@ class RecordTest(unittest.TestCase):
         output += "In file included from ~/include/example.h:3:\n"
         self.assertEqual(entry["output"], output)
 
+    def test_a_path_in_the_git_directory_of_a_linked_worktree(self) -> None:
+        # A worktree of a bare clone a tool keeps under the home: its git
+        # directory lies outside the work tree, under the common one.
+        bare = self.home / ".local" / "state" / "example" / "linux.git"
+        self.git("clone", "--quiet", "--bare", str(self.tree), str(bare))
+        linked = self.root / "linked"
+        self.git("worktree", "add", "--quiet", "--detach", str(linked), tree=bare)
+        shutil.copytree(self.tree / "build", linked / "build")
+        self.tree = linked
+        own = bare / "worktrees" / "linked"
+        self.make(
+            printed(f"e.g.: git merge --no-ff -F {own}/b4-cover --no-edit FETCH_HEAD"),
+            printed(f"error: {bare}/objects/pack is unreadable"),
+            printed(f"{linked}/init/main.c:15:2: error: example"),
+            EXIT_STATUS="1",
+        )
+        (entry,) = self.entries()
+        output = "e.g.: git merge --no-ff -F .git/b4-cover --no-edit FETCH_HEAD\n"
+        output += "error: .git/objects/pack is unreadable\n"
+        output += "init/main.c:15:2: error: example\n"
+        self.assertEqual(entry["output"], output)
+
+    def test_a_path_in_the_git_directory_of_a_clone(self) -> None:
+        self.make(
+            printed(f"e.g.: git merge --no-ff -F {self.tree}/.git/b4-cover"),
+            printed(f"{self.tree}/.gitignore:1: example"),
+            EXIT_STATUS="1",
+        )
+        (entry,) = self.entries()
+        output = "e.g.: git merge --no-ff -F .git/b4-cover\n.gitignore:1: example\n"
+        self.assertEqual(entry["output"], output)
+
+    def test_no_git_directory_outside_a_work_tree(self) -> None:
+        plain = self.root / "plain"
+        plain.mkdir()
+        lines = [f"{plain}/a.c:1: warning", f"{self.tree}/.git/b4-cover"]
+        with mock.patch.object(record, "run") as run:
+            output = record.output_of(lines, str(plain))
+        run.assert_not_called()
+        self.assertEqual(output, "a.c:1: warning\n~/linux/.git/b4-cover\n")
+
     def test_an_equal_run_adds_an_invocation(self) -> None:
         first = [printed("a.c:1: warning: at 0x0123456789"), printed("b.c:2: warning")]
         second = [printed("b.c:2: warning"), printed("a.c:1: warning: at 0xfedcba9876")]

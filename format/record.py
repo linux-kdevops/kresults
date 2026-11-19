@@ -652,14 +652,34 @@ def invocation(who: Json, started: int) -> Json:
     }
 
 
+# blktests cleans the output of each result: git runs once for them all.
+@functools.cache
+def git_dirs_of(top: str) -> tuple[str, ...]:
+    """Return the git directories of the work tree at top, the longer first.
+
+    They are the tree's own and the common one, apart in a linked worktree.
+    A directory that holds no .git is no work tree, and has none.
+    """
+    if not top or not Path(top, ".git").exists():
+        return ()
+    asked = ("--absolute-git-dir", "--path-format=absolute", "--git-common-dir")
+    found = run("git", "-C", top, "rev-parse", *asked)
+    return tuple(sorted(dict.fromkeys(found.splitlines()), key=len, reverse=True))
+
+
 def output_of(printed: Sequence[str], top: str) -> str:
     """Return what a run printed, with no path of the host in it.
 
-    The records may be public: paths lie in the tree, and home is ~.
+    The records may be public: paths lie in the tree, the tree's git
+    directories are .git, as in a clone, and home is ~. The tree goes
+    first, as a linked worktree may lie inside a git directory.
     """
     output = "\n".join(printed).replace(f"{top}/", "")
-    home = re.escape(str(Path.home())) + r"(?![\w.-])"
-    return re.sub(home, "~", output) + "\n"
+    # A path ends with its last name: linux.git-old is not linux.git.
+    end = r"(?![\w.-])"
+    for directory in git_dirs_of(top):
+        output = re.sub(re.escape(directory) + end, ".git", output)
+    return re.sub(re.escape(str(Path.home())) + end, "~", output) + "\n"
 
 
 def write(file: Path, data: Json | bytes, kind: str = "record") -> None:
