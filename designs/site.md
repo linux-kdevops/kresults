@@ -120,13 +120,17 @@ About is Octicons', under MIT.
   where it changed nothing. An error keeps its own colour, and a
   record's own badge its verdict's. Coloured by verdict, that page had
   11 entries in red, and 4 of them failed as their base did.
-- A head gives the base's time after the series' where the two differ,
-  as `141 s, base 81 s`, and the table under the entry's run gives both
-  sides' runs as a row. Both times are medians of the runs set against
-  each other: the row and the time's badge judge medians and ranges,
-  and the latest run is one sample. A head with no base time gives the
-  latest run's, as the run's line does. On that page 69 heads of 340
-  give a base time.
+- A head gives the base's time after the series' where the two lie
+  apart, as `141 s, base 81 s`. Both times are medians of the runs set
+  against each other, since the latest run is one sample. With three
+  runs a side or more, apart is where the ranges do not overlap, and the
+  table under the entry's run gives both sides' runs as a row. With
+  fewer on either side, it is where the medians differ by at least 5 s
+  and 20% of the base's, and no row repeats the head. A head with no
+  base time gives the latest run's, as the run's line does. Run times
+  are whole seconds: given wherever the medians differed, a base time
+  showed in 69 heads of 340 on that page, 51 of them 1 s apart or less,
+  and 4 remain.
 - Times are set against each other only between runs of one verdict,
   the one both sides came to or a pass where either is unstable, on
   machines alike in CPU, CPU count and memory. The runs are those an
@@ -139,10 +143,9 @@ About is Octicons', under MIT.
 - A head has `slower` or `faster` beside the comparison's badge where
   the times pass the rule a benchmark's numbers follow (The pages). It
   gives no verdict, and the rule of one badge only keeps a verdict from
-  being said twice. Of the 261 blktests records that
-  passed on both sides of that series, 237 ran once a side, and 4 of
-  those differ by 5 s and 20% or more; 19 ran three times or more, and
-  in none did the ranges come apart, so neither badge shows there.
+  being said twice. Of the 261 blktests records that passed on both
+  sides of that series, 19 ran three times or more a side, and in none
+  did the ranges come apart, so neither badge shows there.
 
 ### The pages
 
@@ -250,7 +253,8 @@ About is Octicons', under MIT.
   differ, and one sample a side would call that a change. The base's
   samples are those of its entry that ran the same job. No verdict comes
   of a number: a record's status says its benchmark ran, and the counts
-  of a page are of statuses.
+  of a page are of statuses. A note under the table says what a cell
+  holds, since `81 (81..81, 1)` names none of its parts.
 - A whole row is a link. Safari positions no table row, so the link's
   box is each cell and not the row.
 - The series table has a fixed layout with one set of column widths. A

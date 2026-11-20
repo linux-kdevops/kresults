@@ -5111,6 +5111,12 @@ class Metrics(unittest.TestCase):
         )
         self.assertIn('<th>Metric</th><th class="num">Samples</th>', table)
         self.assertIn('<td>iops (1/s)</td><td class="num">2 (1..3, 2)</td>', table)
+        self.assertTrue(
+            table.endswith(
+                '<p class="note text-muted-sm">Samples: the median of the runs'
+                " (lowest..highest, number of runs).</p>"
+            )
+        )
         self.assertEqual(render.metrics_html(parsed(), None, series=False), "")
 
     def test_a_metric_that_is_none(self) -> None:
@@ -5238,15 +5244,15 @@ class RunTime(unittest.TestCase):
     def test_medians(self) -> None:
         for key, fields in TIMED.items():
             with self.subTest(key=key):
-                mine = ran(took("pass", 10, 12, 30, **fields))
+                mine = ran(took("pass", 20, 22, 30, **fields))
                 self.assertEqual(render.representative(mine).seconds, 30)
-                theirs = ran(took("pass", 11, 13, 11, **fields))
-                self.assertEqual(self.shown(key, mine, theirs)[0], "12 s, base 11 s")
-                even = ran(took("pass", 62, 63, **fields))
-                theirs = ran(took("pass", 62, **fields))
-                self.assertEqual(self.shown(key, even, theirs)[0], "62.5 s, base 62 s")
+                theirs = ran(took("pass", 10, 12, 11, **fields))
+                self.assertEqual(self.shown(key, mine, theirs)[0], "22 s, base 11 s")
+                even = ran(took("pass", 40, 43, **fields))
+                theirs = ran(took("pass", 30, **fields))
+                self.assertEqual(self.shown(key, even, theirs)[0], "41.5 s, base 30 s")
 
-    def test_slower_or_faster(self) -> None:
+    def test_ranges_with_enough_runs(self) -> None:
         for key, fields in TIMED.items():
             with self.subTest(key=key):
                 slow = ran(took("pass", 20, 22, 21, **fields))
@@ -5259,27 +5265,60 @@ class RunTime(unittest.TestCase):
                     self.shown(key, fast, slow),
                     ("11 s, base 21 s", [("none", "pass"), ("pass", "faster")]),
                 )
-                # Ranges that overlap, or two runs a side, have no badge.
-                overlap = ran(took("pass", 10, 15, 14, **fields))
+                # Ranges 1 s apart count: SECONDS_APART is for fewer runs.
+                one, other = (ran(took("pass", n, n, n, **fields)) for n in (11, 10))
                 self.assertEqual(
-                    self.shown(key, overlap, fast),
-                    ("14 s, base 11 s", [("none", "pass")]),
+                    self.shown(key, one, other),
+                    ("11 s, base 10 s", [("none", "pass"), ("warn", "slower")]),
                 )
-                two, other = (ran(took("pass", n, n + 2, **fields)) for n in (20, 10))
+                self.assertEqual(len(self.rows(key, one, other)), 1)
+                # Ranges that overlap give nothing, however far the medians.
+                overlap = ran(took("pass", 10, 50, 51, **fields))
                 self.assertEqual(
-                    self.shown(key, two, other), ("21 s, base 11 s", [("none", "pass")])
+                    self.shown(key, overlap, fast), ("51 s", [("none", "pass")])
                 )
+                self.assertEqual(self.rows(key, overlap, fast), [])
+
+    def test_medians_with_fewer_runs(self) -> None:
+        self.assertEqual((render.SECONDS_APART, render.PERCENT_APART), (5, 20))
+        for key, fields in TIMED.items():
+            for now, then, apart in (
+                # 5 s, and 20% of 25.
+                (30, 25, True),
+                (29, 25, False),
+                # 6 s is 20% of 30, and 5 s is not.
+                (36, 30, True),
+                (35, 30, False),
+                (24, 30, True),
+                (25, 30, False),
+                # Against a base of 0 s, 5 s alone decides.
+                (5, 0, True),
+                (4, 0, False),
+                (1, 369, True),
+                (141, 81, True),
+            ):
+                with self.subTest(key=key, now=now, then=then):
+                    mine = ran(took("pass", now, **fields))
+                    theirs = ran(took("pass", then, **fields))
+                    said = f"{now} s, base {then} s" if apart else f"{now} s"
+                    shown = self.shown(key, mine, theirs)
+                    self.assertEqual(shown, (said, [("none", "pass")]))
+                    self.assertEqual(self.rows(key, mine, theirs), [])
+            with self.subTest(key=key, runs="three against one"):
+                mine = ran(took("pass", 20, 21, 22, **fields))
+                theirs = ran(took("pass", 10, **fields))
+                shown = self.shown(key, mine, theirs)
+                self.assertEqual(shown, ("21 s, base 10 s", [("none", "pass")]))
+                self.assertEqual(self.rows(key, mine, theirs), [])
 
     def test_row(self) -> None:
         worse = '<span class="badge fail">worse</span>'
         better = '<span class="badge pass">better</span>'
-        noise = '<span class="muted">within noise</span>'
         name = "run time (s)"
         for key, fields in TIMED.items():
             with self.subTest(key=key):
                 slow = ran(took("pass", 20, 22, 21, **fields))
                 fast = ran(took("pass", 10, 12, 11, **fields))
-                overlap = ran(took("pass", 10, 15, 14, **fields))
                 self.assertEqual(
                     self.rows(key, slow, fast),
                     [[name, "11 (10..12, 3)", "21 (20..22, 3)", "1.91", worse]],
@@ -5288,22 +5327,28 @@ class RunTime(unittest.TestCase):
                     self.rows(key, fast, slow),
                     [[name, "21 (20..22, 3)", "11 (10..12, 3)", "0.524", better]],
                 )
-                self.assertEqual(
-                    self.rows(key, overlap, fast),
-                    [[name, "11 (10..12, 3)", "14 (10..15, 3)", "1.27", noise]],
+                small = (
+                    ran(took("pass", 1, 1, 1, **fields)),
+                    ran(took("pass", 369, 368, 370, **fields)),
                 )
-                # A base that took 0 s has no ratio.
-                mine, theirs = ran(took("pass", 6, **fields)), ran(
-                    took("pass", 0, **fields)
-                )
-                self.assertEqual(
-                    self.rows(key, mine, theirs),
-                    [[name, "0 (0..0, 1)", "6 (6..6, 1)", "", ""]],
-                )
-                small = ran(took("pass", 1, **fields)), ran(took("pass", 369, **fields))
                 self.assertEqual(
                     self.rows(key, *small),
-                    [[name, "369 (369..369, 1)", "1 (1..1, 1)", "0.00271", ""]],
+                    [[name, "369 (368..370, 3)", "1 (1..1, 3)", "0.00271", better]],
+                )
+                # A base that took 0 s has no ratio.
+                mine = ran(took("pass", 6, 6, 7, **fields))
+                theirs = ran(took("pass", 0, 0, 0, **fields))
+                self.assertEqual(
+                    self.rows(key, mine, theirs),
+                    [[name, "0 (0..0, 3)", "6 (6..7, 3)", "", worse]],
+                )
+                comparison = self.compare(key, slow, fast)
+                now = render.representative(slow)
+                self.assertTrue(
+                    render.metrics_html(now, comparison, series=True).endswith(
+                        '<p class="note text-muted-sm">Base and Series: the median'
+                        " of the runs (lowest..highest, number of runs).</p>"
+                    )
                 )
 
     def test_ratio_figure(self) -> None:
@@ -5323,7 +5368,7 @@ class RunTime(unittest.TestCase):
     def test_after_the_metrics(self) -> None:
         iops = [{"name": "iops", "value": 1, "unit": "", "better": "higher"}]
         series, base = (
-            render.parse_entry(took("pass", n, command="fio a.fio", metrics=iops))
+            render.parse_entry(took("pass", n, n, n, command="fio a.fio", metrics=iops))
             for n in (5, 3)
         )
         comparison = render.compare_entry(series, base)

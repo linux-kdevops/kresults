@@ -2038,12 +2038,23 @@ class Comparison:
     took: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
 
     @property
+    def sampled(self) -> bool:
+        """Whether took holds ENOUGH runs a side to judge by their ranges."""
+        return min(map(len, self.took)) >= ENOUGH
+
+    @property
     def medians(self) -> tuple[float, float] | None:
-        """The medians of took, the series' then the base's, where they differ."""
+        """The medians of took, the series' then the base's, where they lie apart."""
         ours, theirs = self.took
-        if not (ours and theirs) or median(ours) == median(theirs):
+        if not (ours and theirs):
             return None
-        return median(ours), median(theirs)
+        found = median(ours), median(theirs)
+        if self.sampled:
+            apart = above(theirs, ours) is not None
+        else:
+            gap = abs(found[0] - found[1])
+            apart = gap >= SECONDS_APART and gap * 100 >= PERCENT_APART * found[1]
+        return found if apart else None
 
     @property
     def kind(self) -> str:
@@ -5199,11 +5210,19 @@ def invocation_html(record: Record) -> str:
 
 # The samples a side needs before the site says its numbers moved.
 ENOUGH = 3
+# With fewer, how far apart two medians of run time must lie for a head to
+# give the base's, in seconds and in percent of the base's (designs/site.md).
+SECONDS_APART = 5
+PERCENT_APART = 20
 
 
 def figure(value: float) -> str:
     """A number of a metric: whole when it is, else to six digits."""
     return str(int(value)) if value.is_integer() else f"{value:.6g}"
+
+
+# What a cell of spread() holds, for the note under its table.
+SPREAD = "the median of the runs (lowest..highest, number of runs)"
 
 
 def spread(values: Sequence[float]) -> str:
@@ -5236,10 +5255,10 @@ def moved(base: Sequence[float], series: Sequence[float], *, higher: bool) -> st
 
 def pace(comparison: Comparison) -> str:
     """A badge, slower or faster, where run times lie apart by moved()'s rule."""
-    ours, theirs = comparison.took
-    if min(len(ours), len(theirs)) < ENOUGH or (up := above(theirs, ours)) is None:
+    if not comparison.sampled or (medians := comparison.medians) is None:
         return ""
-    return badge("warn", "slower") if up else badge("pass", "faster")
+    ours, theirs = medians
+    return badge("warn", "slower") if ours > theirs else badge("pass", "faster")
 
 
 def ratio_figure(value: float) -> str:
@@ -5272,7 +5291,7 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
 
     No verdict comes of them: a record's status says whether its benchmark
     ran, and the page's counts are of that. A series' run time is a row
-    where its head gives the base's.
+    where each side has ENOUGH runs and its head gives the base's.
     """
     samples: dict[str, list[Metric]] = {}
     for metric in entry.metrics:
@@ -5287,11 +5306,15 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
             rows.append(compared_row(label, base, own, higher=last.higher))
         else:
             rows.append([escape(label), spread(own)])
-    if series and comparison is not None and comparison.medians:
+    if series and comparison and comparison.sampled and comparison.medians:
         ours, theirs = comparison.took
         rows.append(compared_row("run time (s)", theirs, ours, higher=False))
-    head = ["Metric", "Base", "Series", "Series / base", ""]
-    return stats_table(head if series else ["Metric", "Samples"], rows) if rows else ""
+    if not rows:
+        return ""
+    sides = ["Base", "Series"] if series else ["Samples"]
+    head = ["Metric", *sides, "Series / base", ""] if series else ["Metric", *sides]
+    note = f"{' and '.join(sides)}: {SPREAD}."
+    return stats_table(head, rows) + f'<p class="note text-muted-sm">{note}</p>'
 
 
 def entry_html(
