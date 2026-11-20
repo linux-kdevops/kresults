@@ -243,6 +243,24 @@ public, a change raises the version (`format/CHANGES.md`).
   read as a pass. The group's record is for producers alone. A page and a
   report leave it out, since its tests' own records show what it holds,
   and set against the base's it would count every changed test twice.
+- An invocation keeps the kinds of warning its kernel log held, and a
+  series' run that regressed keeps the log itself. A whole log of each
+  test of each run would make the records as large as the consoles, and
+  a run that did not regress is read by no one. The kinds are what a
+  base's run must keep to tell a new warning from an old one, since its
+  log is not kept. They lie in the invocation, as `seconds` do: in the
+  entry they would make a run filed with its console and without it two
+  runs. A run regressed by the rules a page reads it by, against the
+  base's entry `stand_in()` in `format/record.py` picks, as the page
+  does: a pass gone to a fail, or a crash where the base did not fail, a
+  run time slower by `run_times()` and `apart()` there, which the page
+  uses too, or a kind of warning new to the base. A fail where the base
+  skipped is no regression: the base never ran the test there. A log is
+  kept of a run alone. A skip writes no marker, and two tests that start
+  in one second share the marker's date, so neither takes a log that may
+  be the other's. Judged once as the series is filed, nothing
+  needs both consoles at once, so the base and the series may run on two
+  machines or in two jobs.
 
 ## Open
 

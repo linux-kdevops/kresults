@@ -29,6 +29,7 @@ from record import (
     ARCHES,
     CONFIGS,
     JOIN,
+    KMSG,
     OBJECTS,
     UNTAGGED,
     VERSIONS,
@@ -72,6 +73,7 @@ class Entry(TypedDict):
     expected: NotRequired[bool]
     exit: int
     output: NotRequired[str]
+    invocations: list[dict[str, object]]
 
 
 class Record(TypedDict):
@@ -108,6 +110,9 @@ HASH = re.compile(r"(?:.+-\d+-g)?([0-9a-f]{12,})")
 HOME = re.compile(r"(?<![\w.~])(?:-\w+)?/(?:home|Users)/[^/\s]")
 # The fields of an entry each version after the first added, and the version.
 ADDED = {"shape": 2, "tests": 2}
+INVOKED = {"fingerprint": 2, "kmsg": 2}
+# How an invocation names its kernel log: by the SHA-256 of what it holds.
+DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 # The fields of the run of a whole blktests group, blktests/GROUP.json, and
 # of no other record.
 GROUP_FIELDS = frozenset({"shape", "tests"})
@@ -115,6 +120,8 @@ BLKTESTS = "blktests"
 GROUP_DEPTH = 2
 # A .config kept under its commit, by the SHA-256 of what it holds.
 KEPT = re.compile(r"([0-9a-f]{64})\.config")
+# A kernel log kept under its commit, by the SHA-256 of what it holds.
+LOGGED = re.compile(r"([0-9a-f]{64})\.log")
 # The longest name a directory takes, which a page's address makes of a
 # configuration (README.md).
 NAME_MAX = 255
@@ -223,8 +230,9 @@ class Place:
 
     @property
     def kept(self) -> bool:
-        """Whether it lies in a commit's config/ or objects/, which hold no record."""
-        return not self.series and self.below[:1] in ((CONFIGS,), (OBJECTS,))
+        """Whether it lies in a directory of a commit that holds no record."""
+        kept = ((CONFIGS,), (OBJECTS,), (KMSG,))
+        return not self.series and self.below[:1] in kept
 
     @property
     def directory(self) -> str:
@@ -406,6 +414,23 @@ def check_added(place: Place, record: Record) -> Iterator[str]:
         for name, version in ADDED.items():
             if record["schema"] < version and name in fields:
                 yield f"entry {number} has {name}, which version {version} added"
+        for name, version in INVOKED.items():
+            invoked = any(name in one for one in entry["invocations"])
+            if record["schema"] < version and invoked:
+                yield f"entry {number} has {name}, which version {version} added"
+
+
+def check_logs(file: Path, place: Place, record: Record) -> Iterator[str]:
+    """Yield each kernel log a record names that its commit does not keep.
+
+    A log is written before the record that names it.
+    """
+    commit = file.parents[len(place.below) - 1]
+    for number, entry in enumerate(record["entries"], 1):
+        for one in entry["invocations"]:
+            found = DIGEST.fullmatch(str(one.get("kmsg", "")))
+            if found and not (commit / KMSG / f"{found[1]}.log").is_file():
+                yield f"entry {number} names {KMSG}/{found[1]}.log, which is missing"
 
 
 def check_entries(place: Place, entries: list[Entry]) -> Iterator[str]:
@@ -481,10 +506,10 @@ def check_kept(file: Path, place: Place) -> Iterator[str]:
     it by.
     """
     match place.below:
-        case (directory, name) if directory == CONFIGS and (
-            kept := KEPT.fullmatch(name)
+        case (directory, name) if (directory == CONFIGS and KEPT.fullmatch(name)) or (
+            directory == KMSG and LOGGED.fullmatch(name)
         ):
-            if hashlib.sha256(file.read_bytes()).hexdigest() != kept[1]:
+            if hashlib.sha256(file.read_bytes()).hexdigest() != name.partition(".")[0]:
                 yield "is not named for the SHA-256 of what it holds"
         case (directory, name) if directory == OBJECTS and name.endswith(".json"):
             yield from check_json(file, place)
@@ -525,6 +550,8 @@ def check_json(file: Path, place: Place) -> Iterator[str]:
         yield f"{where}: {error.message}" if where else error.message
     if not errors:
         yield from CHECKS[kind](place, fields)
+    if not errors and kind == "record" and not place.series:
+        yield from check_logs(file, place, cast("Record", fields))
 
 
 def check_file(file: Path, place: Place | None) -> Iterator[str]:

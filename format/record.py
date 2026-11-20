@@ -31,9 +31,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 type Json = dict[str, Any]
@@ -119,6 +121,16 @@ JOIN = "+"
 # the SHA-256 of a .config: the .config, and what it compiles of the series.
 CONFIGS = "config"
 OBJECTS = "objects"
+# The directory under a commit that holds the kernel log of a run of its
+# series that regressed, named by its SHA-256.
+KMSG = "kmsg"
+# The samples of run time a side needs before a reader judges by their
+# ranges. With fewer, how far apart two medians must lie: SECONDS_APART
+# and PERCENT_APART of the base's, or SECONDS_ALONE (designs/site.md).
+ENOUGH = 3
+SECONDS_APART = 5
+PERCENT_APART = 20
+SECONDS_ALONE = 60
 # The machines an arch of two word sizes builds, which the .config's symbols
 # name as kbuild's UTS_MACHINE does (README.md). An arch not here builds one.
 MACHINES = {
@@ -177,6 +189,127 @@ def ran_of(entry: Mapping[str, object]) -> str:
     """Return what an entry ran, less all it reported and who ran it."""
     ran = {key: value for key, value in entry.items() if key not in REPORTED}
     return json.dumps(ran, sort_keys=True)
+
+
+def above(base: Sequence[float], series: Sequence[float]) -> bool | None:
+    """Return whether series' samples all lie above base's, or all below; else None."""
+    if min(series) > max(base):
+        return True
+    return False if max(series) < min(base) else None
+
+
+@dataclass(frozen=True, slots=True)
+class Timed:
+    """An entry as a comparison of run times reads it."""
+
+    # What it ran: its tools, its command, its environment and its job.
+    ran: Hashable
+    config: str | None
+    status: str
+    # Each invocation, the oldest first: when it started, its machine's type
+    # as label_of() gives it, and its seconds.
+    runs: tuple[tuple[str, str, int], ...]
+
+    @property
+    def started(self) -> str:
+        return max(started for started, _, _ in self.runs)
+
+
+# What of an invocation's machine names its type, in label_of()'s order.
+MACHINE = ("cpu", "cpus", "memory")
+
+
+def label_of(cpu: str, cpus: int, memory: int) -> str:
+    """Return a machine's type: the CPU, how many, and the memory to a GiB."""
+    return f"{cpu}, {cpus} CPUs, {round(memory / 2**30)} GiB"
+
+
+def timed_of(entry: Json) -> Timed:
+    """Return an entry of a record file as a comparison of run times reads it."""
+    tools = [(one["name"], one["version"], one["build"]) for one in entry["tools"]]
+    ran = (tuple(tools), entry["command"], tuple(sorted(entry["env"].items())))
+    invocations = sorted(entry["invocations"], key=lambda one: one["started"])
+    runs = tuple(
+        (one["started"], label_of(*map(one["machine"].get, MACHINE)), one["seconds"])
+        for one in invocations
+    )
+    return Timed((*ran, entry.get("job")), entry.get("config"), entry["status"], runs)
+
+
+def stand_in(now: Timed, base: Sequence[Timed]) -> Timed | None:
+    """Return the base's entry a series' is set against, or None for none.
+
+    It ran what the series' ran, under its .config first, then the latest.
+    """
+    same = [one for one in base if one.ran == now.ran]
+    if not same:
+        return None
+    return max(same, key=lambda one: (one.config == now.config, one.started))
+
+
+def unstable(entries: Iterable[Timed]) -> bool:
+    """Return whether one kernel's runs both passed and failed."""
+    statuses = {one.status for one in entries}
+    return {"pass", "fail"} <= statuses
+
+
+def run_times(
+    now: Timed, mine: Sequence[Timed], base: Sequence[Timed]
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Return the seconds of the runs of one verdict on one machine type, each side's.
+
+    Of the base's entries, the stand_in() is set against now, a series'
+    entry, and each side's entries that ran what those two ran under their
+    .config count: of mine, the series', and of base. The verdict is a pass
+    where a side both passed and failed, else the one now and the stand-in
+    share; the machine type is the one the series' latest such run had.
+    Both are empty where the stand-in ran under another .config than now,
+    or where either side has no such run (designs/site.md).
+    """
+    then = stand_in(now, base)
+    if then is None or (
+        None not in (now.config, then.config) and now.config != then.config
+    ):
+        return (), ()
+    ours = [one for one in mine if (one.ran, one.config) == (now.ran, now.config)]
+    theirs = [one for one in base if (one.ran, one.config) == (then.ran, then.config)]
+    if unstable(ours) or unstable(theirs):
+        verdict = "pass"
+    elif now.status == then.status:
+        verdict = now.status
+    else:
+        return (), ()
+    runs = [
+        [run for one in side if one.status == verdict for run in one.runs]
+        for side in (ours, theirs)
+    ]
+    if not runs[0]:
+        return (), ()
+    # Of runs that started together, the last.
+    machine = max(reversed(runs[0]), key=lambda run: run[0])[1]
+    series, against = (
+        tuple(seconds for _, label, seconds in side if label == machine)
+        for side in runs
+    )
+    return (series, against) if against else ((), ())
+
+
+def apart(ours: Sequence[float], theirs: Sequence[float]) -> tuple[float, float] | None:
+    """Return the medians of two sides' run times where they lie apart, else None.
+
+    Ours, the series', comes first. With ENOUGH samples a side, their ranges
+    must not meet; with fewer, their medians must lie far enough apart.
+    """
+    if not (ours and theirs):
+        return None
+    found = median(ours), median(theirs)
+    if min(len(ours), len(theirs)) >= ENOUGH:
+        lie = above(theirs, ours) is not None
+    else:
+        gap = abs(found[0] - found[1])
+        share = gap * 100 >= PERCENT_APART * found[1]
+        lie = gap >= SECONDS_ALONE or (gap >= SECONDS_APART and share)
+    return found if lie else None
 
 
 def run(*command: str) -> str:

@@ -10,8 +10,11 @@ removed, and what a reader of the version before must do.
 ## 2
 
 Added: an entry's `shape`, the machine under test as its producer hashes
-what makes it, and `tests`, how many tests a run of a group filed; and
-`blktests/GROUP.json`, the record of a blktests group's whole run.
+what makes it, and `tests`, how many tests a run of a group filed;
+`blktests/GROUP.json`, the record of a blktests group's whole run; an
+invocation's `fingerprint`, the kinds of warning its kernel log held, and
+`kmsg`, the kernel log of a series' run that regressed, kept as
+`kmsg/HEX.log` under its commit.
 
 A file of version 1 holds none of these, and is a file of version 2 as it
 stands: a reader of version 2 reads both. A reader of version 1 refuses a

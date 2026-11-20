@@ -35,7 +35,7 @@ import render
 import series
 import test_validate
 import validate
-from record import release_of
+from record import PERCENT_APART, SECONDS_ALONE, SECONDS_APART, release_of
 from render import Change
 
 FIXTURES = Path(__file__).resolve().parent
@@ -64,6 +64,8 @@ INVOKED = frozenset(
         "machine",
         "resources",
         "metrics",
+        "fingerprint",
+        "kmsg",
     }
 )
 SUBJECT = frozenset({"file", "test", "range", "commit"})
@@ -5306,6 +5308,65 @@ def contrast(one: str, other: str) -> float:
     return (light + 0.05) / (dark + 0.05)
 
 
+class KernelLog(unittest.TestCase):
+    """A series' run that regressed shows its kernel log, and what is new in it."""
+
+    KEY = "blktests/nodev_tr_rdma/nvme/060"
+    LOG = "[   12.000000] WARNING: CPU: 1 PID: 4 at block/blk-mq.c:10\n"
+    DIGEST = f"sha256:{hashlib.sha256(LOG.encode()).hexdigest()}"
+
+    def page(self, base_kinds: list[str] | None, *, kept: bool = True) -> render.Page:
+        """A series' page whose base's run kept base_kinds, or none for None."""
+        fields = TIMED[self.KEY]
+        kinds = ["WARNING: CPU: # PID: # at block/blk-mq.c:#", "seen"]
+        mine = ran(took("pass", 10, fingerprint=kinds, kmsg=self.DIGEST, **fields))
+        theirs = ran(
+            took("pass", 10, **fields)
+            if base_kinds is None
+            else took("pass", 10, fingerprint=base_kinds, **fields)
+        )
+        logs = {self.DIGEST: self.LOG} if kept else {}
+        series, base = (
+            dataclasses.replace(
+                tree({self.KEY: render.representative(runs)}, commit),
+                runs={self.KEY: runs},
+                kmsg=logs if commit == "c" else {},
+            )
+            for runs, commit in ((mine, "c"), (theirs, "base"))
+        )
+        return render.Page(series, None, base, {})
+
+    def test_shown_with_the_kinds_the_base_lacks(self) -> None:
+        shown = render.kmsg_html(self.page(["seen"]), self.KEY)
+        new = re.findall(r"<li>(.*?)</li>", shown)
+        self.assertEqual(
+            new, [render.mono("WARNING: CPU: # PID: # at block/blk-mq.c:#")]
+        )
+        self.assertIn(f"<pre>{render.escape(self.LOG)}</pre>", shown)
+        self.assertIn("Kernel log of the run started 2026-11-01T00:00:00Z", shown)
+        # A base that read no kernel log says no kind is new.
+        shown = render.kmsg_html(self.page(None), self.KEY)
+        self.assertEqual(re.findall(r"<li>(.*?)</li>", shown), [])
+
+    def test_none_without_a_kept_log(self) -> None:
+        self.assertEqual(
+            render.kmsg_html(self.page(["seen"], kept=False), self.KEY), ""
+        )
+
+    def test_read_from_the_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as top:
+            directory = Path(top)
+            name = self.DIGEST.removeprefix("sha256:")
+            (directory / "kmsg").mkdir()
+            (directory / "kmsg" / f"{name}.log").write_text(self.LOG)
+            runs = ran(took("fail", 10, kmsg=self.DIGEST, **TIMED[self.KEY]))
+            self.assertEqual(
+                render.kmsg_of(directory, {self.KEY: runs}), {self.DIGEST: self.LOG}
+            )
+            (directory / "kmsg" / f"{name}.log").unlink()
+            self.assertEqual(render.kmsg_of(directory, {self.KEY: runs}), {})
+
+
 class RunTime(unittest.TestCase):
     """A series' run time beside its base's, whatever tool ran."""
 
@@ -5408,7 +5469,7 @@ class RunTime(unittest.TestCase):
 
     def test_medians_with_fewer_runs(self) -> None:
         self.assertEqual(
-            (render.SECONDS_APART, render.PERCENT_APART, render.SECONDS_ALONE),
+            (SECONDS_APART, PERCENT_APART, SECONDS_ALONE),
             (5, 20, 60),
         )
         for key, fields in TIMED.items():

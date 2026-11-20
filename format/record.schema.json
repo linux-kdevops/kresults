@@ -428,6 +428,20 @@
             "$ref": "#/definitions/metric"
           }
         },
+        "fingerprint": {
+          "description": "The kinds of warning the kernel log of the run held, each a line that warns less its time stamp and its numbers, sorted; absent where no kernel log was read",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "kmsg": {
+          "description": "sha256: and the SHA-256 of the kernel log of a run of a series that regressed against its base, kept as kmsg/HEX.log in the commit's directory; absent for any other run",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
         "machine": {
           "description": "The machine the command ran on; never its name",
           "type": "object",

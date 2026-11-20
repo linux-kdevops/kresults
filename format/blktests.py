@@ -47,7 +47,11 @@ Its device is the one check printed as it started the test. A test marked
 and stopped without a crash leaves no record. Print crashed=TEST for each
 test the console shows the machine crashed in that is filed, now or by a
 filing before the run resumed, and crashed_unfiled=TEST for one whose
-device nothing kept.
+device nothing kept. Each invocation of a test that ran, and whose marker
+the console holds, keeps the kinds of warning it printed, as fingerprint.
+A run of a series' commit, which its series.json says lies on a base,
+that regressed against the base's record of the test keeps its lines as
+kmsg/HEX.log under the commit (README.md, "Invocations").
 
 --shape names the machine under test, by the SHA-256 of what makes it, in
 hexadecimal. With it, each group whose GROUP.done the results hold, which
@@ -72,6 +76,7 @@ import dataclasses
 import json
 import re
 import sys
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -79,10 +84,12 @@ from pathlib import Path
 
 from record import (
     DIRTY,
+    KMSG,
     Json,
     add_build,
     add_producer,
     add_tree,
+    apart,
     built,
     commit_under,
     configuration_of,
@@ -101,6 +108,9 @@ from record import (
     printed_in,
     qemu_of,
     recorded,
+    run_times,
+    stand_in,
+    timed_of,
     touch,
     whole,
     write,
@@ -169,6 +179,20 @@ BELOW = 200
 # exits, and never when the guest stops first.
 DONE = ".done"
 SHAPE = re.compile(r"[0-9a-f]{64}")
+# A line of the kernel's that warns: a crash or a hang, a WARNING, an error.
+# The kernel stamps its lines with its time, and a line of systemd or of a
+# program on the console has no stamp.
+WARNS = re.compile(
+    "^" + SINCE.pattern + r" .*(?:" + CRASH.pattern + r"|WARNING:|(?i:\berror\b))"
+)
+# What a kind of warning loses: every number, whole or in hexadecimal, as an
+# address, a CPU, a PID or a sector; and runs of blanks.
+NUMBER = re.compile(r"0x[0-9a-fA-F]+|\b[0-9a-fA-F]*[0-9][0-9a-fA-F]*\b|\d+")
+WHITE = re.compile(r"\s+")
+# How long a kind is kept, and how many an entry keeps, as a reader compares
+# them and a page lists those that are new.
+KIND_MAX = 200
+KINDS_MAX = 64
 # A line of a list of expected skips is DEVICE TEST REASON, its test
 # group/NNN or a group check did not run.
 FIELDS = 3
@@ -182,6 +206,8 @@ type Devices = dict[tuple[str, str], tuple[str, ...]]
 # A test or a group that did not run, by the directory of its results and
 # its name, as a list of expected skips names it.
 type Skip = tuple[str, str]
+# A record's path, its subject and an entry, as a run of a test files it.
+type Run = tuple[Path, Json, Json]
 # The directory and the devices of each test check started and did not end,
 # by its name.
 type Running = dict[str, tuple[str, tuple[str, ...]]]
@@ -216,15 +242,42 @@ class Filing:
 
 
 @dataclass(frozen=True, slots=True)
-class Crash:
-    """A test the machine under test crashed or hung in, from its console."""
+class Log:
+    """What the console printed of a test, from its marker to the next one."""
 
     test: str
     # When blktests marked the test as started, as its result's date.
     date: str
     seconds: int
-    # The console from the marker, less its prefix.
+    # The lines, less the prefix the marker's line holds.
     printed: tuple[str, ...]
+    # Where the first sign of a crash or a hang lies in them, or None.
+    crashed: int | None
+
+    @property
+    def started(self) -> str:
+        return started_of(Path(self.test), self.date)
+
+    @property
+    def excerpt(self) -> tuple[str, ...]:
+        """The lines a crash keeps as its output: around its first sign."""
+        first = self.crashed or 0
+        return (self.printed[0], *self.printed[max(1, first - ABOVE) : first + BELOW])
+
+
+@dataclass(frozen=True, slots=True)
+class Read:
+    """What a run's results say, all read before a record is written."""
+
+    found: list[Result]
+    skips: dict[Skip, list[str]]
+    devices: Devices
+    # The machine's device links, by their last names.
+    links: dict[str, str]
+    # The crashes of a test that nothing says check was running.
+    lost: list[Log]
+    # The console's log of each test, by its name and when it started.
+    logs: dict[tuple[str, str], Log]
 
 
 def results_in(results: Path) -> list[Result]:
@@ -277,8 +330,8 @@ def running_of(results: Path) -> Running:
     return {test: (directory, on) for (directory, test), on in running.items()}
 
 
-def crashes_in(console: Path) -> list[Crash]:
-    """Return each test after whose marker a console shows a crash or a hang.
+def logs_in(console: Path) -> list[Log]:
+    """Return what a console printed of each test blktests marked.
 
     What a test printed ends at the next marker or the next boot. A prefix
     the marker's line holds before the kernel's text, as a journal's, is cut
@@ -286,42 +339,53 @@ def crashes_in(console: Path) -> list[Crash]:
     """
     need(console.is_file(), f"{console} does not exist")
     text = console.read_text("utf-8", errors="replace").replace("\r", "")
-    crashes: list[Crash] = []
+    logs: list[Log] = []
     marked: re.Match[str] | None = None
     lines: list[str] = []
     for line in [*text.splitlines(), "Linux version 0"]:
         if not (found := MARKER.search(line)) and not BOOT.search(line):
             lines.append(line)
             continue
-        if marked and (crash := crash_of(marked, lines)):
-            crashes.append(crash)
+        if marked:
+            logs.append(log_of(marked, lines))
         marked, lines = found, [line] if found else []
-    return crashes
+    return logs
 
 
-def crash_of(marked: re.Match[str], lines: Sequence[str]) -> Crash | None:
-    """Return the crash a marker's lines show, or None where they show none."""
-    first = next((at for at, line in enumerate(lines) if CRASH.search(line)), None)
-    if first is None:
-        return None
+def log_of(marked: re.Match[str], lines: Sequence[str]) -> Log:
+    """Return what a console printed of the test a marker names."""
     prefix = marked.string[: marked.start()]
     if stamp := list(SINCE.finditer(prefix)):
         prefix = prefix[: stamp[-1].start()]
     # The prefix's numbers, as a time and a process, change from line to line.
     escaped = re.sub(r"\d+", r"\\d+", re.escape(prefix))
     shape = re.compile(re.sub(r"(?:\\? )+", " +", escaped))
-    kept = [lines[0], *lines[max(1, first - ABOVE) : first + BELOW]]
     printed = [
-        line[cut.end() :] if (cut := shape.match(line)) else line for line in kept
+        line[cut.end() :] if (cut := shape.match(line)) else line for line in lines
     ]
-    stamps = [float(found[1]) for line in lines if (found := SINCE.search(line))]
+    first = next((at for at, line in enumerate(printed) if CRASH.search(line)), None)
+    stamps = [float(found[1]) for line in printed if (found := SINCE.search(line))]
     seconds = round(stamps[-1] - stamps[0]) if stamps else 0
-    return Crash(marked[1], marked[2], seconds, tuple(printed))
+    return Log(marked[1], marked[2], seconds, tuple(printed), first)
+
+
+def fingerprint_of(printed: Iterable[str]) -> list[str]:
+    """Return the kinds of warning a kernel log holds, each once, in order.
+
+    A kind is a line that warns, less what changes from one run to the
+    next: its time stamp and every number, as an address, a CPU or a PID.
+    """
+    kinds = {
+        WHITE.sub(" ", NUMBER.sub("#", SINCE.sub("", line))).strip()[:KIND_MAX]
+        for line in printed
+        if WARNS.search(line)
+    }
+    return sorted(kinds)[:KINDS_MAX]
 
 
 def crashed_in(
-    console: Path, results: Path, found: Iterable[Result]
-) -> tuple[list[Result], Devices, list[Crash]]:
+    logs: Iterable[Log], results: Path, found: Iterable[Result]
+) -> tuple[list[Result], Devices, list[Log]]:
     """Return each test a console shows the machine crashed in, as a result.
 
     Then the devices of each, and the crashes of a test that nothing says
@@ -338,19 +402,21 @@ def crashed_in(
     running = running_of(results)
     crashed: list[Result] = []
     devices: Devices = {}
-    lost: list[Crash] = []
-    for crash in crashes_in(console):
-        if crash.test not in running:
+    lost: list[Log] = []
+    for log in logs:
+        if log.crashed is None:
+            continue
+        if log.test not in running:
             # A hang the kernel reported and the test outlived: it ended.
-            if (crash.test, crash.date) not in {key[1:] for key in ended}:
-                lost.append(crash)
+            if (log.test, log.date) not in {key[1:] for key in ended}:
+                lost.append(log)
             continue
-        directory, on = running[crash.test]
-        if (directory, crash.test, crash.date) in ended:
+        directory, on = running[log.test]
+        if (directory, log.test, log.date) in ended:
             continue
-        fields = {"status": "fail", "date": crash.date, "runtime": f"{crash.seconds}s"}
-        crashed.append(Result(console, directory, crash.test, fields, crash.printed))
-        devices[directory, crash.test] = on
+        fields = {"status": "fail", "date": log.date, "runtime": f"{log.seconds}s"}
+        crashed.append(Result(results, directory, log.test, fields, log.excerpt))
+        devices[directory, log.test] = on
     return crashed, devices, lost
 
 
@@ -564,17 +630,16 @@ def ran_of(args: argparse.Namespace, settings: bytes, lab: str) -> tuple[Json, J
     return ran, made_by(args, lab)
 
 
-def filed_before(directory: Path, crash: Crash) -> bool:
+def filed_before(directory: Path, crash: Log) -> bool:
     """Return whether a commit's records hold a crash as a fail already.
 
     A run resumed after the crash printed its tests anew, and no line of
     them names the test that crashed: the filing before the resume did.
     """
-    started = started_of(Path(crash.test), crash.date)
     for file in (directory / "blktests").glob(f"*/{crash.test}.json"):
         record: Json = json.loads(file.read_bytes())
         if any(
-            invocation["started"] == started
+            invocation["started"] == crash.started
             for entry in record["entries"]
             if entry["status"] == "fail"
             for invocation in entry["invocations"]
@@ -583,23 +648,62 @@ def filed_before(directory: Path, crash: Crash) -> bool:
     return False
 
 
-def found_in(
-    results: Path, console: Path | None
-) -> tuple[list[Result], Reasons, Devices, list[Crash]]:
-    """Return the results of a run, with the crashes its console shows.
-
-    Then why each did not run, the devices of each, and the crashes of a
-    test no output says check was running.
-    """
+def found_in(results: Path, console: Path | None) -> Read:
+    """Return what a run's results say, with what its console printed."""
     reasons, devices = printed_of(results)
     found = results_in(results) + groups_in(reasons)
-    lost: list[Crash] = []
-    if console:
-        crashed, more, lost = crashed_in(console, results, found)
-        found += crashed
-        devices |= more
+    logs = logs_in(console) if console else []
+    crashed, more, lost = crashed_in(logs, results, found)
+    found += crashed
+    devices |= more
     need(found or lost, f"{results} holds no result")
-    return found, reasons, devices, lost
+    links = links_of(results / "machine" / "devices")
+    by_start = {(log.test, log.started): log for log in logs}
+    return Read(found, skips_of(found, reasons), devices, links, lost, by_start)
+
+
+def runs_of(
+    filing: Filing, read: Read, expected: frozenset[Skip] | None, top: str
+) -> tuple[list[Run], int, int]:
+    """Return the runs of the results, then how many name no device or were cut.
+
+    Every result is read before a record is written: one that cannot be
+    read leaves none.
+    """
+    runs: list[Run] = []
+    unnamed = cut = 0
+    shared = Counter(
+        (result.test, started_of(result.file, result.fields["date"]))
+        for result in read.found
+        if result.fields.get("status") in RAN and "date" in result.fields
+    )
+    for result in read.found:
+        skip = (result.directory, result.test)
+        # check writes the fields in any order.
+        if not result.fields.keys() >= {"status", "date"}:
+            cut += 1
+            continue
+        if result.fields.get("status") == "not run" and skip not in read.skips:
+            continue
+        # A device cut from the directory would be a guess: a link's name
+        # holds a _, as a condition's does.
+        if (on := devices_of(result, read.devices)) is None:
+            unnamed += 1
+            continue
+        reason = read.skips.get(skip, [])
+        known = None if expected is None else skip in expected
+        entry = entry_of(result, filing.ran, top, reason, expected=known)
+        entry["env"] = env_of(on, read.links)
+        started = entry["invocations"][0]
+        entry["invocations"] = [{**filing.who, **started, **filing.where}]
+        key = (result.test, started["started"])
+        # A skip writes no marker, and two runs that started together share one.
+        ran = result.fields["status"] in RAN
+        if ran and shared[key] == 1 and (log := read.logs.get(key)):
+            entry["invocations"][0]["fingerprint"] = fingerprint_of(log.printed)
+        filed = filing.directory / "blktests" / result.directory / f"{result.test}.json"
+        runs.append((filed, {**filing.subject, "test": result.test}, entry))
+    return runs, unnamed, cut
 
 
 def given(config: Path, results: Path) -> None:
@@ -614,52 +718,28 @@ def file_results(args: argparse.Namespace) -> None:
     """File each result under --results, or raise why they leave no record."""
     results: Path = args.results
     config: Path = args.config
-    facts = results / "machine"
     lab, top, commit = filed_from()
     given(config, results)
     expected = expected_in(args.expected) if args.expected else None
     settings = config.read_bytes()
     subject, name = placed(None, commit, args.project)
-    directory = commit_under(args.records / args.project, name)
+    project = args.records / args.project
+    directory = commit_under(project, name)
     ran, who = ran_of(args, settings, lab)
-    where = {"machine": machine_of(facts)}
-    links = links_of(facts / "devices")
-    found, reasons, devices, missing = found_in(results, args.console)
-    crashed = crashes_of(directory, found, missing)
+    where = {"machine": machine_of(results / "machine")}
+    filing = Filing(directory, subject, ran, who, where)
+    read = found_in(results, args.console)
+    crashed = crashes_of(directory, read.found, read.lost)
+    runs, unnamed, cut = runs_of(filing, read, expected, top)
     lost = sum(fact.startswith(UNFILED) for fact in crashed)
-    skips = skips_of(found, reasons)
-    # Every result is read before a record is written: one that cannot be
-    # read leaves none.
-    runs: list[tuple[Path, Json, Json]] = []
-    unnamed = cut = 0
-    for result in found:
-        skip = (result.directory, result.test)
-        # check writes the fields in any order.
-        if not result.fields.keys() >= {"status", "date"}:
-            cut += 1
-            continue
-        if result.fields.get("status") == "not run" and skip not in skips:
-            continue
-        # A device cut from the directory would be a guess: a link's name
-        # holds a _, as a condition's does.
-        if (on := devices_of(result, devices)) is None:
-            unnamed += 1
-            continue
-        reason = skips.get(skip, [])
-        known = None if expected is None else skip in expected
-        entry = entry_of(result, ran, top, reason, expected=known)
-        entry["env"] = env_of(on, links)
-        entry["invocations"] = [{**who, **entry["invocations"][0], **where}]
-        filed = directory / "blktests" / result.directory / f"{result.test}.json"
-        runs.append((filed, {**subject, "test": result.test}, entry))
     new = [one for one in runs if not recorded(*one)]
     if new:
         keep_config(directory, settings)
+    keep_logs(filing, base_under(project, directory), new, read.logs, top)
     for filed, tested, entry in new:
         write(filed, merged(filed, tested, entry))
-    filing = Filing(directory, subject, ran, who, where)
-    grouped = file_groups(filing, results, found, args.shape)
-    unknown = len(found) - len(runs) - unnamed - cut
+    grouped = file_groups(filing, results, read.found, args.shape)
+    unknown = len(read.found) - len(runs) - unnamed - cut
     left = {
         "did not run, and nothing kept their reason": unknown,
         "ran on a device, and nothing kept its name": unnamed,
@@ -667,17 +747,103 @@ def file_results(args: argparse.Namespace) -> None:
         "crashed the machine, and nothing kept where they ran": lost,
         "are recorded already": len(runs) - len(new),
     }
-    say_left(left, len(found) + lost)
+    say_left(left, len(read.found) + lost)
     if new or grouped:
         write_base(directory, subject["commit"], name)
         touch(args.records)
     sys.stdout.writelines(crashed)
     if expected is not None:
-        sys.stdout.write(listed(skips, skips.keys() - expected))
+        sys.stdout.write(listed(read.skips, read.skips.keys() - expected))
+
+
+def base_under(project: Path, directory: Path) -> Path | None:
+    """Return the directory of the base of a series' commit, or None for a base.
+
+    A commit's series.json names its base, and lists the commits of its
+    series; a base's lists none.
+    """
+    file = directory / "series.json"
+    if not file.is_file():
+        return None
+    series: Json = json.loads(file.read_bytes())
+    if not series.get("commits") or not series.get("base_name"):
+        return None
+    return commit_under(project, series["base_name"])
+
+
+def regressed(entry: Json, mine: Sequence[Json], base: Sequence[Json]) -> bool:
+    """Return whether a run of a series is worse than its base's runs.
+
+    entry holds the run alone, mine the series' other entries of its test,
+    and base the base's. They are set against each other as a page sets
+    them (record.run_times()): the base's entry that ran what the run ran,
+    under its .config first, stands in for the base. The run is worse when
+    it failed where that entry passed, when it crashed the machine where
+    that entry did not fail, when the series' runs of its verdict are
+    slower than the base's by the page's rule (apart()), or when it warned
+    of a kind no run the base's entry stands for warned of. Without such
+    runs that kept their kernel log, no kind is new.
+    """
+    now = timed_of(entry)
+    based = list(map(timed_of, base))
+    then = stand_in(now, based)
+    if then is None:
+        return False
+    # A crash's output starts at its marker.
+    crashed = bool(MARKER.search(entry.get("output", "").partition("\n")[0]))
+    worse = then.status == "pass" or (crashed and then.status != "fail")
+    if entry["status"] == "fail" and worse:
+        return True
+    took = run_times(now, [now, *map(timed_of, mine)], based)
+    if (medians := apart(*took)) and medians[0] > medians[1]:
+        return True
+    kinds = [
+        invocation["fingerprint"]
+        for one, timed in zip(base, based, strict=True)
+        if (timed.ran, timed.config) == (then.ran, then.config)
+        for invocation in one["invocations"]
+        if "fingerprint" in invocation
+    ]
+    seen = {kind for found in kinds for kind in found}
+    warned = entry["invocations"][0]["fingerprint"]
+    return bool(kinds) and bool(set(warned) - seen)
+
+
+def keep_logs(
+    filing: Filing,
+    base: Path | None,
+    runs: Iterable[Run],
+    logs: Mapping[tuple[str, str], Log],
+    top: str,
+) -> None:
+    """Keep the kernel log of each run of a series that regressed, and name it.
+
+    A run with no log of its own, as a skip, is judged by none. The base's
+    record of the same test on the same device holds the runs it is set
+    against. The log is kept as kmsg/HEX.log under the commit, HEX its
+    SHA-256, and only there: a run's log is large, and only a regression's
+    is read.
+    """
+    if base is None:
+        return
+    for filed, tested, entry in runs:
+        invocation = entry["invocations"][0]
+        against = base / filed.relative_to(filing.directory)
+        if "fingerprint" not in invocation or not against.is_file():
+            continue
+        log = logs[tested["test"], invocation["started"]]
+        theirs: Json = json.loads(against.read_bytes())
+        mine: Json = json.loads(filed.read_bytes()) if filed.is_file() else {}
+        if regressed(entry, mine.get("entries", []), theirs["entries"]):
+            text = output_of(log.printed, top).encode()
+            digest = digest_of(text)
+            name = f"{digest.removeprefix('sha256:')}.log"
+            write(filing.directory / KMSG / name, text, "kmsg")
+            invocation["kmsg"] = digest
 
 
 def crashes_of(
-    directory: Path, found: Iterable[Result], missing: Iterable[Crash]
+    directory: Path, found: Iterable[Result], missing: Iterable[Log]
 ) -> list[str]:
     """Return a fact line for each test the console shows the machine crashed in.
 

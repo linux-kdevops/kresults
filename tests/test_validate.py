@@ -456,6 +456,42 @@ class Validate(unittest.TestCase):
             files, test, "entry 1 has shape, tests, of a blktests group alone"
         )
 
+    def test_a_run_names_the_kernel_log_its_commit_keeps(self) -> None:
+        log = "[    1.000000] WARNING: at block/blk-core.c:1\n"
+        digest = hashlib.sha256(log.encode()).hexdigest()
+        path = f"{COMMIT}/blktests/nvme0n1/block/003.json"
+        ran = built(TINY, entry("check block/003", config=CONFIG))
+        ran["invocations"][0] |= {
+            "fingerprint": ["WARNING: at #"],
+            "kmsg": f"sha256:{digest}",
+        }
+        files = good()
+        files[path] = record({"commit": TIP, "test": "block/003"}, ran) | {"schema": 2}
+        missing = f"entry 1 names kmsg/{digest}.log, which is missing"
+        self.assert_problem(files, path, missing)
+        files[f"{COMMIT}/kmsg/{digest}.log"] = log
+        self.assertEqual(problems(files), [])
+        at(files, path)["schema"] = 1
+        found = [problem for _, problem in problems(files)]
+        added = "which version 2 added"
+        self.assertEqual(
+            found, [f"entry 1 has fingerprint, {added}", f"entry 1 has kmsg, {added}"]
+        )
+
+    def test_kernel_log_named_for_its_hash(self) -> None:
+        log = "[    1.000000] WARNING: at block/blk-core.c:1\n"
+        files = good()
+        files[f"{COMMIT}/kmsg/{hashlib.sha256(log.encode()).hexdigest()}.log"] = log
+        self.assertEqual(problems(files), [])
+        path = f"{COMMIT}/kmsg/{HEX}.log"
+        files[path] = log
+        problem = "is not named for the SHA-256 of what it holds"
+        self.assert_problem(files, path, problem)
+        del files[path]
+        path = f"{COMMIT}/kmsg/{HEX}.txt"
+        files[path] = log
+        self.assert_problem(files, path, "is not a file the format names")
+
     def test_objects_commit(self) -> None:
         files = good()
         at(files, OBJECTS)["commit"] = BASE

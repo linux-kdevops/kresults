@@ -265,6 +265,33 @@ out:
   controller is delegated to the user's service manager;
 - `tasks`: the `peak` number of processes and threads.
 
+An invocation of a test whose kernel log the producer read, as blktests'
+from the console of the machine under test, carries `fingerprint`: the
+kinds of warning the log held, from the test's start to the next test's,
+sorted. A kind is a line of the kernel's, which stamps its time, that
+warns, as a crash, a hang, a `WARNING:` or an error does, less its time
+stamp and every number, so that two runs that warn alike have one kind:
+`WARNING: CPU: # PID: # at block/blk-core.c:# f+#/#`. An empty list is a
+log that warned of nothing, and an invocation without one had no log of
+its own read: a skip writes no mark in the log, and two runs that
+started in the same second share one. Like `seconds`, it takes no part in
+whether two runs are equal: a run filed with its log and without it is
+one entry.
+
+An invocation of a series' test that regressed against its base also
+carries `kmsg`, `sha256:` and the SHA-256 of that kernel log, which the
+commit keeps as `kmsg/HEX.log`. The run is set against the entry of the
+base's record of the same test that a page sets the series' entry
+against: one that ran the same tools, command and environment, under the
+same `.config` first. It regressed when it failed where that entry
+passed, when it crashed the machine where that entry did not fail, when
+the series' runs of its verdict are slower than that entry's by the rule
+a page shows a run time slower by, on the same type of machine, or when
+it warned of a kind that no run of that entry with a `fingerprint` did.
+No other run keeps its log: a whole log is large, and only a
+regression's is read. The base's records are filed before the series',
+to be set against.
+
 An invocation of a benchmark may carry `metrics`, the numbers that run
 measured, each with:
 
@@ -311,6 +338,7 @@ linux/                                   the project
 │           ├── series.json              how it came, and its base
 │           ├── config/HEX.config        each .config an entry names
 │           ├── objects/HEX.json         what a .config compiles
+│           ├── kmsg/HEX.log             the kernel log of a regression
 │           ├── checkpatch.pl.json       a tool that reads no build
 │           ├── make/
 │           │   ├── htmldocs/filesystems.json
@@ -404,6 +432,8 @@ qemu/                                    another project
   SHA-256 of the `.config`, as an entry's `config` names it. Two builds
   of one `.config`, under two configurations, share both files. No
   tool's directory under a commit is named `config` or `objects`.
+  `kmsg/HEX.log` is the kernel log an invocation names as `kmsg`, HEX
+  its SHA-256, and no tool's directory is named `kmsg` either.
 - An entry of QEMU names no build: configure run with another
   `--target-list` is another entry of `configure.json`.
 - Under a commit or a series, a record is named for the tool

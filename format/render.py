@@ -54,12 +54,19 @@ from record import (
     COMPILERS,
     CONFIGS,
     DIRTY,
+    ENOUGH,
     JOIN,
+    KMSG,
     OBJECTS,
     VERSIONS,
     YEAR,
+    Timed,
+    above,
+    apart,
     is_message,
+    label_of,
     names_of,
+    run_times,
     unmoved,
 )
 
@@ -639,7 +646,7 @@ class Host:
     @property
     def label(self) -> str:
         """Its machine type: the CPU, how many, and the memory to a GiB."""
-        return f"{self.cpu}, {self.cpus} CPUs, {round(self.memory / 2**30)} GiB"
+        return label_of(self.cpu, self.cpus, self.memory)
 
 
 @dataclass(frozen=True, slots=True)
@@ -779,6 +786,11 @@ class Invocation:
     # What the run took, as its resources give it, in the schema's order.
     resources: tuple[Figure, ...] = ()
     metrics: tuple[Metric, ...] = ()
+    # The kinds of warning its kernel log held, or None where none was read.
+    fingerprint: tuple[str, ...] | None = None
+    # "sha256:" and the hash of its kernel log, kept for a run of a series
+    # that regressed, or None.
+    kmsg: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -984,6 +996,8 @@ class Tree:
     runs: Mapping[str, tuple[Record, ...]] = dataclasses.field(
         default_factory=dict[str, tuple[Record, ...]]
     )
+    # The kernel logs its commit keeps, by the hash a run names one by.
+    kmsg: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
 
     @property
     def key(self) -> Key:
@@ -1213,6 +1227,10 @@ def parse_invocation(data: object) -> Invocation:
             if "metrics" in fields
             else ()
         ),
+        fingerprint=(
+            strings(fields, "fingerprint") if "fingerprint" in fields else None
+        ),
+        kmsg=optional(fields, "kmsg", str, "a string"),
     )
 
 
@@ -1560,7 +1578,7 @@ def commit_files(commit: Path) -> list[Path]:
     Nor the run of a whole blktests group: a producer reads it to reuse a
     base, and its tests' own records show what it holds (designs/format.md).
     """
-    kept = (CONFIGS, OBJECTS)
+    kept = (CONFIGS, OBJECTS, KMSG)
     return [
         file
         for file in json_files(commit)
@@ -1660,6 +1678,8 @@ def load_tree(
             except RecordError as error:
                 where = objects.relative_to(records).as_posix()
                 entries[OBJECTS] = Unreadable(where, str(error))
+    logs = kmsg_of(directory, runs)
+    files += [f"{KMSG}/{digest.removeprefix('sha256:')}.log" for digest in logs]
     tree = Tree(
         project,
         commit,
@@ -1671,8 +1691,22 @@ def load_tree(
         cover=came.cover,
         b4_log=came.b4_log,
         runs=runs,
+        kmsg=logs,
     )
     return tree, files
+
+
+def kmsg_of(directory: Path, runs: Mapping[str, Sequence[Record]]) -> dict[str, str]:
+    """The kernel logs a commit keeps of the runs given, by the hash each names."""
+    logs: dict[str, str] = {}
+    for one in runs.values():
+        for invocation in (i for entry in one for i in entry.invocations):
+            if not (found := DIGEST.fullmatch(invocation.kmsg or "")):
+                continue
+            file = inside(directory, f"{KMSG}/{found[1]}.log")
+            if file is not None and (text := read_config(file)) is not None:
+                logs[invocation.kmsg or ""] = text.decode(errors="replace")
+    return logs
 
 
 def last_of(
@@ -2086,17 +2120,7 @@ class Comparison:
     @property
     def medians(self) -> tuple[float, float] | None:
         """The medians of took, the series' then the base's, where they lie apart."""
-        ours, theirs = self.took
-        if not (ours and theirs):
-            return None
-        found = median(ours), median(theirs)
-        if self.sampled:
-            apart = above(theirs, ours) is not None
-        else:
-            gap = abs(found[0] - found[1])
-            share = gap * 100 >= PERCENT_APART * found[1]
-            apart = gap >= SECONDS_ALONE or (gap >= SECONDS_APART and share)
-        return found if apart else None
+        return apart(*self.took)
 
     @property
     def kind(self) -> str:
@@ -2375,7 +2399,8 @@ def compare_entry(
         return compare_alone(now, new_file=new_file)
     if isinstance(then, Unreadable):
         return Comparison(Change.UNREADABLE_BASE)
-    same = [run for run in runs or (then,) if run.ran == now.ran]
+    base = runs or (then,)
+    same = [run for run in base if run.ran == now.ran]
     ours = [run for run in mine or (now,) if alike(run, now)]
     if not same:
         found = compare_records(now, then, ran_differently=True)
@@ -2384,42 +2409,16 @@ def compare_entry(
     theirs = [run for run in same if alike(run, then)]
     found = dataclasses.replace(compare_records(now, then), against=then.metrics)
     found = unsteady(found, pass_fail(ours), pass_fail(theirs))
-    return dataclasses.replace(found, took=run_times(found, now, then, ours, theirs))
-
-
-def run_times(
-    found: Comparison,
-    now: Record,
-    then: Record,
-    ours: Sequence[Record],
-    theirs: Sequence[Record],
-) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    """The seconds of the runs of one verdict on one machine type, each side's.
-
-    The verdict is a pass where found is UNSTABLE, else the one now and then
-    share; the machine type is the one the series' latest such run had.
-    Both are empty where then ran under another .config than now, or where
-    either side has no such run (designs/site.md).
-    """
-    if found.reconfigured:
-        return (), ()
-    if found.change is Change.UNSTABLE:
-        verdict = Status.PASSED
-    elif now.status is then.status:
-        verdict = now.status
-    else:
-        return (), ()
-    runs = [
-        [i for entry in side if entry.status is verdict for i in entry.invocations]
-        for side in (ours, theirs)
-    ]
-    if not runs[0]:
-        return (), ()
-    machine = latest(runs[0], lambda invocation: invocation.started).host.label
-    series, base = (
-        tuple(i.seconds for i in s if i.host.label == machine) for s in runs
+    took = run_times(
+        timed(now), list(map(timed, mine or (now,))), list(map(timed, base))
     )
-    return (series, base) if base else ((), ())
+    return dataclasses.replace(found, took=took)
+
+
+def timed(entry: Record) -> Timed:
+    """An entry as record.run_times() reads it."""
+    runs = tuple((i.started, i.host.label, i.seconds) for i in entry.invocations)
+    return Timed(entry.ran, entry.config, entry.status.value, runs)
 
 
 def alike(run: Record, shown: Record) -> bool:
@@ -5302,16 +5301,6 @@ def invocation_html(record: Record) -> str:
     return f'<p class="note text-muted-sm">{said}</p>'
 
 
-# The samples a side needs before the site says its numbers moved.
-ENOUGH = 3
-# With fewer, how far apart two medians of run time must lie for a head to
-# give the base's: SECONDS_APART and PERCENT_APART of the base's, or
-# SECONDS_ALONE (designs/site.md).
-SECONDS_APART = 5
-PERCENT_APART = 20
-SECONDS_ALONE = 60
-
-
 def figure(value: float) -> str:
     """A number of a metric: whole when it is, else to six digits."""
     return str(int(value)) if value.is_integer() else f"{value:.6g}"
@@ -5327,13 +5316,6 @@ def spread(values: Sequence[float]) -> str:
         return muted("none")
     low, high = figure(min(values)), figure(max(values))
     return f"{figure(median(values))} ({low}..{high}, {len(values)})"
-
-
-def above(base: Sequence[float], series: Sequence[float]) -> bool | None:
-    """Whether series' samples all lie above base's, or all below; None if neither."""
-    if min(series) > max(base):
-        return True
-    return False if max(series) < min(base) else None
 
 
 def moved(base: Sequence[float], series: Sequence[float], *, higher: bool) -> str:
@@ -5425,6 +5407,40 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     return stats_table(head, rows) + f'<p class="note text-muted-sm">{note}</p>'
 
 
+def kmsg_html(page: Page, key: str) -> str:
+    """The kernel log of the series' latest run that regressed, with its new kinds.
+
+    A kind is new when it is in that run's entry and in no run of the
+    base's record that kept its kinds.
+    """
+    kept = [
+        invocation
+        for entry in page.tree.runs.get(key, ())
+        for invocation in entry.invocations
+        if invocation.kmsg in page.tree.kmsg
+    ]
+    if not kept:
+        return ""
+    invocation = max(kept, key=lambda one: one.started)
+    base = page.base.runs.get(key, ()) if page.base else ()
+    kinds = [
+        one.fingerprint
+        for entry in base
+        for one in entry.invocations
+        if one.fingerprint is not None
+    ]
+    seen = {kind for found in kinds for kind in found}
+    new = [kind for kind in invocation.fingerprint or () if kinds and kind not in seen]
+    listed = "".join(f"<li>{mono(kind)}</li>" for kind in new)
+    said = f"<p>New in the kernel log:</p><ul>{listed}</ul>" if new else ""
+    log = escape(page.tree.kmsg[invocation.kmsg or ""])
+    when = escape(invocation.started)
+    return (
+        f'<details class="kmsg"><summary>Kernel log of the run started {when}'
+        f"</summary>{said}<pre>{log}</pre></details>"
+    )
+
+
 def entry_html(
     page: Page, key: str, *, anchor: str, base_ids: Mapping[str, str], tools: bool
 ) -> str:
@@ -5457,6 +5473,7 @@ def entry_html(
                 body += diff_html(
                     comparison.rows, comparison.context, cited, base_cited
                 )
+        body += kmsg_html(page, key)
     elif isinstance(entry, Unreadable):
         body = f'<p class="note">{mono(f"{entry.path}: {entry.reason}")}</p>'
     else:

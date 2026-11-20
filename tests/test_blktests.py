@@ -419,7 +419,11 @@ class BlktestsTest(unittest.TestCase):
         self.assertEqual(
             entry["output"], "".join(f"{line}\n" for line in CONSOLE[5:10])
         )
-        when = {"started": "2026-11-17T18:02:55Z", "seconds": 121}
+        when: Json = {"started": "2026-11-17T18:02:55Z", "seconds": 121}
+        when["fingerprint"] = [
+            "INFO: task fio:# blocked for more than # seconds.",
+            "Kernel panic - not syncing: hung_task: blocked tasks",
+        ]
         self.assertEqual(entry["invocations"], [INVOCATION | when])
         # The tests that ended before it are as their results say.
         for test in ("001", "002"):
@@ -872,6 +876,185 @@ class BlktestsTest(unittest.TestCase):
         self.assertEqual(self.find()[1], "found=no\n")
         status, _, stderr = self.find("--config=none")
         self.assertEqual((status, stderr), (1, "no search: none does not exist\n"))
+
+    def logged(self, tests: dict[str, tuple[str, str, list[str]]]) -> Path:
+        """Write results of nodev loop tests, and a console with their logs.
+
+        Each test has its result, the time it started and its kernel lines.
+        """
+        lines: list[str] = []
+        for at, (test, (text, date, printed)) in enumerate(tests.items()):
+            self.result(f"loop/nodev/{test}", text.replace("2026-11-17 18:02:52", date))
+            lines.append(f"[ {at}.000000] run blktests {test} at {date}.000000001")
+            lines += [f"[ {at}.500000] {line}" for line in printed]
+        console = self.root / "console"
+        console.write_text("".join(f"{line}\n" for line in lines))
+        return console
+
+    def test_a_run_keeps_the_kinds_of_warning_its_kernel_log_holds(self) -> None:
+        console = self.logged(
+            {
+                "loop/001": (
+                    PASSED,
+                    "2026-11-17 18:02:52",
+                    [
+                        "loop0: detected capacity change from 0 to 2048",
+                        "blk_update_request: I/O error, dev loop0, sector 2048",
+                        "WARNING: CPU: 1 PID: 812 at block/blk-core.c:42 f+0x1a/0x40",
+                    ],
+                )
+            }
+        )
+        self.file(f"--console={console}")
+        (entry,) = self.read("blktests/nodev/loop/001.json")["entries"]
+        kinds = [
+            "WARNING: CPU: # PID: # at block/blk-core.c:# f+#/#",
+            "blk_update_request: I/O error, dev loop#, sector #",
+        ]
+        self.assertEqual(entry["invocations"][0]["fingerprint"], kinds)
+        self.assertNotIn("kmsg", entry["invocations"][0])
+        self.assertFalse((self.records / COMMIT / "kmsg").exists())
+
+    def series(self) -> Path:
+        """Commit on the tree, and file it as a series on v1.2: its directory."""
+        git = ["git", "-C", str(self.tree)]
+        message = ["--message", "block: a change"]
+        subprocess.run(  # noqa: S603
+            [*git, "commit", "--quiet", "--allow-empty", *message], check=True
+        )
+        describe = ["describe", "--tags", "--match", "v[0-9]*", "--abbrev=12"]
+        name = subprocess.run(  # noqa: S603
+            [*git, *describe], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        directory = self.records / "linux" / "2026" / "11" / "17" / name
+        directory.mkdir(parents=True)
+        series = {"commits": [{"subject": "block: a change"}], "base_name": "v1.2"}
+        (directory / "series.json").write_text(json.dumps(series))
+        for result in self.results.iterdir():
+            if result.is_file():
+                result.unlink()
+            elif result.name != "machine":
+                shutil.rmtree(result)
+        return directory
+
+    def test_a_run_of_a_series_that_regressed_keeps_its_kernel_log(self) -> None:
+        warning = "WARNING: CPU: 0 PID: 7 at block/blk-mq.c:10 g+0x2/0x9"
+        base = {
+            "loop/001": (PASSED, "2026-11-17 18:02:52", ["loop0: set up"]),
+            "loop/002": (PASSED, "2026-11-17 18:03:52", ["loop0: set up"]),
+            "loop/003": (PASSED, "2026-11-17 18:04:52", ["loop0: set up"]),
+            "loop/004": (PASSED, "2026-11-17 18:05:52", ["loop0: set up"]),
+        }
+        self.file(f"--console={self.logged(base)}")
+        directory = self.series()
+        mine = {
+            # It fails where the base passed.
+            "loop/001": (FAILED, "2026-11-17 19:02:52", ["loop0: set up"]),
+            # It passes as the base did, and its log warns alike.
+            "loop/002": (PASSED, "2026-11-17 19:03:52", ["loop0: set up"]),
+            # Its log warns of a kind the base's did not.
+            "loop/003": (PASSED, "2026-11-17 19:04:52", [warning]),
+            # It took 100 s, where the base took 2 s.
+            "loop/004": (
+                PASSED.replace("1.682s", "100.000s"),
+                "2026-11-17 19:05:52",
+                ["loop0: set up"],
+            ),
+        }
+        said = self.file(f"--console={self.logged(mine)}")
+        logs = sorted((directory / "kmsg").iterdir())
+        self.assertEqual(len(logs), 3)
+        self.assertEqual(said.count("kmsg: "), 3)
+        for test, kept in (("001", True), ("002", False), ("003", True), ("004", True)):
+            with self.subTest(test=test):
+                record = json.loads(
+                    (directory / f"blktests/nodev/loop/{test}.json").read_text()
+                )
+                (invocation,) = record["entries"][0]["invocations"]
+                self.assertEqual("kmsg" in invocation, kept)
+                if kept:
+                    name = invocation["kmsg"].removeprefix("sha256:")
+                    text = (directory / "kmsg" / f"{name}.log").read_text()
+                    self.assertTrue(
+                        text.startswith(
+                            f"[ {int(test) - 1}.000000] run blktests loop/{test}"
+                        )
+                    )
+        # The base keeps none, as nothing is set against it.
+        self.assertFalse((self.records / COMMIT / "kmsg").exists())
+
+    def test_a_log_is_of_one_run_alone(self) -> None:
+        date = "2026-11-17 18:02:52"
+        self.result("nvme/nodev_tr_loop/nvme/002", PASSED)
+        self.result("nvme/nodev_tr_tcp/nvme/002", PASSED)
+        self.result(
+            "nvme/nodev_tr_rdma/nvme/003", NOT_RUN.replace("19:03:01", "18:02:52")
+        )
+        self.result("nvme/nodev_tr_loop/nvme/003", PASSED)
+        self.result(
+            "nvme.stdout",
+            "nvme/002 (tr=loop) (a test) [passed]\n"
+            "nvme/002 (tr=tcp) (a test) [passed]\n"
+            "nvme/003 (tr=rdma) (a test) [not run]\n"
+            "    no rdma\n"
+            "nvme/003 (tr=loop) (a test) [passed]\n",
+        )
+        console = self.root / "console"
+        console.write_text(
+            f"[ 1.0] run blktests nvme/002 at {date}.1\n"
+            "[ 1.5] nvme nvme0: I/O error\n"
+            f"[ 2.0] run blktests nvme/003 at {date}.9\n"
+            "[ 2.5] nvme nvme1: I/O error\n"
+            # A line of a program, which the kernel did not stamp.
+            "systemd[1]: Failed to start x.service: error 5\n"
+        )
+        self.file(f"--console={console}")
+        tests = {
+            # Two runs that started together share the marker.
+            "nodev_tr_loop/nvme/002": None,
+            "nodev_tr_tcp/nvme/002": None,
+            # A skip that started with a run has no marker of its own.
+            "nodev_tr_rdma/nvme/003": None,
+            "nodev_tr_loop/nvme/003": ["nvme nvme#: I/O error"],
+        }
+        for test, kinds in tests.items():
+            with self.subTest(test=test):
+                (entry,) = self.read(f"blktests/{test}.json")["entries"]
+                self.assertEqual(entry["invocations"][0].get("fingerprint"), kinds)
+
+    def test_a_regression_is_judged_against_the_base_run_like_it(self) -> None:
+        base = {
+            "loop/001": (PASSED, "2026-11-17 18:02:52", ["loop0: set up"]),
+            "loop/002": (PASSED, "2026-11-17 18:03:52", ["loop0: set up"]),
+            "loop/005": (NOT_RUN, "2026-11-17 18:04:52", list[str]()),
+        }
+        self.result("loop.stdout", "loop/005 (a test) [not run]\n    no loop\n")
+        self.file(f"--console={self.logged(base)}")
+        tests = self.records / COMMIT / "blktests" / "nodev" / "loop"
+        # The base also failed loop/001 under another .config, and ran
+        # loop/002 with another blktests alone.
+        record = json.loads((tests / "001.json").read_text())
+        other = record["entries"][0] | {"config": f"sha256:{'0' * 64}"}
+        record["entries"].append(other | {"status": "fail", "exit": 1, "output": "x\n"})
+        (tests / "001.json").write_text(json.dumps(record))
+        record = json.loads((tests / "002.json").read_text())
+        record["entries"][0]["tools"][0]["build"] = "v2026.01.01"
+        (tests / "002.json").write_text(json.dumps(record))
+        directory = self.series()
+        mine = {
+            "loop/001": (FAILED, "2026-11-17 19:02:52", ["loop0: set up"]),
+            "loop/002": (FAILED, "2026-11-17 19:03:52", ["loop0: set up"]),
+            # A fail where the base skipped is no pass gone bad.
+            "loop/005": (FAILED, "2026-11-17 19:04:52", ["loop0: set up"]),
+        }
+        self.file(f"--console={self.logged(mine)}")
+        for test, kept in (("001", True), ("002", False), ("005", False)):
+            with self.subTest(test=test):
+                record = json.loads(
+                    (directory / f"blktests/nodev/loop/{test}.json").read_text()
+                )
+                (invocation,) = record["entries"][0]["invocations"]
+                self.assertEqual("kmsg" in invocation, kept)
 
     def test_results_without_the_version_of_blktests_leave_no_record(self) -> None:
         self.result("loop/nodev/loop/001", PASSED)
