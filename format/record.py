@@ -104,6 +104,8 @@ ARCHES = frozenset(
     }
 )
 COMPILERS = frozenset({"clang", "gcc"})
+# What an entry says a run reported, which its other fields do not decide.
+REPORTED = frozenset({"status", "exit", "output", "invocations"})
 # What joins the profiles of a configuration where a build is named as text:
 # the name krecord is given, and a page's address (README.md).
 JOIN = "+"
@@ -163,6 +165,12 @@ def run_of(entry: Mapping[str, object]) -> str:
     """Return what is equal in two entries of one run: all but who ran it."""
     output = lines(str(entry.get("output", "")))
     return json.dumps({**entry, "output": output, "invocations": []}, sort_keys=True)
+
+
+def ran_of(entry: Mapping[str, object]) -> str:
+    """Return what an entry ran, less all it reported and who ran it."""
+    ran = {key: value for key, value in entry.items() if key not in REPORTED}
+    return json.dumps(ran, sort_keys=True)
 
 
 def run(*command: str) -> str:
@@ -725,8 +733,10 @@ def merged(path: Path, subject: Json, entry: Json) -> Json:
 def recorded(filed: Path, subject: Json, entry: Json) -> bool:
     """Return whether a record holds a run already, from results read before.
 
-    Its invocation is then in the entry the run equals, with the same
-    producer, run and start.
+    Its invocation is then in an entry that ran what it ran, with the same
+    producer, run and start, whatever that entry reported: a run filed
+    again may read more than it did, as a console kept since, and is still
+    the run filed.
     """
     if not filed.is_file():
         return False
@@ -738,7 +748,7 @@ def recorded(filed: Path, subject: Json, entry: Json) -> bool:
     return record["subject"] == subject and any(
         named(invocation) == named(entry["invocations"][0])
         for known in record["entries"]
-        if run_of(known) == run_of(entry)
+        if ran_of(known) == ran_of(entry)
         for invocation in known["invocations"]
     )
 

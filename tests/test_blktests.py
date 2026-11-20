@@ -115,6 +115,34 @@ LISTED = (
     f"{NVME} nvme/035 /dev/nvme0n2 required at least 1024m\n"
     f"{NVME} nvme/035 /dev/nvme0n2 has metadata\n"
 )
+# What check printed of a group whose third test crashed the guest: the
+# line of a test as it starts, then as it ends, and the last alone.
+CRASHED = (
+    "block/001 => nvme0n1 (stress device hotplugging)\n"
+    "block/001 => nvme0n1 (stress device hotplugging) [passed]\n"
+    "    runtime  ...  1.682s\n"
+    "block/002 => nvme0n1 (remove a device while running blktrace)\n"
+    "block/002 => nvme0n1 (remove a device while running blktrace) [passed]\n"
+    "    runtime  ...  0.310s\n"
+    f"block/003 => nvme0n1 (run various discard sizes){' ' * 10}\n"
+    "    runtime  ...  0.282s\n"
+)
+# The guest's console, as the host's journal holds it.
+JOURNAL = "Nov 17 18:{} host qemu-system-x86_64[4242]: "
+CONSOLE = [
+    "[    0.000000] Linux version 7.3.0 (user@build) #1 SMP",
+    "[    0.120000] NMI watchdog: Enabled. Permanently consumes one hw-PMU counter.",
+    "[   10.000000] run blktests block/001 at 2026-11-17 18:02:52.123456789",
+    "[   11.000000] nvme nvme0: resetting controller",
+    "[   12.000000] run blktests block/002 at 2026-11-17 18:02:54.000000001",
+    "[   13.000000] run blktests block/003 at 2026-11-17 18:02:55.500000000",
+    "[   13.500000] nvme nvme0: I/O tag 3 timeout, aborting",
+    "[  134.000000] INFO: task fio:812 blocked for more than 120 seconds.",
+    "[  134.000100] Kernel panic - not syncing: hung_task: blocked tasks",
+    "[  134.000200] CPU: 0 UID: 0 PID: 44 Comm: khungtaskd",
+    "[    0.000000] Linux version 7.3.0 (user@build) #1 SMP",
+    "[    0.130000] watchdog: Delayed init of the lockup detector failed: -19",
+]
 QEMU = "QEMU emulator version 11.0.93 (v11.1.0-rc2-19-gc62733676086)"
 INVOCATION = {
     "producer": {"name": "example-ci", "version": "1.0"},
@@ -354,6 +382,157 @@ class BlktestsTest(unittest.TestCase):
         self.assertIn(f"no record: {why}", said)
         tests = self.records / COMMIT / "blktests" / "nodev" / "loop"
         self.assertEqual([test.name for test in tests.iterdir()], ["001.json"])
+
+    def crashed(self, lines: list[str] = CONSOLE) -> Path:
+        """Write the results of CRASHED, and a console of lines in a journal."""
+        self.result("block/nvme0n1/block/001", PASSED)
+        self.result("block/nvme0n1/block/002", PASSED.replace("52", "54"))
+        self.result("block.stdout", CRASHED)
+        console = self.root / "console"
+        journal = (JOURNAL.format(f"{at:02}:00") for at in range(len(lines)))
+        console.write_text(
+            "".join(f"{at}{line}\r\n" for at, line in zip(journal, lines, strict=True))
+        )
+        return console
+
+    def crash_filed(self, console: Path, *crashed: str) -> str:
+        """File with a console, and return what it printed to standard error.
+
+        To standard output it prints a fact of each test that crashed.
+        """
+        stdout, stderr = self.filed(f"--console={console}")
+        self.assertEqual(stdout, "".join(f"{fact}\n" for fact in crashed))
+        return stderr
+
+    def test_a_test_the_machine_crashed_in_is_a_fail(self) -> None:
+        console = self.crashed()
+        said = self.crash_filed(console, "crashed=block/003")
+        self.assertIn(
+            f"record: {self.records / COMMIT}/blktests/nvme0n1/block/003.json", said
+        )
+        (entry,) = self.read("blktests/nvme0n1/block/003.json")["entries"]
+        expected: Json = {"command": "check block/003", "status": "fail", "exit": 1}
+        expected["env"] = {"TEST_DEVS": "/dev/nvme0n1"}
+        self.assertEqual({name: entry[name] for name in expected}, expected)
+        self.assertEqual(
+            entry["output"], "".join(f"{line}\n" for line in CONSOLE[5:10])
+        )
+        when = {"started": "2026-11-17T18:02:55Z", "seconds": 121}
+        self.assertEqual(entry["invocations"], [INVOCATION | when])
+        # The tests that ended before it are as their results say.
+        for test in ("001", "002"):
+            (entry,) = self.read(f"blktests/nvme0n1/block/{test}.json")["entries"]
+            self.assertEqual(entry["status"], "pass")
+        said = self.crash_filed(console, "crashed=block/003")
+        self.assertEqual(said, "no record: 3 of 3 results are recorded already\n")
+        # A console kept longer holds more of the crash, and it is the run filed.
+        lines = [*CONSOLE[:10], "[  134.000300] Call Trace:", *CONSOLE[10:]]
+        said = self.crash_filed(self.crashed(lines), "crashed=block/003")
+        self.assertEqual(said, "no record: 3 of 3 results are recorded already\n")
+        self.assertEqual(
+            len(self.read("blktests/nvme0n1/block/003.json")["entries"]), 1
+        )
+        # Without the console the crash is not filed again, nor is it lost.
+        said = self.file()
+        self.assertEqual(said, "no record: 2 of 2 results are recorded already\n")
+        self.read("blktests/nvme0n1/block/003.json")
+
+    def test_a_crash_keeps_the_lines_around_its_first_sign(self) -> None:
+        printed = [f"[   13.{at:06}] nvme nvme0: line {at}" for at in range(300)]
+        lines = [*CONSOLE[:6], *printed, *CONSOLE[7:9], *printed]
+        self.crash_filed(self.crashed(lines), "crashed=block/003")
+        (entry,) = self.read("blktests/nvme0n1/block/003.json")["entries"]
+        kept = [CONSOLE[5], *printed[-20:], *CONSOLE[7:9], *printed[:198]]
+        self.assertEqual(entry["output"], "".join(f"{line}\n" for line in kept))
+
+    def test_a_test_stopped_without_a_crash_leaves_no_record(self) -> None:
+        # Stopped with Ctrl+C, the guest rebooted, and its boot printed a
+        # watchdog's line.
+        lines = [*CONSOLE[:7], *CONSOLE[10:]]
+        self.file(f"--console={self.crashed(lines)}")
+        self.assertFalse(
+            (self.records / COMMIT / "blktests/nvme0n1/block/003.json").exists()
+        )
+
+    def test_a_crash_after_a_test_ended_is_no_test(self) -> None:
+        console = self.crashed()
+        # The guest crashed once check wrote the result, before it printed
+        # the test's end.
+        self.result("block/nvme0n1/block/003", PASSED.replace("52", "55"))
+        said = self.file(f"--console={console}")
+        why = "1 of 3 results ran on a device, and nothing kept its name"
+        self.assertIn(f"no record: {why}", said.splitlines())
+        tests = self.records / COMMIT / "blktests" / "nvme0n1" / "block"
+        self.assertEqual(
+            sorted(test.name for test in tests.iterdir()), ["001.json", "002.json"]
+        )
+
+    def test_a_crash_of_a_test_check_did_not_start_leaves_no_record(self) -> None:
+        console = self.crashed()
+        self.result("block.stdout", CRASHED.rpartition("block/003")[0])
+        said = self.crash_filed(console, "crashed_unfiled=block/003")
+        why = "1 of 3 results crashed the machine, and nothing kept where they ran"
+        self.assertIn(f"no record: {why}", said.splitlines())
+        self.assertFalse(
+            (self.records / COMMIT / "blktests/nvme0n1/block/003.json").exists()
+        )
+
+    def test_a_skip_of_the_crashed_test_in_the_same_second(self) -> None:
+        console = self.crashed()
+        # check skipped the test on another device as it started it: a skip
+        # takes its date as a run does, and writes no marker.
+        self.result("block/nvme0n2/block/003", NOT_RUN.replace("19:03:01", "18:02:55"))
+        self.result(
+            "block.stdout",
+            CRASHED.replace(
+                "block/003 => nvme0n1",
+                "block/003 => nvme0n2 (run various discard sizes) [not run]\n"
+                "    the device does not discard\n"
+                "block/003 => nvme0n1",
+                1,
+            ),
+        )
+        self.crash_filed(console, "crashed=block/003")
+        (entry,) = self.read("blktests/nvme0n1/block/003.json")["entries"]
+        self.assertEqual(entry["status"], "fail")
+        (entry,) = self.read("blktests/nvme0n2/block/003.json")["entries"]
+        self.assertEqual(entry["status"], "skip")
+
+    def test_a_crash_filed_before_a_resume_is_not_lost(self) -> None:
+        console = self.crashed()
+        self.crash_filed(console, "crashed=block/003")
+        # The resumed run printed its own tests, and none of them is block/003.
+        self.result("block.stdout", CRASHED.partition("block/003")[0])
+        said = self.crash_filed(console, "crashed=block/003")
+        self.assertEqual(said, "no record: 2 of 2 results are recorded already\n")
+
+    def test_a_hang_the_test_outlived_is_no_crash(self) -> None:
+        # The kernel reported a task blocked in block/003, and without
+        # hung_task_panic=1 the test went on and passed.
+        console = self.crashed([*CONSOLE[:8], *CONSOLE[10:]])
+        self.result("block/nvme0n1/block/003", PASSED.replace("52", "55"))
+        self.result(
+            "block.stdout", CRASHED + "block/003 => nvme0n1 (run various) [passed]\n"
+        )
+        said = self.crash_filed(console)
+        self.assertNotIn("crashed", said)
+        (entry,) = self.read("blktests/nvme0n1/block/003.json")["entries"]
+        self.assertEqual(entry["status"], "pass")
+
+    def test_a_crash_in_the_first_test_of_a_test_without_device(self) -> None:
+        self.result("loop.stdout", "loop/001 (scan loop device partitions)\n")
+        console = self.root / "console"
+        console.write_text(
+            "run blktests loop/001 at 2026-11-17 18:02:52.000000001\n"
+            "BUG: kernel NULL pointer dereference, address: 0000000000000000\n"
+        )
+        self.crash_filed(console, "crashed=loop/001")
+        (entry,) = self.read("blktests/nodev/loop/001.json")["entries"]
+        self.assertEqual((entry["env"], entry["status"]), ({}, "fail"))
+        self.assertEqual(entry["invocations"][0]["seconds"], 0)
+        missing = self.root / "none"
+        said = self.file(f"--console={missing}")
+        self.assertEqual(said, f"no record: {missing} does not exist\n")
 
     def test_the_qemu_of_the_machine_is_the_second_tool(self) -> None:
         fakes = self.root / "bin"

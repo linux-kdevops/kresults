@@ -35,11 +35,25 @@ its DEVICE and TEST, whatever the reason: one can name a kernel device, as
 /dev/nvme0n2, which another boot names otherwise. Then print each skip the
 list does not expect to standard output, in its form.
 
+--console names the text of the machine's console during the run, as the
+serial console printed it, each line maybe after a prefix such as the
+journal's. A test whose marker there, run blktests TEST at DATE, is
+followed by a panic, an oops, a BUG or a hang before the next marker or
+boot is a fail when it has no result with that date: its output is the
+console from the marker, at most 20 lines above the first sign of the crash
+and 200 from it on, less the marker line's prefix, and it started at DATE.
+Its device is the one check printed as it started the test. A test marked
+and stopped without a crash leaves no record. Print crashed=TEST for each
+test the console shows the machine crashed in that is filed, now or by a
+filing before the run resumed, and crashed_unfiled=TEST for one whose
+device nothing kept.
+
 --list-skips prints every skip of the results in the list's form, and
 files nothing. It exits 1 where it cannot read them.
 """
 
 import argparse
+import json
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -86,16 +100,25 @@ FACTS = ("arch", "cpuinfo", "meminfo", "version")
 DEPTH = 3
 DATE = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")
 STAMP = "%Y-%m-%d %H:%M:%S"
+# The facts --console prints of a test that crashed the machine: filed as a
+# fail, or not, for want of the device it ran on.
+CRASHED = "crashed="
+UNFILED = "crashed_unfiled="
+# The statuses of a test that ran, which blktests marked as it started.
+RAN = frozenset({"pass", "fail"})
 # An entry's verdict, by the status of a result.
 VERDICTS = {"pass": "pass", "fail": "fail", "not run": "skip"}
 # The line check prints of a test as it ends, on a device, on an array of
 # them or on none: the test, with its condition if it has one and its
 # description, or a whole group it did not run, loop/***, with neither. The
 # lines of why it did not run follow, indented.
-PRINTED = re.compile(
+NAMED = (
     r"(\S+?)(?:/\*\*\*|(/\d+))(?: =>((?: [^\s(\[]\S*)+))?"
-    r"(?:(?: \(([^()]*)\))? \(.*\))?\s*\[(passed|failed|not run)\]"
+    r"(?:(?: \(([^()]*)\))? \(.*\))?\s*"
 )
+PRINTED = re.compile(NAMED + r"\[(passed|failed|not run)\]")
+# The line check prints of a test as it starts: the same, without a status.
+STARTED = re.compile(NAMED)
 # Where check puts the results of a test that makes its own device, then
 # its condition after a _, as in nodev_tr_loop.
 NODEV = re.compile(r"nodev(?:_.*)?")
@@ -103,6 +126,27 @@ INDENT = "    "
 # A line check prints above the reasons of a test that ran before it gave
 # up, as "runtime    ...  0.046s": no reason, and another on each run.
 MEASURED = re.compile(r"\S.*? {2,}\.\.\.(?: {2,}.*)?")
+# What blktests writes to the kernel log as a test starts, with the date its
+# result takes, to the second. A console line may hold it after a prefix, as
+# a journal's.
+MARKER = re.compile(r"run blktests (\S+/\d+) at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S*")
+# The kernel's time stamp of a console line, in seconds since it booted.
+SINCE = re.compile(r"\[ *(\d+\.\d+)\]")
+# The first line a kernel prints as it boots, which ends what a test printed.
+BOOT = re.compile(r"Linux version \d")
+# What the kernel prints as it crashes or hangs: a panic, which panic=-1,
+# hung_task_panic=1 and softlockup_panic=1 make of every hang, an oops and
+# BUG(), and the hangs it reports on a kernel without those options. A
+# WARNING does not stop a test, and check reads it in the result's dmesg.
+# "NMI watchdog:" and "watchdog:" alone are lines of every boot.
+CRASH = re.compile(
+    r"Kernel panic - not syncing|\bBUG: |kernel BUG at |\bOops\b"
+    r"|general protection fault|blocked for more than \d+ seconds"
+    r"|soft lockup|hard LOCKUP|detected stalls? on CPU"
+)
+# The lines of a crash's output, as --console says.
+ABOVE = 20
+BELOW = 200
 # A line of a list of expected skips is DEVICE TEST REASON, its test
 # group/NNN or a group check did not run.
 FIELDS = 3
@@ -116,6 +160,9 @@ type Devices = dict[tuple[str, str], tuple[str, ...]]
 # A test or a group that did not run, by the directory of its results and
 # its name, as a list of expected skips names it.
 type Skip = tuple[str, str]
+# The directory and the devices of each test check started and did not end,
+# by its name.
+type Running = dict[str, tuple[str, tuple[str, ...]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +175,21 @@ class Result:
     directory: str
     test: str
     fields: dict[str, str]
+    # What the console printed of a test the machine crashed in, which check
+    # left no result of.
+    printed: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Crash:
+    """A test the machine under test crashed or hung in, from its console."""
+
+    test: str
+    # When blktests marked the test as started, as its result's date.
+    date: str
+    seconds: int
+    # The console from the marker, less its prefix.
+    printed: tuple[str, ...]
 
 
 def results_in(results: Path) -> list[Result]:
@@ -154,6 +216,109 @@ def results_in(results: Path) -> list[Result]:
     ]
 
 
+def named_of(found: re.Match[str]) -> tuple[tuple[str, str], tuple[str, ...]]:
+    """Return the directory and the name of a test check printed, then its devices."""
+    on = tuple((found[3] or "").split())
+    # check names the directory as its devices, joined by _, then its
+    # condition with a _ for each space and each =.
+    postfix = "_" + re.sub("[ =]", "_", found[4]) if found[4] else ""
+    return (("_".join(on) or "nodev") + postfix, found[1] + (found[2] or "")), on
+
+
+def running_of(results: Path) -> Running:
+    """Return each test check printed as it started and not as it ended.
+
+    That is the test it was running when it stopped. Of a test started more
+    than once, the last line counts.
+    """
+    running: dict[tuple[str, str], tuple[str, ...]] = {}
+    for line in printed_in(sorted(results.glob("*.stdout"))):
+        if found := PRINTED.fullmatch(line):
+            running.pop(named_of(found)[0], None)
+        elif (found := STARTED.fullmatch(line)) and found[2]:
+            named, on = named_of(found)
+            running.pop(named, None)
+            running[named] = on
+    return {test: (directory, on) for (directory, test), on in running.items()}
+
+
+def crashes_in(console: Path) -> list[Crash]:
+    """Return each test after whose marker a console shows a crash or a hang.
+
+    What a test printed ends at the next marker or the next boot. A prefix
+    the marker's line holds before the kernel's text, as a journal's, is cut
+    from each line that has one of its shape.
+    """
+    need(console.is_file(), f"{console} does not exist")
+    text = console.read_text("utf-8", errors="replace").replace("\r", "")
+    crashes: list[Crash] = []
+    marked: re.Match[str] | None = None
+    lines: list[str] = []
+    for line in [*text.splitlines(), "Linux version 0"]:
+        if not (found := MARKER.search(line)) and not BOOT.search(line):
+            lines.append(line)
+            continue
+        if marked and (crash := crash_of(marked, lines)):
+            crashes.append(crash)
+        marked, lines = found, [line] if found else []
+    return crashes
+
+
+def crash_of(marked: re.Match[str], lines: Sequence[str]) -> Crash | None:
+    """Return the crash a marker's lines show, or None where they show none."""
+    first = next((at for at, line in enumerate(lines) if CRASH.search(line)), None)
+    if first is None:
+        return None
+    prefix = marked.string[: marked.start()]
+    if stamp := list(SINCE.finditer(prefix)):
+        prefix = prefix[: stamp[-1].start()]
+    # The prefix's numbers, as a time and a process, change from line to line.
+    escaped = re.sub(r"\d+", r"\\d+", re.escape(prefix))
+    shape = re.compile(re.sub(r"(?:\\? )+", " +", escaped))
+    kept = [lines[0], *lines[max(1, first - ABOVE) : first + BELOW]]
+    printed = [
+        line[cut.end() :] if (cut := shape.match(line)) else line for line in kept
+    ]
+    stamps = [float(found[1]) for line in lines if (found := SINCE.search(line))]
+    seconds = round(stamps[-1] - stamps[0]) if stamps else 0
+    return Crash(marked[1], marked[2], seconds, tuple(printed))
+
+
+def crashed_in(
+    console: Path, results: Path, found: Iterable[Result]
+) -> tuple[list[Result], Devices, list[Crash]]:
+    """Return each test a console shows the machine crashed in, as a result.
+
+    Then the devices of each, and the crashes of a test that nothing says
+    check was running. A test that ran on the device check was running it
+    on, and whose result has the marker's date, ended before the crash,
+    which no test then caused. A skip has no marker, and its date says
+    nothing of one.
+    """
+    ended = {
+        (one.directory, one.test, one.fields.get("date"))
+        for one in found
+        if one.fields.get("status") in RAN
+    }
+    running = running_of(results)
+    crashed: list[Result] = []
+    devices: Devices = {}
+    lost: list[Crash] = []
+    for crash in crashes_in(console):
+        if crash.test not in running:
+            # A hang the kernel reported and the test outlived: it ended.
+            if (crash.test, crash.date) not in {key[1:] for key in ended}:
+                lost.append(crash)
+            continue
+        directory, on = running[crash.test]
+        if (directory, crash.test, crash.date) in ended:
+            continue
+        fields = {"status": "fail", "date": crash.date, "runtime": f"{crash.seconds}s"}
+        crashed.append(Result(console, directory, crash.test, fields, crash.printed))
+        devices[directory, crash.test] = on
+    return crashed, devices, lost
+
+
 def printed_of(results: Path) -> tuple[Reasons, Devices]:
     """Return what check printed of each test and group it named.
 
@@ -174,11 +339,7 @@ def printed_of(results: Path) -> tuple[Reasons, Devices]:
             reason = []
             if not (found := PRINTED.fullmatch(line)):
                 continue
-            on = tuple((found[3] or "").split())
-            # check names the directory as its devices, joined by _, then
-            # its condition with a _ for each space and each =.
-            postfix = "_" + re.sub("[ =]", "_", found[4]) if found[4] else ""
-            named = ("_".join(on) or "nodev") + postfix, found[1] + (found[2] or "")
+            named, on = named_of(found)
             devices[named] = on
             if found[5] == "not run":
                 reasons[named] = file, reason
@@ -311,7 +472,9 @@ def entry_of(
         entry["output"] = output_of(reason, top)
         if expected is not None:
             entry["expected"] = expected
-    if verdict == "fail":
+    if verdict == "fail" and result.printed:
+        entry["exit"], entry["output"] = 1, output_of(result.printed, top)
+    elif verdict == "fail":
         exited = int(fields.get("exit_status") or 0)
         printed = printed_in([file.with_name(f"{file.name}.{end}") for end in FAILURES])
         entry["exit"] = exited or 1
@@ -366,16 +529,59 @@ def ran_of(args: argparse.Namespace, settings: bytes, lab: str) -> tuple[Json, J
     return ran, made_by(args, lab)
 
 
+def filed_before(directory: Path, crash: Crash) -> bool:
+    """Return whether a commit's records hold a crash as a fail already.
+
+    A run resumed after the crash printed its tests anew, and no line of
+    them names the test that crashed: the filing before the resume did.
+    """
+    started = started_of(Path(crash.test), crash.date)
+    for file in (directory / "blktests").glob(f"*/{crash.test}.json"):
+        record: Json = json.loads(file.read_bytes())
+        if any(
+            invocation["started"] == started
+            for entry in record["entries"]
+            if entry["status"] == "fail"
+            for invocation in entry["invocations"]
+        ):
+            return True
+    return False
+
+
+def found_in(
+    results: Path, console: Path | None
+) -> tuple[list[Result], Reasons, Devices, list[Crash]]:
+    """Return the results of a run, with the crashes its console shows.
+
+    Then why each did not run, the devices of each, and the crashes of a
+    test no output says check was running.
+    """
+    reasons, devices = printed_of(results)
+    found = results_in(results) + groups_in(reasons)
+    lost: list[Crash] = []
+    if console:
+        crashed, more, lost = crashed_in(console, results, found)
+        found += crashed
+        devices |= more
+    need(found or lost, f"{results} holds no result")
+    return found, reasons, devices, lost
+
+
+def given(config: Path, results: Path) -> None:
+    """Raise why a .config and a run's results cannot be filed, if they cannot."""
+    need(config.is_file(), f"{config} does not exist")
+    need(results.is_dir(), f"{results} is no directory")
+    for fact in (results / "machine" / name for name in FACTS):
+        need(fact.is_file(), f"{fact} does not exist: the run copies it")
+
+
 def file_results(args: argparse.Namespace) -> None:
     """File each result under --results, or raise why they leave no record."""
     results: Path = args.results
     config: Path = args.config
     facts = results / "machine"
     lab, top, commit = filed_from()
-    need(config.is_file(), f"{config} does not exist")
-    need(results.is_dir(), f"{results} is no directory")
-    for fact in map(facts.joinpath, FACTS):
-        need(fact.is_file(), f"{fact} does not exist: the run copies it")
+    given(config, results)
     expected = expected_in(args.expected) if args.expected else None
     settings = config.read_bytes()
     subject, name = placed(None, commit, args.project)
@@ -383,9 +589,9 @@ def file_results(args: argparse.Namespace) -> None:
     ran, who = ran_of(args, settings, lab)
     where = {"machine": machine_of(facts)}
     links = links_of(facts / "devices")
-    reasons, devices = printed_of(results)
-    found = results_in(results) + groups_in(reasons)
-    need(found, f"{results} holds no result")
+    found, reasons, devices, missing = found_in(results, args.console)
+    crashed = crashes_of(directory, found, missing)
+    lost = sum(fact.startswith(UNFILED) for fact in crashed)
     skips = skips_of(found, reasons)
     # Every result is read before a record is written: one that cannot be
     # read leaves none.
@@ -422,14 +628,31 @@ def file_results(args: argparse.Namespace) -> None:
         "did not run, and nothing kept their reason": unknown,
         "ran on a device, and nothing kept its name": unnamed,
         "were cut off before they ended": cut,
+        "crashed the machine, and nothing kept where they ran": lost,
         "are recorded already": len(runs) - wrote,
     }
-    say_left(left, len(found))
+    say_left(left, len(found) + lost)
     if wrote:
         write_base(directory, subject["commit"], name)
         touch(args.records)
+    sys.stdout.writelines(crashed)
     if expected is not None:
         sys.stdout.write(listed(skips, skips.keys() - expected))
+
+
+def crashes_of(
+    directory: Path, found: Iterable[Result], missing: Iterable[Crash]
+) -> list[str]:
+    """Return a fact line for each test the console shows the machine crashed in.
+
+    crashed= names one filed as a fail, now or by a filing before a resume,
+    and crashed_unfiled= one that nothing says where it ran.
+    """
+    facts = [f"{CRASHED}{result.test}\n" for result in found if result.printed]
+    for crash in missing:
+        fact = CRASHED if filed_before(directory, crash) else UNFILED
+        facts.append(f"{fact}{crash.test}\n")
+    return facts
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -445,6 +668,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # A test names the build of the kernel it ran on.
     add_build(parser, required=filing)
     parser.add_argument("--qemu", type=Path, metavar="FILE")
+    parser.add_argument("--console", type=Path, metavar="FILE")
     args = parser.parse_args(argv)
     if args.list_skips:
         return exit_of(lambda: list_skips(args), "list", fails=True)

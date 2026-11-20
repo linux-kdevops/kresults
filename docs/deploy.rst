@@ -182,6 +182,19 @@ names the QEMU of the machine as a second tool. A result filed already
 is left as it is, and one that ``check`` was writing when it stopped, with
 no status or no date, leaves no record.
 
+``--console FILE`` names the guest's console text during the run, as its
+serial console printed it, each line maybe after a prefix such as the
+journal's. blktests writes ``run blktests TEST at DATE`` to the kernel log
+as each test starts. A test whose line there is followed by a panic, an
+oops, a ``BUG`` or a hang, before the next such line or the next boot, and
+that has no result of that date, is a ``fail``. Its output is the console
+from that line, at most 20 lines above the first sign of the crash and 200
+from it on, and it ran on the device ``check`` printed as it started it. A
+test stopped without a crash, as by a reboot of the host, leaves no record.
+Each test the machine crashed in is a line of standard output:
+``crashed=TEST`` where it is filed, now or before the run resumed, and
+``crashed_unfiled=TEST`` where nothing kept the device it ran on.
+
 ``krecord lore`` files the :term:`series <Series>` of a maildir that
 lorefetch fills, each under its Message-ID in the day it was posted. Run it
 once lorefetch has added the threads that match a query, with the maildir

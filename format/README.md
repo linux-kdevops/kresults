@@ -175,7 +175,10 @@ verdict from what the tool printed. A `skip` always has its reason as
 standard output: a test that it did not run is a `skip` when the run
 kept what `check` printed, and leaves no record otherwise. A group that
 it did not run is one `skip`, of the group: its command is `check
-block`, and it started when `check` last wrote that output. A run stopped
+block`, and it started when `check` last wrote that output. A test that
+the machine under test crashed or hung in leaves no result: its `fail`
+holds the console from the line blktests wrote to the kernel log as the
+test started, and it started at the date that line gives. A run stopped
 on purpose, as when its producer cancels it, leaves nothing.
 
 A `skip` may have `expected`, the producer's verdict on it from its list
