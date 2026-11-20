@@ -179,7 +179,8 @@ is the ``url`` of blktests, where its source can be read. A
 and a test's ``TEST_DEVS`` is the link with the name ``check`` printed,
 else ``/dev/`` and that name. ``--qemu FILE``
 names the QEMU of the machine as a second tool. A result filed already
-is left as it is.
+is left as it is, and one that ``check`` was writing when it stopped, with
+no status or no date, leaves no record.
 
 ``krecord lore`` files the :term:`series <Series>` of a maildir that
 lorefetch fills, each under its Message-ID in the day it was posted. Run it

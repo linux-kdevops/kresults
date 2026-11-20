@@ -344,6 +344,17 @@ class BlktestsTest(unittest.TestCase):
         said = self.file()
         self.assertEqual(said, "no record: 3 of 3 results are recorded already\n")
 
+    def test_a_result_cut_off_leaves_no_record(self) -> None:
+        self.result("loop/nodev/loop/001", PASSED)
+        # check was stopped writing these: one before its status, one in it.
+        self.result("loop/nodev/loop/002", PASSED.partition("status")[0])
+        self.result("loop/nodev/loop/003", PASSED.removesuffix("\n"))
+        said = self.file().splitlines()
+        why = "2 of 3 results were cut off before they ended"
+        self.assertIn(f"no record: {why}", said)
+        tests = self.records / COMMIT / "blktests" / "nodev" / "loop"
+        self.assertEqual([test.name for test in tests.iterdir()], ["001.json"])
+
     def test_the_qemu_of_the_machine_is_the_second_tool(self) -> None:
         fakes = self.root / "bin"
         fakes.mkdir()

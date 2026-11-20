@@ -23,7 +23,8 @@ check printed of its device, else /dev/ and that name, as /dev/sdb.
 
 --qemu names the QEMU the machine under test ran on, a tool of each entry.
 Print each file written, and how many results leave no record with why.
-Exit 0 either way, as krecord run does.
+A result that lacks its status or its date was cut off as check wrote it,
+and leaves none. Exit 0 either way, as krecord run does.
 
 --expected names the producer's list of the skips its machines make, one
 reason a line: DEVICE TEST REASON. DEVICE is the directory check put the
@@ -235,8 +236,11 @@ def date_of(file: Path) -> str:
 
 
 def fields_of(file: Path) -> dict[str, str]:
-    """Return a result file's fields: each line is a key, a tab and a value."""
-    lines = file.read_text("utf-8", errors="replace").splitlines()
+    """Return a result file's fields: each line is a key, a tab and a value.
+
+    A line without its newline is no field: check was cut off writing it.
+    """
+    lines = file.read_text("utf-8", errors="replace").split("\n")[:-1]
     return {key: value for key, _, value in (line.partition("\t") for line in lines)}
 
 
@@ -349,6 +353,19 @@ def say_left(left: Mapping[str, int], found: int) -> None:
             sys.stderr.write(f"no record: {count} of {found} results {why}\n")
 
 
+def ran_of(args: argparse.Namespace, settings: bytes, lab: str) -> tuple[Json, Json]:
+    """Return what each entry of a run holds, then each of its invocations.
+
+    That is the tools and the build, then who ran it.
+    """
+    facts = args.results / "machine"
+    ran: Json = {"tools": [installed("blktests", facts)]}
+    ran["tools"] += [qemu_of(args.qemu)] if args.qemu else []
+    ran["build"] = built(args.config, settings, str(configuration_of(args)))
+    ran["config"] = digest_of(settings)
+    return ran, made_by(args, lab)
+
+
 def file_results(args: argparse.Namespace) -> None:
     """File each result under --results, or raise why they leave no record."""
     results: Path = args.results
@@ -360,14 +377,10 @@ def file_results(args: argparse.Namespace) -> None:
     for fact in map(facts.joinpath, FACTS):
         need(fact.is_file(), f"{fact} does not exist: the run copies it")
     expected = expected_in(args.expected) if args.expected else None
-    who = made_by(args, lab)
     settings = config.read_bytes()
     subject, name = placed(None, commit, args.project)
     directory = commit_under(args.records / args.project, name)
-    ran: Json = {"tools": [installed("blktests", facts)]}
-    ran["tools"] += [qemu_of(args.qemu)] if args.qemu else []
-    ran["build"] = built(config, settings, str(configuration_of(args)))
-    ran["config"] = digest_of(settings)
+    ran, who = ran_of(args, settings, lab)
     where = {"machine": machine_of(facts)}
     links = links_of(facts / "devices")
     reasons, devices = printed_of(results)
@@ -377,9 +390,13 @@ def file_results(args: argparse.Namespace) -> None:
     # Every result is read before a record is written: one that cannot be
     # read leaves none.
     runs: list[tuple[Path, Json, Json]] = []
-    unnamed = 0
+    unnamed = cut = 0
     for result in found:
         skip = (result.directory, result.test)
+        # check writes the fields in any order.
+        if not result.fields.keys() >= {"status", "date"}:
+            cut += 1
+            continue
         if result.fields.get("status") == "not run" and skip not in skips:
             continue
         # A device cut from the directory would be a guess: a link's name
@@ -400,9 +417,11 @@ def file_results(args: argparse.Namespace) -> None:
     for filed, tested, entry in new:
         write(filed, merged(filed, tested, entry))
     wrote = len(new)
+    unknown = len(found) - len(runs) - unnamed - cut
     left = {
-        "did not run, and nothing kept their reason": len(found) - len(runs) - unnamed,
+        "did not run, and nothing kept their reason": unknown,
         "ran on a device, and nothing kept its name": unnamed,
+        "were cut off before they ended": cut,
         "are recorded already": len(runs) - wrote,
     }
     say_left(left, len(found))
