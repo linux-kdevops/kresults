@@ -2053,7 +2053,8 @@ class Comparison:
             apart = above(theirs, ours) is not None
         else:
             gap = abs(found[0] - found[1])
-            apart = gap >= SECONDS_APART and gap * 100 >= PERCENT_APART * found[1]
+            share = gap * 100 >= PERCENT_APART * found[1]
+            apart = gap >= SECONDS_ALONE or (gap >= SECONDS_APART and share)
         return found if apart else None
 
     @property
@@ -5211,9 +5212,11 @@ def invocation_html(record: Record) -> str:
 # The samples a side needs before the site says its numbers moved.
 ENOUGH = 3
 # With fewer, how far apart two medians of run time must lie for a head to
-# give the base's, in seconds and in percent of the base's (designs/site.md).
+# give the base's: SECONDS_APART and PERCENT_APART of the base's, or
+# SECONDS_ALONE (designs/site.md).
 SECONDS_APART = 5
 PERCENT_APART = 20
+SECONDS_ALONE = 60
 
 
 def figure(value: float) -> str:

@@ -5273,14 +5273,17 @@ class RunTime(unittest.TestCase):
                 )
                 self.assertEqual(len(self.rows(key, one, other)), 1)
                 # Ranges that overlap give nothing, however far the medians.
-                overlap = ran(took("pass", 10, 50, 51, **fields))
+                overlap = ran(took("pass", 10, 80, 81, **fields))
                 self.assertEqual(
-                    self.shown(key, overlap, fast), ("51 s", [("none", "pass")])
+                    self.shown(key, overlap, fast), ("81 s", [("none", "pass")])
                 )
                 self.assertEqual(self.rows(key, overlap, fast), [])
 
     def test_medians_with_fewer_runs(self) -> None:
-        self.assertEqual((render.SECONDS_APART, render.PERCENT_APART), (5, 20))
+        self.assertEqual(
+            (render.SECONDS_APART, render.PERCENT_APART, render.SECONDS_ALONE),
+            (5, 20, 60),
+        )
         for key, fields in TIMED.items():
             for now, then, apart in (
                 # 5 s, and 20% of 25.
@@ -5296,6 +5299,13 @@ class RunTime(unittest.TestCase):
                 (4, 0, False),
                 (1, 369, True),
                 (141, 81, True),
+                # 60 s whatever the percent, 59 s only at 20%.
+                (1291, 1231, True),
+                (1290, 1231, False),
+                (1171, 1231, True),
+                (1172, 1231, False),
+                (1051, 1231, True),
+                (259, 200, True),
             ):
                 with self.subTest(key=key, now=now, then=then):
                     mine = ran(took("pass", now, **fields))

@@ -126,11 +126,13 @@ About is Octicons', under MIT.
   runs a side or more, apart is where the ranges do not overlap, and the
   table under the entry's run gives both sides' runs as a row. With
   fewer on either side, it is where the medians differ by at least 5 s
-  and 20% of the base's, and no row repeats the head. A head with no
-  base time gives the latest run's, as the run's line does. Run times
-  are whole seconds: given wherever the medians differed, a base time
-  showed in 69 heads of 340 on that page, 51 of them 1 s apart or less,
-  and 4 remain.
+  and 20% of the base's, or by at least 60 s; no row repeats the head.
+  A head with no base time gives the latest run's, as the run's line
+  does. Run times are whole seconds: given wherever the medians
+  differed, a base time showed in 69 heads of 340 on that page, 51 of
+  them 1 s apart or less, and 4 remain. A long test can lie minutes
+  apart under 20%: on another series, nvme0n1/block/011 ran 1051 s
+  against 1231 s, 14.6% apart.
 - Times are set against each other only between runs of one verdict,
   the one both sides came to or a pass where either is unstable, on
   machines alike in CPU, CPU count and memory. The runs are those an
