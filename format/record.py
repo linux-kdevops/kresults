@@ -112,6 +112,8 @@ REPORTED = frozenset({"status", "exit", "output", "invocations"})
 # reader takes: each version adds to the one before (CHANGES.md).
 SCHEMA = 2
 VERSIONS = frozenset({1, 2})
+# What ends the name of a file being written, which starts with a dot.
+TEMPORARY = ".tmp"
 # What git describe --dirty adds to the name of a tree with changes.
 DIRTY = "-dirty"
 # What joins the profiles of a configuration where a build is named as text:
@@ -847,10 +849,23 @@ def write(file: Path, data: Json | bytes, kind: str = "record") -> None:
     if not isinstance(data, bytes):
         data = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()
     file.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as temporary:
-        temporary.write(data)
-    Path(temporary.name).chmod(0o644)
-    Path(temporary.name).replace(file)
+    # Hidden, so that what commits a directory of records whole takes no file
+    # being written beside them, nor one a killed writer left (README.md).
+    with tempfile.NamedTemporaryFile(
+        dir=file.parent, prefix=f".{file.name}.", suffix=TEMPORARY, delete=False
+    ) as temporary:
+        written = Path(temporary.name)
+        try:
+            temporary.write(data)
+        except BaseException:
+            written.unlink()
+            raise
+    try:
+        written.chmod(0o644)
+        written.replace(file)
+    except BaseException:
+        written.unlink(missing_ok=True)
+        raise
     sys.stderr.write(f"{kind}: {file}\n")
 
 

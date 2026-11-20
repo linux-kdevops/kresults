@@ -155,6 +155,38 @@ class Layout(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "record reads the tree with git")
+class Write(unittest.TestCase):
+    def test_a_file_is_written_under_a_hidden_name(self) -> None:
+        with tempfile.TemporaryDirectory() as top:
+            file = Path(top) / "sparse" / "a.o.json"
+            replaced: list[str] = []
+            replace = Path.replace
+
+            def seen(path: Path, target: Path) -> Path:
+                replaced.append(path.name)
+                return replace(path, target)
+
+            with (
+                mock.patch.object(Path, "replace", seen),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                record.write(file, {"schema": 2})
+            (name,) = replaced
+            self.assertTrue(name.startswith(".a.o.json.") and name.endswith(".tmp"))
+            self.assertEqual(json.loads(file.read_text()), {"schema": 2})
+            self.assertEqual([one.name for one in file.parent.iterdir()], ["a.o.json"])
+
+    def test_a_write_that_fails_leaves_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as top:
+            file = Path(top) / "a.json"
+            with (
+                mock.patch.object(Path, "replace", side_effect=OSError("full")),
+                self.assertRaises(OSError),
+            ):
+                record.write(file, b"x")
+            self.assertEqual(list(Path(top).iterdir()), [])
+
+
 class RecordTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

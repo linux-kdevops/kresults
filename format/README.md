@@ -407,6 +407,10 @@ qemu/                                    another project
   `untagged`. Under a year lie only its months, `01` to `12`, under a
   month only its days, and under a day only its series and the tips of
   branches. No directory or file is a symbolic link.
+- A writer writes each file under a hidden name beside it, a dot, its
+  name and a suffix that ends in `.tmp`, and renames it when it is
+  whole. A writer killed before the rename leaves the hidden file, which
+  no record names: a repository of records ignores `.*.tmp`.
 - A build is its configuration, kbuild's `ARCH` and the compiler, and
   an entry names it as `build`. The compiler is `clang` when `LLVM` is
   set and not empty, else `gcc`. A record's name may name the compiler of
