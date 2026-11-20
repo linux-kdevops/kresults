@@ -150,12 +150,17 @@ About is Octicons', under MIT.
   has no base time, nor has one with no base record or an unreadable
   one. Nor has `make/all`: one series ran it in 225 s, then in 2 or 3 s
   each time over a tree already built.
-- A head has `slower` or `faster` beside the comparison's badge where
-  the times pass the rule a benchmark's numbers follow (The pages). It
-  gives no verdict, and the rule of one badge only keeps a verdict from
-  being said twice. Of the 261 blktests records that passed on both
-  sides of that series, 19 ran three times or more a side, and in none
-  did the ranges come apart, so neither badge shows there.
+- Where a head gives its base's time, both times are yellow where the
+  series is slower and green where it is faster, with a title that says
+  which. In grey the 4 base times of that page read alike, though the
+  series is faster in 3. With three runs a side or more, a `slower` or
+  `faster` badge stands beside the comparison's, and the run-time row
+  carries the same badge: a time is neither better nor worse, and the
+  row had said `worse` in red beside a yellow `slower`. The badge gives
+  no verdict, and the rule of one badge only keeps a verdict from being
+  said twice. Of the 261 blktests records that passed on both sides of
+  that series, 19 ran three times or more a side, and in none did the
+  ranges come apart, so neither badge shows there.
 
 ### The pages
 
@@ -257,14 +262,14 @@ About is Octicons', under MIT.
 - An entry whose runs measured numbers has a table under its run, a row
   for each metric: the base's samples and the series', each as their
   median, their range and their count, and the ratio of the medians. A
-  row says `better` or `worse` only where the two ranges do not overlap
-  and each side has three samples or more. Where they overlap it says
-  within noise, and with fewer samples nothing: two runs of one kernel
-  differ, and one sample a side would call that a change. The base's
-  samples are those of its entry that ran the same job. No verdict comes
-  of a number: a record's status says its benchmark ran, and the counts
-  of a page are of statuses. A note under the table says what a cell
-  holds, since `81 (81..81, 1)` names none of its parts.
+  metric's row says `better` or `worse` only where the two ranges do not
+  overlap and each side has three samples or more. Where they overlap it
+  says within noise, and with fewer samples nothing: two runs of one
+  kernel differ, and one sample a side would call that a change. The
+  base's samples are those of its entry that ran the same job. No
+  verdict comes of a number: a record's status says its benchmark ran,
+  and the counts of a page are of statuses. A note under the table says
+  what a cell holds, since `81 (81..81, 1)` names none of its parts.
 - A whole row is a link. Safari positions no table row, so the link's
   box is each cell and not the row.
 - The series table has a fixed layout with one set of column widths. A

@@ -294,6 +294,9 @@ td.num, th.num { text-align: right; }
   border-radius: 3px; border: 1px solid currentColor; white-space: nowrap; }
 .pass { color: var(--status-reviewed); } .fail { color: var(--status-failed); }
 .warn { color: var(--status-inreview); } .none { color: var(--text-dim); }
+/* A head's run time against its base's, as text: --warn-text reads at 5.5:1
+   on a light card, where --status-inreview reads at 3.0:1. */
+.slower { color: var(--warn-text); } .faster { color: var(--status-reviewed); }
 .error { color: var(--status-error); }
 .suite { white-space: nowrap; margin-right: 8px; }
 .nowrap { white-space: nowrap; }
@@ -5213,13 +5216,14 @@ def entry_head(key: str, entry: Entry | None, comparison: Comparison | None) -> 
     elif isinstance(entry, Unreadable):
         head.append(badge(Change.UNREADABLE.kind, Change.UNREADABLE.value))
     if isinstance(entry, Record):
-        machine = entry.host.label if entry.host else None
-        on = f' title="on {escape(machine)}"' if machine else ""
-        took = f"{entry.seconds} s"
+        said = [f"on {entry.host.label}"] if entry.host else []
+        kind, took = "muted", f"{entry.seconds} s"
         if comparison is not None and (medians := comparison.medians):
             ours, theirs = map(figure, medians)
-            took = f"{ours} s, base {theirs} s"
-        head.append(f'<span class="muted"{on}>{took}</span>')
+            kind, took = pace_of(medians), f"{ours} s, base {theirs} s"
+            said.insert(0, f"{kind} than the base")
+        title = f' title="{escape(", ".join(said))}"' if said else ""
+        head.append(f'<span class="{kind}"{title}>{took}</span>')
     return "".join(head)
 
 
@@ -5313,12 +5317,22 @@ def moved(base: Sequence[float], series: Sequence[float], *, higher: bool) -> st
     return badge("pass", "better") if up == higher else badge("fail", "worse")
 
 
+# A badge's colour for what pace_of() says.
+PACE = {"slower": "warn", "faster": "pass"}
+
+
+def pace_of(medians: tuple[float, float]) -> str:
+    """Whether the series' median, the first, is slower or faster than the base's."""
+    ours, theirs = medians
+    return "slower" if ours > theirs else "faster"
+
+
 def pace(comparison: Comparison) -> str:
     """A badge, slower or faster, where run times lie apart by moved()'s rule."""
     if not comparison.sampled or (medians := comparison.medians) is None:
         return ""
-    ours, theirs = medians
-    return badge("warn", "slower") if ours > theirs else badge("pass", "faster")
+    word = pace_of(medians)
+    return badge(PACE[word], word)
 
 
 def ratio_figure(value: float) -> str:
@@ -5333,16 +5347,16 @@ def ratio_figure(value: float) -> str:
 
 
 def compared_row(
-    name: str, base: Sequence[float], own: Sequence[float], *, higher: bool
+    name: str, base: Sequence[float], own: Sequence[float], mark: str
 ) -> list[str]:
-    """A row of a series' metrics: each side, the ratio of medians, and the mark."""
+    """A row of a series' metrics: each side, the ratio of medians, and mark."""
     ratio = median(own) / median(base) if base and median(base) else None
     return [
         escape(name),
         spread(base),
         spread(own),
         "" if ratio is None else ratio_figure(ratio),
-        moved(base, own, higher=higher),
+        mark,
     ]
 
 
@@ -5363,12 +5377,14 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
         if series:
             against = comparison.against if comparison else ()
             base = [metric.value for metric in against if metric.name == name]
-            rows.append(compared_row(label, base, own, higher=last.higher))
+            mark = moved(base, own, higher=last.higher)
+            rows.append(compared_row(label, base, own, mark))
         else:
             rows.append([escape(label), spread(own)])
     if series and comparison and comparison.sampled and comparison.medians:
         ours, theirs = comparison.took
-        rows.append(compared_row("run time (s)", theirs, ours, higher=False))
+        # The head's badge, not a benchmark's better or worse (designs/site.md).
+        rows.append(compared_row("run time (s)", theirs, ours, pace(comparison)))
     if not rows:
         return ""
     sides = ["Base", "Series"] if series else ["Samples"]

@@ -5269,6 +5269,26 @@ def took(
     return found
 
 
+# The contrast WCAG's level AA asks of text, and where sRGB's curve turns.
+WCAG_AA = 4.5
+SRGB_KNEE = 0.03928
+
+
+def contrast(one: str, other: str) -> float:
+    """WCAG's contrast ratio of two colours written #rrggbb or #rgb."""
+    shades: list[float] = []
+    for given in (one, other):
+        colour = re.sub(r"^#(\w)(\w)(\w)$", r"#\1\1\2\2\3\3", given)
+        channels = (int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5))
+        r, g, b = (
+            c / 12.92 if c <= SRGB_KNEE else ((c + 0.055) / 1.055) ** 2.4
+            for c in channels
+        )
+        shades.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
+    dark, light = sorted(shades)
+    return (light + 0.05) / (dark + 0.05)
+
+
 class RunTime(unittest.TestCase):
     """A series' run time beside its base's, whatever tool ran."""
 
@@ -5295,8 +5315,8 @@ class RunTime(unittest.TestCase):
         """The time a series' head gives, and its badges."""
         now = render.representative(mine)
         head = render.entry_head(key, now, self.compare(key, mine, theirs))
-        time = re.findall(r'<span class="muted"[^>]*>([^<]*)</span>', head)[-1]
-        return time, re.findall(r'<span class="badge (\w+)">([^<]*)</span>', head)
+        time = re.findall(r'<span class="(?!badge)[^"]*"[^>]*>([^<]*)</span>', head)
+        return time[-1], re.findall(r'<span class="badge (\w+)">([^<]*)</span>', head)
 
     def rows(
         self,
@@ -5411,9 +5431,60 @@ class RunTime(unittest.TestCase):
                 self.assertEqual(shown, ("21 s, base 10 s", [("none", "pass")]))
                 self.assertEqual(self.rows(key, mine, theirs), [])
 
+    def test_coloured(self) -> None:
+        on = "AMD Ryzen 9, 32 CPUs, 128 GiB"
+        for key, fields in TIMED.items():
+            for now, then, shown in (
+                (
+                    (141,),
+                    (81,),
+                    (
+                        f'<span class="slower" title="slower than the base, on {on}">'
+                        "141 s, base 81 s</span>"
+                    ),
+                ),
+                (
+                    (1,),
+                    (369,),
+                    (
+                        f'<span class="faster" title="faster than the base, on {on}">'
+                        "1 s, base 369 s</span>"
+                    ),
+                ),
+                ((141,), (141,), f'<span class="muted" title="on {on}">141 s</span>'),
+                (
+                    (20, 22, 21),
+                    (10, 12, 11),
+                    (
+                        '<span class="badge warn">slower</span>'
+                        f'<span class="slower" title="slower than the base, on {on}">'
+                        "21 s, base 11 s</span>"
+                    ),
+                ),
+            ):
+                with self.subTest(key=key, now=now, then=then):
+                    mine = ran(took("pass", *now, **fields))
+                    theirs = ran(took("pass", *then, **fields))
+                    comparison = self.compare(key, mine, theirs)
+                    head = render.entry_head(
+                        key, render.representative(mine), comparison
+                    )
+                    self.assertTrue(head.endswith(shown), head)
+
+    def test_colours_read(self) -> None:
+        for kind in ("slower", "faster"):
+            found = re.search(rf"\.{kind} {{ color: var\((--[\w-]+)\); }}", render.CSS)
+            self.assertIsNotNone(found, kind)
+            token = cast("re.Match[str]", found)[1]
+            for theme in (render.LIGHT, render.DARK):
+                tokens = dict(re.findall(r"(--[\w-]+): (#[0-9a-f]{3,6});", theme))
+                with self.subTest(kind=kind, token=token):
+                    ratio = contrast(tokens[token], tokens["--card-bg"])
+                    self.assertGreaterEqual(ratio, WCAG_AA)
+
     def test_row(self) -> None:
-        worse = '<span class="badge fail">worse</span>'
-        better = '<span class="badge pass">better</span>'
+        slower = '<span class="badge warn">slower</span>'
+        faster = '<span class="badge pass">faster</span>'
         name = "run time (s)"
         for key, fields in TIMED.items():
             with self.subTest(key=key):
@@ -5421,11 +5492,11 @@ class RunTime(unittest.TestCase):
                 fast = ran(took("pass", 10, 12, 11, **fields))
                 self.assertEqual(
                     self.rows(key, slow, fast),
-                    [[name, "11 (10..12, 3)", "21 (20..22, 3)", "1.91", worse]],
+                    [[name, "11 (10..12, 3)", "21 (20..22, 3)", "1.91", slower]],
                 )
                 self.assertEqual(
                     self.rows(key, fast, slow),
-                    [[name, "21 (20..22, 3)", "11 (10..12, 3)", "0.524", better]],
+                    [[name, "21 (20..22, 3)", "11 (10..12, 3)", "0.524", faster]],
                 )
                 small = (
                     ran(took("pass", 1, 1, 1, **fields)),
@@ -5433,14 +5504,14 @@ class RunTime(unittest.TestCase):
                 )
                 self.assertEqual(
                     self.rows(key, *small),
-                    [[name, "369 (368..370, 3)", "1 (1..1, 3)", "0.00271", better]],
+                    [[name, "369 (368..370, 3)", "1 (1..1, 3)", "0.00271", faster]],
                 )
                 # A base that took 0 s has no ratio.
                 mine = ran(took("pass", 6, 6, 7, **fields))
                 theirs = ran(took("pass", 0, 0, 0, **fields))
                 self.assertEqual(
                     self.rows(key, mine, theirs),
-                    [[name, "0 (0..0, 3)", "6 (6..7, 3)", "", worse]],
+                    [[name, "0 (0..0, 3)", "6 (6..7, 3)", "", slower]],
                 )
                 comparison = self.compare(key, slow, fast)
                 now = render.representative(slow)
