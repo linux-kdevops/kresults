@@ -171,8 +171,13 @@ the directory the run wrote and the build as ``krecord run`` takes it:
 The directory holds ``machine/``, the facts of the machine under test,
 and what ``check`` printed for each group asked for, as ``NAME.stdout``:
 a test that did not run is a skip with the reason printed there, and
-leaves no record without it. A ``machine/url`` the run copies there is
-the ``url`` of blktests, where its source can be read. ``--qemu FILE``
+a test that ran on a device takes the device's name from there. Either
+leaves no record without its line. A ``machine/url`` the run copies there
+is the ``url`` of blktests, where its source can be read. A
+``machine/devices`` lists the machine's device links, as
+``find /dev/disk/by-id /dev/mapper -mindepth 1 -maxdepth 1`` prints them,
+and a test's ``TEST_DEVS`` is the link with the name ``check`` printed,
+else ``/dev/`` and that name. ``--qemu FILE``
 names the QEMU of the machine as a second tool. A result filed already
 is left as it is.
 

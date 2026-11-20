@@ -75,6 +75,37 @@ SKIPPED = (
     "    runtime    ...  0.046s\n"
     "    fcloop does not support set_marginal_rport\n"
 )
+# What check printed on a QEMU guest whose devices it was given by their
+# links, by the group asked for: on an NVMe namespace, without a condition
+# and with one, on a device-mapper device, on an array, on a device it made
+# itself for want of one, and on none.
+LINKED = {
+    "block": "block/003 => nvme-QEMU_NVMe_Ctrl_nvme0_1 (run various discard"
+    " sizes) [passed]\n"
+    "    runtime  ...  0.282s\n",
+    "nvme": "nvme/035 => nvme-QEMU_NVMe_Ctrl_nvme0_1 (tr=loop) (run mkfs and"
+    " data verification fio job on an NVMeOF passthru controller) [failed]\n"
+    "    runtime  ...  12.017s\n"
+    "    --- tests/nvme/035.out\n"
+    "nvme/002 (tr=rdma) (create many subsystems and test discovery) [not run]\n"
+    "    nvme_trtype=rdma is not supported in this test\n",
+    "zbd": f"zbd/001 => blktests-zoned (sysfs and ioctl){' ' * 20} [passed]\n",
+    "meta": "meta/020 => nvme-QEMU_NVMe_Ctrl_nvme1_1 nvme-QEMU_NVMe_Ctrl_nvme1_2"
+    " (do nothing in test_device_array()) [passed]\n",
+    "scsi": f"scsi/009 => sdb (test scsi atomic writes){' ' * 20} [passed]\n",
+}
+ARRAY = "nvme-QEMU_NVMe_Ctrl_nvme1_1_nvme-QEMU_NVMe_Ctrl_nvme1_2"
+# The links of that guest, as find /dev/disk/by-id /dev/mapper prints them.
+LINKS = (
+    "/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_nvme0\n"
+    "/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_nvme0_1\n"
+    "/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_nvme0_1-part1\n"
+    "/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_nvme1_1\n"
+    "/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_nvme1_2\n"
+    "/dev/disk/by-id/dm-name-blktests-zoned\n"
+    "/dev/mapper/control\n"
+    "/dev/mapper/blktests-zoned\n"
+)
 NVME = "nvme-QEMU_NVMe_Ctrl_nvme0_2_tr_loop"
 SKIPS = ("nodev_tr_rdma/nvme/002", f"{NVME}/nvme/035", "nodev_tr_fc/nvme/071")
 # Each of those skips as a list of expected skips has it.
@@ -264,7 +295,9 @@ class BlktestsTest(unittest.TestCase):
             "nvme/012 (tr=loop bd=file) (run mkfs (xfs))   [not run]\n"
             "    no xfs on a file\n"
             "nvme/035 => nvme0n1 (tr=loop) (run mkfs) [not run]\n"
-            "    no passthru\n",
+            "    no passthru\n"
+            "nvme/034 => nvme0n1 (tr=loop) (run fio on a passthru) [passed]\n"
+            "    runtime  ...  1.682s\n",
         )
         said = self.file().splitlines()
         self.assertEqual(len(said), 6)
@@ -353,6 +386,15 @@ class BlktestsTest(unittest.TestCase):
 
     def test_a_test_on_a_device_asked_for_alone(self) -> None:
         self.result("block/003/nvme0n1/block/003", PASSED.replace("1.682s", "0.282s"))
+        # Without check's line, nothing says which device the test ran on.
+        why = "1 of 1 results ran on a device, and nothing kept its name"
+        self.assertEqual(self.file(), f"no record: {why}\n")
+        self.assertFalse(self.records.exists())
+        self.result(
+            "block-003.stdout",
+            "block/003 => nvme0n1 (run various discard sizes) [passed]\n"
+            "    runtime  ...  0.282s\n",
+        )
         self.file()
         record = self.read("blktests/nvme0n1/block/003.json")
         self.assertEqual(record["subject"]["test"], "block/003")
@@ -360,6 +402,71 @@ class BlktestsTest(unittest.TestCase):
         self.assertEqual(entry["command"], "check block/003")
         self.assertEqual(entry["env"], {"TEST_DEVS": "/dev/nvme0n1"})
         self.assertEqual(entry["invocations"][0]["seconds"], 0)
+
+    def linked(self) -> None:
+        """Write the results of LINKED, each where check put it."""
+        results = {
+            "block/nvme-QEMU_NVMe_Ctrl_nvme0_1/block/003": PASSED,
+            "nvme/nvme-QEMU_NVMe_Ctrl_nvme0_1_tr_loop/nvme/035": FAILED,
+            "nvme/nodev_tr_rdma/nvme/002": NOT_RUN,
+            "zbd/blktests-zoned/zbd/001": PASSED,
+            f"meta/{ARRAY}/meta/020": PASSED,
+            "scsi/sdb/scsi/009": PASSED,
+        }
+        for path, text in results.items():
+            self.result(path, text)
+        for group, printed in LINKED.items():
+            self.result(f"{group}.stdout", printed)
+
+    def test_a_device_is_the_link_the_machine_lists_by_its_name(self) -> None:
+        self.linked()
+        self.result("machine/devices", LINKS)
+        # check's output lost the line of this one.
+        self.result("block/nvme-QEMU_NVMe_Ctrl_nvme0_2/block/004", PASSED)
+        said = self.file().splitlines()
+        why = "1 of 7 results ran on a device, and nothing kept its name"
+        self.assertIn(f"no record: {why}", said)
+        nvme = "/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_nvme0_1"
+        devices = {
+            "nvme-QEMU_NVMe_Ctrl_nvme0_1/block/003": nvme,
+            "nvme-QEMU_NVMe_Ctrl_nvme0_1_tr_loop/nvme/035": nvme,
+            "blktests-zoned/zbd/001": "/dev/mapper/blktests-zoned",
+            f"{ARRAY}/meta/020": "/dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_nvme1_1",
+            "sdb/scsi/009": "/dev/sdb",
+        }
+        for test, device in devices.items():
+            with self.subTest(test=test):
+                (entry,) = self.read(f"blktests/{test}.json")["entries"]
+                self.assertEqual(entry["env"], {"TEST_DEVS": device})
+        (entry,) = self.read("blktests/nodev_tr_rdma/nvme/002.json")["entries"]
+        reason = "nvme_trtype=rdma is not supported in this test\n"
+        self.assertEqual((entry["env"], entry["output"]), ({}, reason))
+        tests = self.records / COMMIT / "blktests"
+        self.assertFalse((tests / "nvme-QEMU_NVMe_Ctrl_nvme0_2").exists())
+        self.result("machine/devices", "/dev/mapper/control\ndev/sdb\n")
+        why = f"{self.results / 'machine' / 'devices'}:2 is no absolute path: dev/sdb"
+        self.assertEqual(self.file(), f"no record: {why}\n")
+
+    def test_a_machine_that_lists_no_links_names_a_device_under_dev(self) -> None:
+        self.result("block/nvme0n1/block/003", PASSED)
+        self.result("nvme/nvme0n1_tr_loop/nvme/035", FAILED)
+        self.result("zbd/nullb1/zbd/001", PASSED)
+        self.result("nvme/nodev_tr_rdma/nvme/002", NOT_RUN)
+        linked = "".join(LINKED.values()).replace(
+            "nvme-QEMU_NVMe_Ctrl_nvme0_1", "nvme0n1"
+        )
+        self.result("run.stdout", linked.replace("blktests-zoned", "nullb1"))
+        self.file()
+        devices = {
+            "nvme0n1/block/003": {"TEST_DEVS": "/dev/nvme0n1"},
+            "nvme0n1_tr_loop/nvme/035": {"TEST_DEVS": "/dev/nvme0n1"},
+            "nullb1/zbd/001": {"TEST_DEVS": "/dev/nullb1"},
+            "nodev_tr_rdma/nvme/002": {},
+        }
+        for test, env in devices.items():
+            with self.subTest(test=test):
+                (entry,) = self.read(f"blktests/{test}.json")["entries"]
+                self.assertEqual(entry["env"], env)
 
     def test_a_test_run_alone_and_in_its_group_is_two_runs(self) -> None:
         self.result("loop/nodev/loop/001", PASSED)

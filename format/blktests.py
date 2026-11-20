@@ -7,9 +7,16 @@ results directory with, in it:
 - machine/, the facts of the machine under test: arch, cpuinfo, meminfo,
   and version, the `git describe` of the blktests that ran; url, where
   that source can be read, is a tool's `url` when the run copies it;
+  devices, when the run copies it, lists the machine's device links, one
+  absolute path a line, as `find /dev/disk/by-id /dev/mapper -mindepth 1
+  -maxdepth 1` prints them;
 - NAME.stdout, what check printed for each group or test the run asked
-  for, which alone says why a test did not run. Without it such a test
-  leaves no record.
+  for, which alone says why a test did not run and which device a test
+  ran on. Without its line there, a test that did not run, or that ran on
+  a device, leaves no record.
+
+A test's TEST_DEVS is the path devices lists whose last name is the one
+check printed of its device, else /dev/ and that name, as /dev/sdb.
 
     krecord blktests --results DIR --config build/.config --configuration NAME ...
     krecord blktests --results DIR --list-skips
@@ -80,13 +87,17 @@ DATE = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")
 STAMP = "%Y-%m-%d %H:%M:%S"
 # An entry's verdict, by the status of a result.
 VERDICTS = {"pass": "pass", "fail": "fail", "not run": "skip"}
-# The line check prints of what did not run, on a device or on none: a test,
-# with its condition if it has one and its description, or a whole group,
-# loop/***, with neither. The lines of its reason follow, indented.
-NOT_RUN = re.compile(
-    r"(\S+?)(?:/\*\*\*|(/\d+))(?: => (\S+))?"
-    r"(?:(?: \(([^()]*)\))? \(.*\))?\s*\[not run\]"
+# The line check prints of a test as it ends, on a device, on an array of
+# them or on none: the test, with its condition if it has one and its
+# description, or a whole group it did not run, loop/***, with neither. The
+# lines of why it did not run follow, indented.
+PRINTED = re.compile(
+    r"(\S+?)(?:/\*\*\*|(/\d+))(?: =>((?: [^\s(\[]\S*)+))?"
+    r"(?:(?: \(([^()]*)\))? \(.*\))?\s*\[(passed|failed|not run)\]"
 )
+# Where check puts the results of a test that makes its own device, then
+# its condition after a _, as in nodev_tr_loop.
+NODEV = re.compile(r"nodev(?:_.*)?")
 INDENT = "    "
 # A line check prints above the reasons of a test that ran before it gave
 # up, as "runtime    ...  0.046s": no reason, and another on each run.
@@ -98,6 +109,9 @@ TEST = re.compile(r"[\w-]+(?:/\d+)?")
 # Why each test or group did not run, with the file that says so, by the
 # directory of its results and its name.
 type Reasons = dict[tuple[str, str], tuple[Path, list[str]]]
+# The devices of each test or group, as check names them, by the directory
+# of its results and its name: none, one, or an array's.
+type Devices = dict[tuple[str, str], tuple[str, ...]]
 # A test or a group that did not run, by the directory of its results and
 # its name, as a list of expected skips names it.
 type Skip = tuple[str, str]
@@ -139,13 +153,15 @@ def results_in(results: Path) -> list[Result]:
     ]
 
 
-def reasons_in(results: Path) -> Reasons:
-    """Return why each test or group did not run, as check printed.
+def printed_of(results: Path) -> tuple[Reasons, Devices]:
+    """Return what check printed of each test and group it named.
 
-    A group is named without ***. The last file that names a test or a
-    group gives its reason.
+    That is why it did not run, then the devices it ran on. A group is
+    named without ***. The last file that names a test or a group gives
+    its reason.
     """
     reasons: Reasons = {}
+    devices: Devices = {}
     for file in sorted(results.glob("*.stdout")):
         # The reason being read. An indented line of anything else is kept
         # nowhere.
@@ -155,13 +171,17 @@ def reasons_in(results: Path) -> Reasons:
                 reason.append(line.removeprefix(INDENT))
                 continue
             reason = []
-            if found := NOT_RUN.fullmatch(line):
-                # check names the directory as its device, then its condition
-                # with a _ for each space and each =.
-                postfix = "_" + re.sub("[ =]", "_", found[4]) if found[4] else ""
-                directory = (found[3] or "nodev") + postfix
-                reasons[directory, found[1] + (found[2] or "")] = file, reason
-    return reasons
+            if not (found := PRINTED.fullmatch(line)):
+                continue
+            on = tuple((found[3] or "").split())
+            # check names the directory as its devices, joined by _, then
+            # its condition with a _ for each space and each =.
+            postfix = "_" + re.sub("[ =]", "_", found[4]) if found[4] else ""
+            named = ("_".join(on) or "nodev") + postfix, found[1] + (found[2] or "")
+            devices[named] = on
+            if found[5] == "not run":
+                reasons[named] = file, reason
+    return reasons, devices
 
 
 def groups_in(reasons: Reasons) -> list[Result]:
@@ -220,6 +240,42 @@ def fields_of(file: Path) -> dict[str, str]:
     return {key: value for key, _, value in (line.partition("\t") for line in lines)}
 
 
+def links_of(file: Path) -> dict[str, str]:
+    """Return the device links a machine lists, each by its last name.
+
+    A machine that lists none has none.
+    """
+    if not file.is_file():
+        return {}
+    links: dict[str, str] = {}
+    lines = file.read_text("utf-8", errors="replace").splitlines()
+    for number, line in enumerate(lines, 1):
+        if line.strip():
+            need(line.startswith("/"), f"{file}:{number} is no absolute path: {line}")
+            links[Path(line).name] = line
+    return links
+
+
+def devices_of(result: Result, devices: Devices) -> tuple[str, ...] | None:
+    """Return the devices a result ran on, or None where nothing names them.
+
+    check's line of the test names them. A result under nodev ran on none,
+    with that line or without it.
+    """
+    if NODEV.fullmatch(result.directory):
+        return ()
+    return devices.get((result.directory, result.test))
+
+
+def env_of(devices: Sequence[str], links: Mapping[str, str]) -> dict[str, str]:
+    """Return what a test on devices ran with, as check names them."""
+    if not devices:
+        return {}
+    # An array is given by TEST_CASE_DEV_ARRAY, which no environment sets:
+    # its first device stands for it.
+    return {"TEST_DEVS": links.get(devices[0], f"/dev/{devices[0]}")}
+
+
 def started_of(file: Path, date: str) -> str:
     """Return when a test started, from the date of its result, taken as UTC."""
     need(DATE.fullmatch(date), f"{file} has no date: {date!r}")
@@ -235,21 +291,17 @@ def entry_of(
     *,
     expected: bool | None = None,
 ) -> Json:
-    """Return a result as an entry, less who ran it and on what machine.
+    """Return a result as an entry, less who ran it, on what machine and devices.
 
-    The test ran on the device its result lies under: nodev is no device,
-    for a test that makes its own. One that did not run has its reason, and
-    whether it was expected unless that is None.
+    One that did not run has its reason, and whether it was expected unless
+    that is None.
     """
     file, fields = result.file, result.fields
-    # A condition follows the device's name after a _.
-    device = result.directory.partition("_")[0]
     status = fields.get("status")
     verdict = VERDICTS.get(status or "")
     need(verdict, f"{file} has the status {status!r}")
-    devices = {} if device == "nodev" else {"TEST_DEVS": f"/dev/{device}"}
     entry: Json = {"tools": ran["tools"], "command": f"check {result.test}"}
-    entry |= {"env": devices, "build": ran["build"], "config": ran["config"]}
+    entry |= {"env": {}, "build": ran["build"], "config": ran["config"]}
     entry |= {"status": verdict, "exit": 0}
     if verdict == "skip":
         entry["output"] = output_of(reason, top)
@@ -285,9 +337,16 @@ def list_skips(args: argparse.Namespace) -> None:
     """Print every skip under --results as a list of expected skips has it."""
     results: Path = args.results
     need(results.is_dir(), f"{results} is no directory")
-    reasons = reasons_in(results)
+    reasons, _ = printed_of(results)
     skips = skips_of(results_in(results) + groups_in(reasons), reasons)
     sys.stdout.write(listed(skips, skips))
+
+
+def say_left(left: Mapping[str, int], found: int) -> None:
+    """Print why each count of the results found left no record."""
+    for why, count in left.items():
+        if count:
+            sys.stderr.write(f"no record: {count} of {found} results {why}\n")
 
 
 def file_results(args: argparse.Namespace) -> None:
@@ -310,20 +369,28 @@ def file_results(args: argparse.Namespace) -> None:
     ran["build"] = built(config, settings, str(configuration_of(args)))
     ran["config"] = digest_of(settings)
     where = {"machine": machine_of(facts)}
-    reasons = reasons_in(results)
+    links = links_of(facts / "devices")
+    reasons, devices = printed_of(results)
     found = results_in(results) + groups_in(reasons)
     need(found, f"{results} holds no result")
     skips = skips_of(found, reasons)
     # Every result is read before a record is written: one that cannot be
     # read leaves none.
     runs: list[tuple[Path, Json, Json]] = []
+    unnamed = 0
     for result in found:
         skip = (result.directory, result.test)
         if result.fields.get("status") == "not run" and skip not in skips:
             continue
+        # A device cut from the directory would be a guess: a link's name
+        # holds a _, as a condition's does.
+        if (on := devices_of(result, devices)) is None:
+            unnamed += 1
+            continue
         reason = skips.get(skip, [])
         known = None if expected is None else skip in expected
         entry = entry_of(result, ran, top, reason, expected=known)
+        entry["env"] = env_of(on, links)
         entry["invocations"] = [{**who, **entry["invocations"][0], **where}]
         filed = directory / "blktests" / result.directory / f"{result.test}.json"
         runs.append((filed, {**subject, "test": result.test}, entry))
@@ -334,12 +401,11 @@ def file_results(args: argparse.Namespace) -> None:
         write(filed, merged(filed, tested, entry))
     wrote = len(new)
     left = {
-        "did not run, and nothing kept their reason": len(found) - len(runs),
+        "did not run, and nothing kept their reason": len(found) - len(runs) - unnamed,
+        "ran on a device, and nothing kept its name": unnamed,
         "are recorded already": len(runs) - wrote,
     }
-    for why, count in left.items():
-        if count:
-            sys.stderr.write(f"no record: {count} of {len(found)} results {why}\n")
+    say_left(left, len(found))
     if wrote:
         write_base(directory, subject["commit"], name)
         touch(args.records)
