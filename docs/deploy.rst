@@ -224,6 +224,31 @@ all match, and its group ran to the end. Without one it prints
 ``found=no``. A single run reused says nothing of a test that passes and
 fails by turns: running the base again adds the runs that show it.
 
+``krecord find`` says whether the records hold a run of any command that
+a run on the tree's ``HEAD`` would repeat, and files nothing. Run it at
+the top of the tree, with the record's path under the commit, the
+``.config`` and each tool the entry names:
+
+.. code-block:: console
+
+   $ krecord find --record sparse/init/main.o.json --config build/.config \
+       --tool sparse --tool gcc --command 'make -s C=2 init/main.o' \
+       --env ARCH=x86_64
+   found=yes
+   record=/home/user/.local/state/krecords/linux/v7.4/v7.4-rc2-470-g7e1392a42ea2/sparse/init/main.o.json
+   run=1042
+   started=2026-11-17T18:02:52Z
+   status=fail
+   exit=2
+
+``--tool NAME`` takes the build of the ``NAME`` on ``PATH``, as
+``krecord run`` names it, and ``--tool NAME=BUILD`` the build given. The
+run must have named those tools and no other, under a ``.config`` of the
+same SHA-256, and ended with a verdict. ``--command`` and ``--env``, when
+given, must match as well, every variable of the environment. Without
+such a run it prints ``found=no``, and it exits 1 with the reason where
+it cannot search.
+
 ``krecord lore`` files the :term:`series <Series>` of a maildir that
 lorefetch fills, each under its Message-ID in the day it was posted. Run it
 once lorefetch has added the threads that match a query, with the maildir

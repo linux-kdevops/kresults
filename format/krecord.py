@@ -27,6 +27,7 @@ SUBCOMMANDS = {
     "lore": "lore",
     "sample": "sample",
     "message": "message",
+    "find": "find",
 }
 
 

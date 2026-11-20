@@ -92,6 +92,13 @@ to the records as they now stand, and pushes again. An entry of a series
 is set against the entry of its base with the same build, tools, command
 and environment. A reader says when their `.config` differs.
 
+A run filed can stand for one that would repeat it: on the same commit,
+under a `.config` of the same SHA-256, with the same tools of the same
+builds, and with a verdict, as an `error` has none. A run of a whole
+blktests group must also have the same `shape` (below). A tree with
+changes not committed is never one filed before. `krecord find` and
+`krecord blktests --find` say whether the records hold such a run.
+
 ## Tools
 
 `tools` lists the tool the command runs first, then each tool whose

@@ -261,6 +261,15 @@ public, a change raises the version (`format/CHANGES.md`).
   be the other's. Judged once as the series is filed, nothing
   needs both consoles at once, so the base and the series may run on two
   machines or in two jobs.
+- A record of any tool says by itself whether a producer can reuse it:
+  `krecord find` reads the record a command would write and matches the
+  `.config` hash, the tools by build and no other tool, and the command
+  and environment where given. sparse and smatch read the objects of a
+  build, so a base whose runs are all found needs no build at all. The
+  tools are matched by build alone, since the build names the version,
+  and a tool the caller leaves out must be absent: sparse under another
+  compiler reports otherwise. A run that ended in an `error` stands for
+  none, since nothing says what it would have found.
 
 ## Open
 
