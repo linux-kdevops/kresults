@@ -1638,7 +1638,8 @@ class NotApplied(unittest.TestCase):
         post(self.records, name, wide)
         add_series(self.records, "v1-1-gbuilt", None)
         index = self.page()
-        rows = re.findall(r"<tr data-search.*?</tr>", index, re.DOTALL)
+        search = uncovered((self.output / "search.html").read_text(encoding="utf-8"))
+        rows = re.findall(r"<tr data-search.*?</tr>", search, re.DOTALL)
         states = {
             "nvme: &lt;b&gt;wide&lt;/b&gt;</a>": '<span class="badge none">fetched<',
             "Support for wide discards</a>": '<span class="badge fail">cannot apply<',
@@ -1647,7 +1648,15 @@ class NotApplied(unittest.TestCase):
         for title, state in states.items():
             (row,) = (row for row in rows if title in row)
             self.assertIn(state, row.rpartition("<td>")[2])
-        self.assertIn(' data-week="2026-W45" data-outcome="fetched"', index)
+        self.assertIn(' data-week="2026-W45" data-outcome="fetched"', search)
+        # The index leaves out the series fetched only, and links them.
+        self.assertNotIn("nvme: &lt;b&gt;wide&lt;/b&gt;</a>", index)
+        self.assertIn("Support for wide discards</a>", index)
+        waits = (
+            '<p class="muted">1 fetched series waits for a build:'
+            ' see <a href="./search.html?outcome=fetched">Fetched only</a>.</p>'
+        )
+        self.assertIn(waits, index)
         page = self.page("linux", name)
         self.assertIn("<h1>[PATCH 0/2] nvme: &lt;b&gt;wide&lt;/b&gt;</h1>", page)
         self.assertIn("The series was fetched. Nothing applied it yet.", page)
@@ -5907,11 +5916,12 @@ class Listing(unittest.TestCase):
                 "2 records, 1 finding\t-\t1\t-\tlocal",
             ],
         )
-        # What the listing says of a series is what its row of the index does.
+        # What the listing says of a series is what its row of the search does.
         render.make_site(self.records, self.dir / "public")
-        index = (self.dir / "public" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<b class="fail" title="1 introduced">1</b>', index)
-        self.assertEqual(index.count("<tr data-search"), 5)
+        search = (self.dir / "public" / "search.html").read_text(encoding="utf-8")
+        self.assertIn('<b class="fail" title="1 introduced">1</b>', search)
+        series = search.partition('<section id="bases">')[0]
+        self.assertEqual(series.count("<tr data-search"), 5)
         self.assertFalse((self.dir / "site").exists())
 
     def test_columns_on_a_terminal(self) -> None:

@@ -259,6 +259,10 @@ About is Octicons', under MIT.
   refused it. A producer that watches a mailing list files more series
   than it builds, and a row was the only way to learn that one waits.
   Its page's Thread is the Message-ID a task takes.
+- The index leaves out a series fetched only, and a line above its table
+  counts them and links the search filtered to them; the search keeps
+  every row. Rows with no findings took index pages from the series
+  built.
 - An entry whose runs measured numbers has a table under its run, a row
   for each metric: the base's samples and the series', each as their
   median, their range and their count, and the ratio of the medians. A

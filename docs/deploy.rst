@@ -308,8 +308,8 @@ one project instead, a line each and the newest first, and writes nothing:
    cannot apply             2026-11-17  5        b@example.org  [PATCH v2 0/5] b
    9 records, 2 findings    2026-11-15  2        c@example.org  nvme: c
 
-The state is the one the index shows: ``fetched`` for a series nothing has
-applied, ``cannot apply``, or how many records an applied series has and
+The state is the one the search page shows: ``fetched`` for a series
+nothing has applied, which the index leaves out, ``cannot apply``, or how many records an applied series has and
 how many findings the index counts in them against its
 :term:`base <Base>`, with how many of those it introduced and how many are
 unstable: tests whose runs on one kernel both passed and failed. The date is

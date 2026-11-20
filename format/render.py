@@ -3747,16 +3747,34 @@ def fixed_table(columns: Sequence[tuple[str, str]], body: str) -> str:
     )
 
 
-def series_section(rows: Sequence[str], pager: str = "", bases: str = "") -> str:
-    """The series' table; with no row, a line that links bases, where given."""
+def series_section(
+    rows: Sequence[str], pager: str = "", bases: str = "", fetched: str = ""
+) -> str:
+    """The series' table; with no row, a line that links bases, where given.
+
+    fetched, where given, is a line that links the series fetched only.
+    """
     none_yet = '<tr><td colspan="6" class="muted">No series yet.</td></tr>'
     table = fixed_table(SERIES_COLUMNS, "".join(rows) or none_yet)
-    if bases and not rows:
+    if bases and not rows and not fetched:
         table = (
             '<p class="muted">No series yet. Every record of this project is of'
             f' a base: see <a href="{escape(bases)}">Bases</a>.</p>'
         )
-    return f'<section id="series"><h2>Series</h2>\n{table}{pager}</section>\n'
+    head = f"<h2>Series</h2>\n{fetched}"
+    return f'<section id="series">{head}{table}{pager}</section>\n'
+
+
+def fetched_line(count: int, search: str) -> str:
+    """A line that links the series fetched only, or "" with none."""
+    if not count:
+        return ""
+    href = escape(search_href(search, outcome=Outcome.FETCHED.value))
+    said = "series waits" if count == 1 else "series wait"
+    return (
+        f'<p class="muted">{count} fetched {said} for a build:'
+        f' see <a href="{href}">Fetched only</a>.</p>\n'
+    )
 
 
 def bases_section(rows: Sequence[str], *, dated: bool) -> str:
@@ -3773,11 +3791,11 @@ def bases_section(rows: Sequence[str], *, dated: bool) -> str:
 def index_pages(site: Site) -> dict[str, str]:
     """A project's root pages by name: the series, the bases and the search.
 
-    The series show PER_PAGE a page, newest first; the search holds them all.
-    Each is written under site.page of its name.
+    The series show PER_PAGE a page, newest first, less those fetched only;
+    the search holds them all. Each is written under site.page of its name.
     """
     by_parts, dated, versions = site.by_parts, site.dated, site.versions
-    found: list[tuple[Order, str]] = [
+    found: list[tuple[Order, str, bool]] = [
         (
             row_order(
                 overview.cover,
@@ -3791,6 +3809,7 @@ def index_pages(site: Site) -> dict[str, str]:
                 Marks(versions.get(overview.parts, ())),
                 dated=dated,
             ),
+            False,
         )
         for overview in site.overviews
         if (series := overview.series)
@@ -3801,23 +3820,28 @@ def index_pages(site: Site) -> dict[str, str]:
                 item.cover, item.recorded.when if item.recorded else None, item.parts
             ),
             unapplied_row(item, Marks(versions.get(item.parts, ()))),
+            item.fetched,
         )
         for item in site.unapplied
     ]
-    rows = [row for _, row in sorted(found, key=lambda pair: pair[0])]
+    found.sort(key=lambda one: one[0])
+    rows = [row for _, row, _ in found]
+    paged = [row for _, row, fetched in found if not fetched]
+    waiting = fetched_line(len(rows) - len(paged), site.page("search.html"))
     bases = bases_section(
         [base_row(overview, dated=dated) for overview in site.bases], dated=dated
     )
-    count = max(1, -(-len(rows) // PER_PAGE))
+    count = max(1, -(-len(paged) // PER_PAGE))
     listed = url("", site.page(View.BASES.page)) if site.bases else ""
     pages = {
         page_name(number): listing_page(
             site,
             View.SERIES,
             series_section(
-                rows[(number - 1) * PER_PAGE : number * PER_PAGE],
-                pager_html(number, count, len(rows), site.page("")),
+                paged[(number - 1) * PER_PAGE : number * PER_PAGE],
+                pager_html(number, count, len(paged), site.page("")),
                 listed,
+                waiting,
             ),
         )
         for number in range(1, count + 1)
@@ -3869,10 +3893,10 @@ systems write their results as <a href="{HOME}">{NAME}</a> records, and
 <a href="https://github.com/linux-kdevops/kdevops-ng">kdevops-ng</a> is the first
 that does.</p>
 <h2>Reading it</h2>
-<p><a href="{escape(url("", prefix + "index.html"))}">Series</a> lists each series,
-newest first, with a line per build: a check mark where the series introduced nothing,
-else counts, each named on hover. A series' page shows only what changed from its
-base.</p>
+<p><a href="{escape(url("", prefix + "index.html"))}">Series</a> lists each series
+something applied, newest first, with a line per build: a check mark where the
+series introduced nothing, else counts, each named on hover. A series' page shows
+only what changed from its base.</p>
 <p><a href="{escape(url("", prefix + "bases.html"))}">Bases</a> lists the commits
 series are set against. A base's page shows every output whole.</p>
 <p>The site takes its look from
