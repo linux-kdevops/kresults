@@ -22,6 +22,7 @@ from pathlib import Path
 
 from record import (
     OBJECTS,
+    SCHEMA,
     Json,
     add_build,
     add_tree,
@@ -80,7 +81,7 @@ def objects_of(args: argparse.Namespace) -> tuple[Path, Json]:
     need((config.parent / ".vmlinux.o.cmd").is_file(), f"{config.parent} is not built")
     digest = digest_of(config.read_bytes())
     found = {source: object_of(source, config.parent) for source in sources}
-    objects: Json = {"schema": 1, "commit": commit, "config": digest}
+    objects: Json = {"schema": SCHEMA, "commit": commit, "config": digest}
     objects["objects"] = sorted({object_ for object_ in found.values() if object_})
     objects["unbuilt"] = sorted(source for source in found if not found[source])
     name = digest.removeprefix("sha256:")

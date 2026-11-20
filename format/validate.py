@@ -31,6 +31,7 @@ from record import (
     JOIN,
     OBJECTS,
     UNTAGGED,
+    VERSIONS,
     YEAR,
     is_commit_in,
     is_message,
@@ -74,6 +75,7 @@ class Entry(TypedDict):
 
 
 class Record(TypedDict):
+    schema: int
     subject: TreeSubject | SeriesSubject
     entries: list[Entry]
 
@@ -97,13 +99,20 @@ class Objects(TypedDict):
 
 # The versions this validator knows. A file of any other is refused, so a
 # reader learns a version before a producer writes it (CHANGES.md).
-KNOWN = frozenset({1})
+KNOWN = VERSIONS
 # The abbreviated hash in the name git describe gives a commit that no tag
 # names: all of the name, or what follows a tag and a count.
 HASH = re.compile(r"(?:.+-\d+-g)?([0-9a-f]{12,})")
 # A home directory where a path starts, or right after an option as in
 # -I/home/x. Inside a longer path, home is a directory of the tree.
 HOME = re.compile(r"(?<![\w.~])(?:-\w+)?/(?:home|Users)/[^/\s]")
+# The fields of an entry each version after the first added, and the version.
+ADDED = {"shape": 2, "tests": 2}
+# The fields of the run of a whole blktests group, blktests/GROUP.json, and
+# of no other record.
+GROUP_FIELDS = frozenset({"shape", "tests"})
+BLKTESTS = "blktests"
+GROUP_DEPTH = 2
 # A .config kept under its commit, by the SHA-256 of what it holds.
 KEPT = re.compile(r"([0-9a-f]{64})\.config")
 # The longest name a directory takes, which a page's address makes of a
@@ -383,6 +392,22 @@ def check_entry(entry: Entry, *, built: bool | None) -> Iterator[str]:
         yield f"is a {entry['status']}, and only a skip is expected or not"
 
 
+def check_added(place: Place, record: Record) -> Iterator[str]:
+    """Yield what a record holds of the fields a version added after its own.
+
+    And of a group's fields, on a record that is no run of a blktests group.
+    """
+    group = len(place.below) == GROUP_DEPTH and place.below[0] == BLKTESTS
+    for number, entry in enumerate(record["entries"], 1):
+        fields = cast("dict[str, object]", entry)
+        held = sorted(fields.keys() & GROUP_FIELDS)
+        if held and not group:
+            yield f"entry {number} has {', '.join(held)}, of a blktests group alone"
+        for name, version in ADDED.items():
+            if record["schema"] < version and name in fields:
+                yield f"entry {number} has {name}, which version {version} added"
+
+
 def check_entries(place: Place, entries: list[Entry]) -> Iterator[str]:
     runs: dict[str, int] = {}
     # A series is read before any build of it.
@@ -410,6 +435,7 @@ def check_record(place: Place, record: Record) -> Iterator[str]:
     elif place.name != subject["message_id"]:
         yield f"lies under {place.name}/, not {subject['message_id']}/"
     yield from check_entries(place, record["entries"])
+    yield from check_added(place, record)
 
 
 def check_series(place: Place, series: Series) -> Iterator[str]:

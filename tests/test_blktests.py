@@ -143,6 +143,8 @@ CONSOLE = [
     "[    0.000000] Linux version 7.3.0 (user@build) #1 SMP",
     "[    0.130000] watchdog: Delayed init of the lockup detector failed: -19",
 ]
+# The digest of what makes a machine, as its producer computes it.
+SHAPE = "5" * 64
 QEMU = "QEMU emulator version 11.0.93 (v11.1.0-rc2-19-gc62733676086)"
 INVOCATION = {
     "producer": {"name": "example-ci", "version": "1.0"},
@@ -534,10 +536,10 @@ class BlktestsTest(unittest.TestCase):
         said = self.file(f"--console={missing}")
         self.assertEqual(said, f"no record: {missing} does not exist\n")
 
-    def test_the_qemu_of_the_machine_is_the_second_tool(self) -> None:
+    def qemu(self) -> Path:
+        """Return a QEMU of no package, as one built from its tree."""
         fakes = self.root / "bin"
-        fakes.mkdir()
-        # The QEMU is of no package, as one built from its tree.
+        fakes.mkdir(exist_ok=True)
         scripts = {"qemu-system-x86_64": f"echo '{QEMU}'", "dpkg-query": "exit 1"}
         for name, script in scripts.items():
             (fakes / name).write_text(f"#!/bin/sh\n{script}\n")
@@ -547,6 +549,10 @@ class BlktestsTest(unittest.TestCase):
         self.enterContext(mock.patch.object(record, "OS_RELEASE", release))
         path = f"{fakes}{os.pathsep}{os.environ['PATH']}"
         self.enterContext(mock.patch.dict(os.environ, {"PATH": path}))
+        return fakes / "qemu-system-x86_64"
+
+    def test_the_qemu_of_the_machine_is_the_second_tool(self) -> None:
+        fakes = self.qemu().parent
         self.result("loop/nodev/loop/001", PASSED)
         self.file(f"--qemu={fakes / 'qemu-system-x86_64'}")
         (entry,) = self.read("blktests/nodev/loop/001.json")["entries"]
@@ -746,6 +752,126 @@ class BlktestsTest(unittest.TestCase):
         missing = self.root / "none"
         said = self.file(f"--expected={missing}")
         self.assertEqual(said, f"no record: {missing} does not exist\n")
+
+    def group(self) -> None:
+        """Write the results of a group that passed one test and failed one."""
+        self.result("block/nvme0n1/block/001", PASSED)
+        self.result("block/nvme0n1/block/002", FAILED.replace("52", "58"))
+        self.result(
+            "block.stdout",
+            "block/001 => nvme0n1 (stress device hotplugging) [passed]\n"
+            "block/002 => nvme0n1 (remove a device while tracing) [failed]\n",
+        )
+
+    def find(self, *options: str) -> tuple[int, str, str]:
+        """Search for the run of the group block on that QEMU and machine."""
+        argv = ["--find=block", f"--shape={SHAPE}", "--config=build/.config"]
+        argv += [f"--blktests={VERSION}", f"--qemu={self.qemu()}", *options]
+        argv.insert(0, f"--records={self.records}")
+        with (
+            contextlib.chdir(self.tree),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            status = blktests.main(argv)
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_a_group_that_ended_is_a_run_of_its_own(self) -> None:
+        self.group()
+        # check has not exited: the group's run is no record.
+        self.file(f"--shape={SHAPE}")
+        self.assertFalse((self.records / COMMIT / "blktests" / "block.json").exists())
+        self.result("block.done", "")
+        said = self.file(f"--shape={SHAPE}")
+        self.assertEqual(
+            said,
+            f"record: {self.records / COMMIT}/blktests/block.json\n"
+            "no record: 2 of 2 results are recorded already\n",
+        )
+        record = self.read("blktests/block.json")
+        self.assertEqual(record["subject"]["test"], "block")
+        (entry,) = record["entries"]
+        expected: Json = {"command": "check block", "shape": f"sha256:{SHAPE}"}
+        expected |= {"status": "fail", "exit": 1, "output": "nvme0n1/block/002\n"}
+        expected |= {"tests": 2, "env": {}}
+        self.assertEqual({name: entry[name] for name in expected}, expected)
+        self.assertEqual(entry["invocations"], [INVOCATION | {"seconds": 4}])
+        said = self.file(f"--shape={SHAPE}")
+        self.assertEqual(said, "no record: 2 of 2 results are recorded already\n")
+        # Without a shape, nothing says the run can stand for another.
+        self.result("loop/nodev/loop/001", PASSED)
+        self.result("loop.done", "")
+        self.file()
+        self.assertFalse((self.records / COMMIT / "blktests" / "loop.json").exists())
+        said = self.file("--shape=abc")
+        self.assertEqual(said, "no record: --shape abc is no SHA-256 in hexadecimal\n")
+
+    def test_a_group_resumed_after_a_crash_is_one_run(self) -> None:
+        console = self.crashed()
+        stdout, _ = self.filed(f"--console={console}", f"--shape={SHAPE}")
+        self.assertEqual(stdout, "crashed=block/003\n")
+        # The guest ran the rest of the group, and its output holds that alone.
+        # The producer changed between the two parts, and named the run anew.
+        self.result("block/nvme0n1/block/004", PASSED.replace("52", "59"))
+        self.result("block.stdout", "block/004 => nvme0n1 (run fio) [passed]\n")
+        self.result("block.done", "")
+        argv = ["--producer=example-ci", "--producer-version=2.0", "--run=run-2"]
+        argv += ["--config=build/.config", "--configuration=block-layer"]
+        self.assertEqual(self.run_on(f"--shape={SHAPE}", *argv)[:2], (0, ""))
+        (entry,) = self.read("blktests/block.json")["entries"]
+        verdict: Json = {"status": "fail", "output": "nvme0n1/block/003\n", "tests": 4}
+        self.assertEqual({name: entry[name] for name in verdict}, verdict)
+        # A run on another machine is no part of it.
+        self.result("machine/meminfo", "MemTotal:        4096 kB\n")
+        self.result(
+            "block/nvme0n1/block/004", PASSED.replace("52", "59").replace("17", "18")
+        )
+        self.result("block/nvme0n1/block/001", PASSED.replace("17", "18"))
+        self.result("block/nvme0n1/block/002", PASSED.replace("17", "18"))
+        self.result(
+            "block.stdout",
+            "".join(
+                f"block/{test} => nvme0n1 (a test) [passed]\n"
+                for test in ("001", "002", "004")
+            ),
+        )
+        self.file(f"--shape={SHAPE}")
+        entries = self.read("blktests/block.json")["entries"]
+        self.assertEqual(
+            [(one["status"], one["tests"]) for one in entries],
+            [("fail", 4), ("pass", 3)],
+        )
+
+    def test_find_a_run_of_a_group(self) -> None:
+        self.assertEqual(self.find(), (0, "found=no\n", ""))
+        self.group()
+        self.result("block.done", "")
+        self.file(f"--shape={SHAPE}", f"--qemu={self.qemu()}")
+        status, stdout, stderr = self.find()
+        group = self.records / COMMIT / "blktests" / "block.json"
+        facts = (
+            f"found=yes\nrecord={group}\nrun=run-1\nstarted=2026-11-17T18:02:52Z\n"
+            "status=fail\ntests=2\n"
+        )
+        self.assertEqual((status, stdout, stderr), (0, facts, ""))
+        # Another shape, another blktests or another .config is another run.
+        for option in (
+            f"--shape={'0' * 64}",
+            "--blktests=v2026.10.01",
+            "--config=other",
+        ):
+            with self.subTest(option=option):
+                (self.tree / "other").write_text(CONFIG + "CONFIG_NVME_CORE=y\n")
+                self.assertEqual(self.find(option)[1], "found=no\n")
+        # A tree with changes is never the tree that ran.
+        (self.tree / "change").write_text("")
+        subprocess.run(  # noqa: S603
+            ["git", "-C", str(self.tree), "add", "change"],  # noqa: S607
+            check=True,
+        )
+        self.assertEqual(self.find()[1], "found=no\n")
+        status, _, stderr = self.find("--config=none")
+        self.assertEqual((status, stderr), (1, "no search: none does not exist\n"))
 
     def test_results_without_the_version_of_blktests_leave_no_record(self) -> None:
         self.result("loop/nodev/loop/001", PASSED)

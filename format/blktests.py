@@ -20,6 +20,7 @@ check printed of its device, else /dev/ and that name, as /dev/sdb.
 
     krecord blktests --results DIR --config build/.config --configuration NAME ...
     krecord blktests --results DIR --list-skips
+    krecord blktests --find GROUP --shape HEX --config FILE --blktests BUILD --qemu FILE
 
 --qemu names the QEMU the machine under test ran on, a tool of each entry.
 Print each file written, and how many results leave no record with why.
@@ -48,11 +49,26 @@ test the console shows the machine crashed in that is filed, now or by a
 filing before the run resumed, and crashed_unfiled=TEST for one whose
 device nothing kept.
 
+--shape names the machine under test, by the SHA-256 of what makes it, in
+hexadecimal. With it, each group whose GROUP.done the results hold, which
+the machine writes once check exits, has its whole run filed as well
+(README.md, "Verdicts").
+
+--find prints whether the records hold a run of a group that a run on the
+tree's HEAD would repeat: found=yes, then record=, run=, started=,
+status= and tests= of the latest such run, or found=no. A run is the same
+when it ran on the same commit, under a .config of the same SHA-256, with
+the blktests build --blktests names, the same build and version of the
+QEMU --qemu names, on a machine of the same shape, and ran to the end. A
+tree with changes not committed has none. It exits 1 where it cannot
+search.
+
 --list-skips prints every skip of the results in the list's form, and
 files nothing. It exits 1 where it cannot read them.
 """
 
 import argparse
+import dataclasses
 import json
 import re
 import sys
@@ -62,6 +78,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from record import (
+    DIRTY,
     Json,
     add_build,
     add_producer,
@@ -85,6 +102,7 @@ from record import (
     qemu_of,
     recorded,
     touch,
+    whole,
     write,
     write_base,
 )
@@ -147,6 +165,10 @@ CRASH = re.compile(
 # The lines of a crash's output, as --console says.
 ABOVE = 20
 BELOW = 200
+# What the guest's unit writes beside a group's output, GROUP.done, once check
+# exits, and never when the guest stops first.
+DONE = ".done"
+SHAPE = re.compile(r"[0-9a-f]{64}")
 # A line of a list of expected skips is DEVICE TEST REASON, its test
 # group/NNN or a group check did not run.
 FIELDS = 3
@@ -178,6 +200,19 @@ class Result:
     # What the console printed of a test the machine crashed in, which check
     # left no result of.
     printed: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Filing:
+    """Where a run's records go, and what each of its entries holds."""
+
+    directory: Path
+    subject: Json
+    # The tools, the build, its .config and the machine's shape.
+    ran: Json
+    # Who ran it, then what machine it ran on, as an invocation says.
+    who: Json
+    where: Json
 
 
 @dataclass(frozen=True, slots=True)
@@ -622,17 +657,18 @@ def file_results(args: argparse.Namespace) -> None:
         keep_config(directory, settings)
     for filed, tested, entry in new:
         write(filed, merged(filed, tested, entry))
-    wrote = len(new)
+    filing = Filing(directory, subject, ran, who, where)
+    grouped = file_groups(filing, results, found, args.shape)
     unknown = len(found) - len(runs) - unnamed - cut
     left = {
         "did not run, and nothing kept their reason": unknown,
         "ran on a device, and nothing kept its name": unnamed,
         "were cut off before they ended": cut,
         "crashed the machine, and nothing kept where they ran": lost,
-        "are recorded already": len(runs) - wrote,
+        "are recorded already": len(runs) - len(new),
     }
     say_left(left, len(found) + lost)
-    if wrote:
+    if new or grouped:
         write_base(directory, subject["commit"], name)
         touch(args.records)
     sys.stdout.writelines(crashed)
@@ -655,21 +691,177 @@ def crashes_of(
     return facts
 
 
+def shape_of(shape: str) -> str:
+    """Return a machine's shape as an entry names it, from the hash given."""
+    need(SHAPE.fullmatch(shape), f"--shape {shape} is no SHA-256 in hexadecimal")
+    return f"sha256:{shape}"
+
+
+def done_in(results: Path) -> list[str]:
+    """Return the groups whose run ended: check exited, pass or fail."""
+    return [file.name.removesuffix(DONE) for file in sorted(results.glob(f"*{DONE}"))]
+
+
+def runs_in(filing: Filing, group: str, since: str) -> list[tuple[str, Json, Json]]:
+    """Return each test of a group the run filed since a time, with its entry.
+
+    Then its invocation. A run that a crash or a stop cut and a later one
+    resumed filed its tests in two filings, and the records hold both: of
+    the same producer, lab and machine, whatever version of the producer
+    and name of the run each had.
+    """
+    tests = filing.directory / "blktests"
+    files = sorted(tests.glob(f"*/{group}/*.json")) + sorted(
+        tests.glob(f"*/{group}.json")
+    )
+    producer = {
+        "producer": filing.who["producer"]["name"],
+        "origin": filing.who["origin"],
+        "machine": filing.where["machine"],
+    }
+    found: list[tuple[str, Json, Json]] = []
+    for file in files:
+        record: Json = json.loads(file.read_bytes())
+        for entry in record["entries"]:
+            if (entry["tools"], entry.get("config")) != (
+                filing.ran["tools"],
+                filing.ran["config"],
+            ):
+                continue
+            found += [
+                (file.relative_to(tests).with_suffix("").as_posix(), entry, invocation)
+                for invocation in entry["invocations"]
+                if invocation["started"] >= since
+                and {
+                    "producer": invocation["producer"]["name"],
+                    "origin": invocation["origin"],
+                    "machine": invocation["machine"],
+                }
+                == producer
+            ]
+    return found
+
+
+def group_of(
+    filing: Filing, group: str, results: Iterable[Result]
+) -> tuple[Path, Json, Json] | None:
+    """Return the record of a group's whole run, or None where it filed no test.
+
+    The run started with the first test of the group whose result the
+    results hold: check removes a test's result as it runs it again. That
+    holds for a test filed before the run was resumed, whose line check
+    printed in an output since removed.
+    """
+    mine = [
+        started_of(result.file, result.fields["date"])
+        for result in results
+        if result.test.partition("/")[0] == group
+        and result.fields.keys() >= {"status", "date"}
+    ]
+    found = runs_in(filing, group, min(mine)) if mine else []
+    if not found:
+        return None
+    failed = sorted(test for test, entry, _ in found if entry["status"] == "fail")
+    ran = filing.ran
+    entry: Json = {"tools": ran["tools"], "command": f"check {group}", "env": {}}
+    entry |= {"build": ran["build"], "config": ran["config"], "shape": ran["shape"]}
+    entry |= {"status": "fail" if failed else "pass", "exit": int(bool(failed))}
+    if failed:
+        entry["output"] = "".join(f"{test}\n" for test in failed)
+    entry["tests"] = len(found)
+    seconds = sum(invocation["seconds"] for _, _, invocation in found)
+    invocation = {"started": min(mine), "seconds": seconds}
+    entry["invocations"] = [{**filing.who, **invocation, **filing.where}]
+    filed = filing.directory / "blktests" / f"{group}.json"
+    return filed, {**filing.subject, "test": group}, entry
+
+
+def file_groups(
+    filing: Filing, results: Path, found: Sequence[Result], shape: str | None
+) -> int:
+    """File the run of each group that ended, and return how many were new.
+
+    Without the machine's shape, nothing says what a run can stand for, and
+    none is filed.
+    """
+    if shape is None:
+        return 0
+    ran = filing.ran | {"shape": shape_of(shape)}
+    filing = dataclasses.replace(filing, ran=ran)
+    groups = [group_of(filing, group, found) for group in done_in(results)]
+    new = [group for group in groups if group and not recorded(*group)]
+    for filed, tested, entry in new:
+        write(filed, merged(filed, tested, entry))
+    return len(new)
+
+
+def same_tool(tool: Json, want: Json) -> bool:
+    """Return whether two tools are one build, wherever their source is read."""
+    return all(tool.get(name) == want[name] for name in ("name", "version", "build"))
+
+
+def find_group(args: argparse.Namespace) -> None:
+    """Print found=yes and the run of --find that is the same, or found=no."""
+    config: Path = args.config
+    need(config.is_file(), f"{config} does not exist")
+    need(args.blktests and args.qemu, "--find takes --blktests and --qemu")
+    commit = whole("HEAD")
+    need(commit, "the working directory is no Git work tree")
+    subject, name = placed(None, commit, args.project)
+    record = commit_under(args.records / args.project, name) / "blktests"
+    record /= f"{args.find}.json"
+    tools = [
+        {"name": "blktests", "version": "", "build": args.blktests},
+        qemu_of(args.qemu),
+    ]
+    want = {"config": digest_of(config.read_bytes()), "shape": shape_of(args.shape)}
+    entries: list[Json] = []
+    # A tree with changes not committed is another tree on each run.
+    if record.is_file() and not name.endswith(DIRTY):
+        filed: Json = json.loads(record.read_bytes())
+        if filed["subject"] == {**subject, "test": args.find}:
+            entries = filed["entries"]
+    found = [
+        (invocation, entry)
+        for entry in entries
+        if {name: entry.get(name) for name in want} == want
+        and len(entry["tools"]) == len(tools)
+        and all(map(same_tool, entry["tools"], tools))
+        for invocation in entry["invocations"]
+    ]
+    if not found:
+        sys.stdout.write("found=no\n")
+        return
+    invocation, entry = max(found, key=lambda one: one[0]["started"])
+    facts = {"found": "yes", "record": record, "run": invocation["run"]}
+    facts |= {"started": invocation["started"], "status": entry["status"]}
+    facts |= {"tests": entry["tests"]}
+    sys.stdout.write("".join(f"{name}={value}\n" for name, value in facts.items()))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    # A list files nothing, so it needs nothing that names a run.
-    filing = "--list-skips" not in (sys.argv[1:] if argv is None else argv)
+    words = sys.argv[1:] if argv is None else argv
+    # A list files nothing, so it needs nothing that names a run, and a
+    # search reads no results.
+    finding = any(word.partition("=")[0] == "--find" for word in words)
+    filing = "--list-skips" not in words and not finding
     parser = parser_of(__doc__, "blktests")
-    parser.add_argument("--results", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--results", type=Path, required=not finding, metavar="DIR")
     listing = parser.add_mutually_exclusive_group()
     listing.add_argument("--expected", type=Path, metavar="FILE")
     listing.add_argument("--list-skips", action="store_true")
+    listing.add_argument("--find", metavar="GROUP")
     add_tree(parser)
     add_producer(parser, required=filing)
     # A test names the build of the kernel it ran on.
     add_build(parser, required=filing)
     parser.add_argument("--qemu", type=Path, metavar="FILE")
     parser.add_argument("--console", type=Path, metavar="FILE")
+    parser.add_argument("--shape", required=finding, metavar="HEX")
+    parser.add_argument("--blktests", metavar="BUILD")
     args = parser.parse_args(argv)
     if args.list_skips:
         return exit_of(lambda: list_skips(args), "list", fails=True)
+    if finding:
+        return exit_of(lambda: find_group(args), "search", fails=True)
     return exit_of(lambda: file_results(args), fails=False)

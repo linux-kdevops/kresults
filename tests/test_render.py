@@ -1956,7 +1956,7 @@ class Parse(unittest.TestCase):
             (5, "not a JSON object"),
             ("status unknown", "not a JSON object"),
             (["status"], "not a JSON object"),
-            (record(schema=2), "schema is not 1"),
+            (record(schema=3), "schema is none of 1, 2"),
             (record(schema=True), "schema is not an integer"),
             (without(record(), "subject"), "no subject"),
             ({**record(), "subject": "s"}, "subject is not a JSON object"),
@@ -2100,7 +2100,7 @@ class Parse(unittest.TestCase):
             (without(series_json(), "trees"), "no trees"),
             (series_json(message_id="../../x"), "message_id is not a Message-ID"),
             (series_json(message_id="a@b/c"), "message_id is not a Message-ID"),
-            (series_json(schema=2), "schema is not 1"),
+            (series_json(schema=3), "schema is none of 1, 2"),
         ):
             with self.subTest(reason=reason):
                 with self.assertRaises(render.RecordError) as raised:
@@ -2153,7 +2153,7 @@ class CoverLetter(unittest.TestCase):
             ),
             ("patches", "2", "patches is not an integer"),
             ("subject", None, "subject is not a string"),
-            ("schema", 2, "schema is not 1"),
+            ("schema", 3, "schema is none of 1, 2"),
         ):
             with (
                 self.subTest(field=field),
@@ -3099,8 +3099,15 @@ class Layout(unittest.TestCase):
         again = [invocation(started=at(9)), invocation(started=at(20))]
         configured = {**record(), "entries": [{**entry(), "invocations": again}]}
         put_built(series, "merge_config.sh.json", configured)
-        for key, hour in (("make/all", 10), ("sparse/a.o", 11), ("blktests/x", 11)):
+        for key, hour in (
+            ("make/all", 10),
+            ("sparse/a.o", 11),
+            ("blktests/nodev/loop/001", 11),
+        ):
             put_built(series, f"{key}.json", record(started=at(hour)))
+        # A blktests group's whole run shows on no page: its tests do.
+        group = record("fail", "nodev/loop/001\n", started=at(12), command="check loop")
+        put_built(series, "blktests/loop.json", group)
         # The base's make started before any of the series', its kunit too.
         for key, hour in (("make/all", 6), ("kunit/x", 7)):
             put_built(base, f"{key}.json", record(started=at(hour)))
@@ -3114,6 +3121,7 @@ class Layout(unittest.TestCase):
             self.assertEqual(
                 re.findall(r"<h2>([^<]+)</h2>(?:<p[^>]*>[^<]*</p>)?<div>", page), order
             )
+            self.assertNotIn("check loop", page)
 
     def test_a_series_on_its_day_against_its_base_in_its_release(self) -> None:
         base = released(self.records, "linux", "v7.4-rc2-470-g7e1392a42ea2")

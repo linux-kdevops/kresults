@@ -53,15 +53,16 @@ from record import (
     ARCHES,
     COMPILERS,
     CONFIGS,
+    DIRTY,
     JOIN,
     OBJECTS,
+    VERSIONS,
     YEAR,
     is_message,
     names_of,
     unmoved,
 )
 
-SCHEMA = 1
 # A record's first directory is the tool that ran; make's, the build, comes
 # first, any other by name.
 MAKE = "make"
@@ -127,8 +128,9 @@ TAG_TREES = {
 CITED = re.compile(r"(?<![\w/.-])(?:\.\.?/)?((?:[\w.+-]+/)*[\w+-][\w.+-]*\.\w+):(\d+)")
 # A commit's name that no tag gives whole: git describe's hash after -g.
 DESCRIBED = re.compile(r"-g([0-9a-f]{7,40})(?:-dirty)?$")
-# What ends the name of a tree with changes not committed (README.md).
-DIRTY = "-dirty"
+# The record of a blktests group's whole run: blktests/GROUP.json.
+BLKTESTS = "blktests"
+GROUP_DEPTH = 2
 # The directory, under a commit's on the site, of the page of its entries
 # that name no build. A configuration's name starts with a letter or a
 # digit, so no build has it.
@@ -1112,8 +1114,9 @@ def strings(data: Mapping[str, object], name: str) -> tuple[str, ...]:
 
 def schema(data: object) -> Mapping[str, object]:
     fields = json_object(data, "not a JSON object")
-    if want(fields, "schema", int, "an integer") != SCHEMA:
-        raise RecordError(f"schema is not {SCHEMA}")
+    if want(fields, "schema", int, "an integer") not in VERSIONS:
+        known = ", ".join(map(str, sorted(VERSIONS)))
+        raise RecordError(f"schema is none of {known}")
     return fields
 
 
@@ -1552,13 +1555,18 @@ def load_came(records: Path, commit: Path) -> Came:
 
 
 def commit_files(commit: Path) -> list[Path]:
-    """The records under a commit: no series.json, nor the files of its builds."""
+    """The records under a commit: no series.json, nor the files of its builds.
+
+    Nor the run of a whole blktests group: a producer reads it to reuse a
+    base, and its tests' own records show what it holds (designs/format.md).
+    """
     kept = (CONFIGS, OBJECTS)
     return [
         file
         for file in json_files(commit)
         if (parts := file.relative_to(commit).parts) != (SERIES_JSON,)
         and parts[0] not in kept
+        and not (len(parts) == GROUP_DEPTH and parts[0] == BLKTESTS)
     ]
 
 

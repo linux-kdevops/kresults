@@ -124,6 +124,11 @@
           "reads": "build"
         },
         {
+          "command": "check GROUP",
+          "record": "blktests/*.json",
+          "reads": "build"
+        },
+        {
           "command": "fio JOB",
           "record": "fio/*/**.json",
           "reads": "build"

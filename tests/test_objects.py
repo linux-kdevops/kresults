@@ -129,7 +129,7 @@ class ObjectsTest(unittest.TestCase):
         self.assertEqual(said, wanted)
         self.assertEqual(list(validate.check(self.records)), [])
         wanted = {
-            "schema": 1,
+            "schema": 2,
             "commit": self.head,
             "config": f"sha256:{digest}",
             "objects": ["block/built.o", "block/includer.o"],

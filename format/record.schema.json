@@ -12,7 +12,10 @@
   "properties": {
     "schema": {
       "description": "The format version the file follows (format/CHANGES.md)",
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     },
     "subject": {
       "oneOf": [
@@ -173,6 +176,16 @@
           "description": "sha256: and the SHA-256 of the job file a benchmark ran; absent for a command that takes none",
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "shape": {
+          "description": "sha256: and the SHA-256 of what makes the machine under test, as its producer hashes it before it starts the machine; of a run of a group of tests alone",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "tests": {
+          "description": "Of a run of a group of tests: how many runs of its tests it filed, a test on each device and under each condition one",
+          "type": "integer",
+          "minimum": 0
         },
         "status": {
           "description": "pass: the code passed; fail: the code failed; skip: a test that did not run, its reason as output; error: the tool did not finish for a cause outside the code",

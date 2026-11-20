@@ -2,7 +2,7 @@
 
 # The records
 
-This is version 1 of the format of the records ([CHANGES.md]), which
+This is version 2 of the format of the records ([CHANGES.md]), which
 this repository keeps on its `records` branch. Any producer may write
 them: a CI system, or a developer's own scripts.
 [record.schema.json], [series.schema.json], [posted.schema.json] and
@@ -39,7 +39,7 @@ sparse, built two ways:
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "subject": {"project": "linux", "commit": "1da4e6e1d71d…",
               "file": "init/main.o"},
   "entries": [
@@ -180,6 +180,21 @@ the machine under test crashed or hung in leaves no result: its `fail`
 holds the console from the line blktests wrote to the kernel log as the
 test started, and it started at the date that line gives. A run stopped
 on purpose, as when its producer cancels it, leaves nothing.
+
+The run of a whole group, once `check` exited, is one more record of the
+group, `blktests/block.json`, with the command `check block`. A run that
+the machine under test cut, by a crash or a stop, and that a later run
+resumed is one run, of every test the two filed: by the same producer,
+whatever its version, in the same lab and on the same machine. It is a `fail` when one
+of its tests failed, with each such test as a line of its `output`, as
+the test's record lies under `blktests/`, `nvme0n1/block/003`, and else
+a `pass`. `tests` is how many runs of tests it filed, a test on each
+device and under each condition one. `shape` is `sha256:` and the
+SHA-256 of what makes the machine under test, as its producer hashes the
+files that make it before the machine starts. Two runs of one shape ran
+on the same machine. A producer that gives no shape files no run of a
+group. The run started when the first of its tests did, and its
+`seconds` are those of its tests added up.
 
 A `skip` may have `expected`, the producer's verdict on it from its list
 of the skips its machines make: `true` where the list names the test
@@ -412,7 +427,8 @@ qemu/                                    another project
     `blktests/nodev/loop/001.json` for a test that makes its own device.
     blktests names the directory, and adds the condition a test ran
     under: `blktests/nvme0n1_tr_loop/nvme/035.json`. A group that did not
-    run is named alone, `blktests/nvme0n1/block.json`;
+    run is named alone, `blktests/nvme0n1/block.json`, and a group's whole
+    run is named alone under `blktests/`, `blktests/block.json`;
   - a benchmark by its tool, then the device it ran on and its job
     file's name without the suffix: `fio/nvme0n1/atomic-merge.json` for
     `fio atomic-merge.fio`.

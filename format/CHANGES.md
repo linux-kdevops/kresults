@@ -7,6 +7,16 @@ including a change of meaning that leaves the fields as they are, raises
 the version by one and adds its entry here: what was added, changed and
 removed, and what a reader of the version before must do.
 
+## 2
+
+Added: an entry's `shape`, the machine under test as its producer hashes
+what makes it, and `tests`, how many tests a run of a group filed; and
+`blktests/GROUP.json`, the record of a blktests group's whole run.
+
+A file of version 1 holds none of these, and is a file of version 2 as it
+stands: a reader of version 2 reads both. A reader of version 1 refuses a
+file of version 2.
+
 ## 1
 
 The first version, as [README.md] gives it. It changed in place until

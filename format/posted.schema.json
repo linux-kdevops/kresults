@@ -18,7 +18,10 @@
   "properties": {
     "schema": {
       "description": "The format version the file follows (format/CHANGES.md)",
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     },
     "message_id": {
       "description": "The Message-ID of the series' first message, without <>, which names its directory",

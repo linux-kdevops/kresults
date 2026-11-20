@@ -222,6 +222,27 @@ public, a change raises the version (`format/CHANGES.md`).
   skip has no `expected`: false would call every skip of a producer that
   keeps none a regression. A list's lines copy the reason as `check`
   printed it, and `krecord blktests --list-skips` prints them from a run.
+- A blktests group's whole run is a record of its own, filed once
+  `check` exits, with the shape of the machine it ran on. A producer runs
+  a series' base only where the records lack such a run, and it can tell
+  that before it builds the base's kernel or boots its machine. The shape
+  is a hash of the files that make the machine, which the producer has
+  before the machine starts: its facts, as `cpu` and `memory`, are known
+  only after. The same run is one of the same commit, `.config` hash,
+  blktests build, QEMU build and version, and shape, which ran to the
+  end: these decide what the base's tests did, and a run cut off holds
+  some tests alone. The configuration's name is no part of it, since two
+  names that make one `.config` build one kernel. A tree with changes
+  not committed is never the same, since its name holds no hash of the
+  changes. A run that a crash cut and a later run resumed is one run, and
+  its tests come from the records rather than the results, since the
+  guest's output of the first part is gone by then. The two parts match
+  by the producer's name, the lab and the machine, and not by the
+  producer's version or the run's name: a producer updated between the
+  parts would otherwise drop the first, crash and all, and the run would
+  read as a pass. The group's record is for producers alone. A page and a
+  report leave it out, since its tests' own records show what it holds,
+  and set against the base's it would count every changed test twice.
 
 ## Open
 

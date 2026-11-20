@@ -106,6 +106,12 @@ ARCHES = frozenset(
 COMPILERS = frozenset({"clang", "gcc"})
 # What an entry says a run reported, which its other fields do not decide.
 REPORTED = frozenset({"status", "exit", "output", "invocations"})
+# The version of the format a file follows, which krecord writes, and those a
+# reader takes: each version adds to the one before (CHANGES.md).
+SCHEMA = 2
+VERSIONS = frozenset({1, 2})
+# What git describe --dirty adds to the name of a tree with changes.
+DIRTY = "-dirty"
 # What joins the profiles of a configuration where a build is named as text:
 # the name krecord is given, and a page's address (README.md).
 JOIN = "+"
@@ -717,10 +723,11 @@ def write(file: Path, data: Json | bytes, kind: str = "record") -> None:
 
 def merged(path: Path, subject: Json, entry: Json) -> Json:
     """Return the record at path with a run added: to the entry it equals, or as one."""
-    record: Json = {"schema": 1, "subject": subject, "entries": []}
+    record: Json = {"schema": SCHEMA, "subject": subject, "entries": []}
     if path.is_file():
         filed: Json = json.loads(path.read_bytes())
         record = filed if filed["subject"] == subject else record
+    record["schema"] = SCHEMA
     entries: list[Json] = record["entries"]
     same = [known for known in entries if run_of(known) == run_of(entry)]
     if same:
@@ -773,7 +780,7 @@ def trees_of(commit: str) -> list[Json]:
 def base_of(commit: str, name: str) -> Json:
     """Return the series.json of a commit that came from no message: its own base."""
     trees = trees_of(commit)
-    series: Json = {"schema": 1, "commit": commit, "message_id": "", "ref": ""}
+    series: Json = {"schema": SCHEMA, "commit": commit, "message_id": "", "ref": ""}
     series |= {"trees": trees, "base": commit, "base_name": name, "base_trees": trees}
     series |= {"commits": [], "sources": [], "docs": [], "added": [], "lists": []}
     return series

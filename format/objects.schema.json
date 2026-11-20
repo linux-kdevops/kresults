@@ -14,7 +14,10 @@
   "properties": {
     "schema": {
       "description": "The format version the file follows (format/CHANGES.md)",
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     },
     "commit": {
       "description": "The commit that was built, whole",

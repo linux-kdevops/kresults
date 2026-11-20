@@ -195,6 +195,30 @@ Each test the machine crashed in is a line of standard output:
 ``crashed=TEST`` where it is filed, now or before the run resumed, and
 ``crashed_unfiled=TEST`` where nothing kept the device it ran on.
 
+``--shape HEX`` names the machine under test by the SHA-256 of what makes
+it. With it, each group whose ``GROUP.done`` the directory holds, which
+the machine writes once ``check`` exits, is filed as a run of its own,
+``blktests/GROUP.json``. ``--find GROUP`` then says whether a run of the
+tree's ``HEAD`` would repeat one filed before, and files nothing:
+
+.. code-block:: console
+
+   $ krecord blktests --find block --shape HEX --config build/.config \
+       --blktests v2026.10.01-3-g0123456789ab \
+       --qemu ~/.local/bin/qemu-system-x86_64
+   found=yes
+   record=/home/user/.local/state/krecords/linux/v7.4/v7.4-rc2-470-g7e1392a42ea2/blktests/block.json
+   run=1042
+   started=2026-11-17T18:02:52Z
+   status=pass
+   tests=51
+
+A run is the same when the commit, the SHA-256 of the ``.config``, the
+build of blktests as ``machine/version`` gives it, the QEMU and the shape
+all match, and its group ran to the end. Without one it prints
+``found=no``. A single run reused says nothing of a test that passes and
+fails by turns: running the base again adds the runs that show it.
+
 ``krecord lore`` files the :term:`series <Series>` of a maildir that
 lorefetch fills, each under its Message-ID in the day it was posted. Run it
 once lorefetch has added the threads that match a query, with the maildir

@@ -429,6 +429,33 @@ class Validate(unittest.TestCase):
         problem = "is not named for the SHA-256 of what it holds"
         self.assert_problem(files, KEPT, problem)
 
+    def test_a_group_run_alone_has_shape_and_tests(self) -> None:
+        group = f"{COMMIT}/blktests/block.json"
+        fields = {"config": CONFIG, "shape": f"sha256:{HEX}", "tests": 51}
+        files = good()
+        files[group] = record(
+            {"commit": TIP, "test": "block"},
+            built(TINY, entry("check block", **fields)),
+        ) | {"schema": 2}
+        self.assertEqual(problems(files), [])
+        # Version 1 had neither field.
+        at(files, group)["schema"] = 1
+        found = [problem for _, problem in problems(files)]
+        added = "which version 2 added"
+        self.assertEqual(
+            found, [f"entry 1 has shape, {added}", f"entry 1 has tests, {added}"]
+        )
+        # A test's record is no group's.
+        del files[group]
+        test = f"{COMMIT}/blktests/nvme0n1/block/003.json"
+        files[test] = record(
+            {"commit": TIP, "test": "block/003"},
+            built(TINY, entry("check block/003", **fields)),
+        ) | {"schema": 2}
+        self.assert_problem(
+            files, test, "entry 1 has shape, tests, of a blktests group alone"
+        )
+
     def test_objects_commit(self) -> None:
         files = good()
         at(files, OBJECTS)["commit"] = BASE
@@ -995,8 +1022,8 @@ class Validate(unittest.TestCase):
 
     def test_unknown_version(self) -> None:
         files = good()
-        at(files, SPARSE)["schema"] = 2
-        self.assert_problem(files, SPARSE, "schema 2 is not a version")
+        at(files, SPARSE)["schema"] = 3
+        self.assert_problem(files, SPARSE, "schema 3 is not a version")
 
     def test_no_version(self) -> None:
         files = good()

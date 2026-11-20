@@ -30,6 +30,7 @@ from pathlib import Path
 
 from record import (
     MESSAGE,
+    SCHEMA,
     Json,
     NoRecordError,
     add_tree,
@@ -170,7 +171,7 @@ def posted_of(first: EmailMessage, name: str) -> Json:
     if not LETTER.search(prefixes):
         posted["text"] = ""
     posted["patches"] = max(int(counted[2]), 1) if counted else 1
-    return {"schema": 1, "message_id": name} | posted
+    return {"schema": SCHEMA, "message_id": name} | posted
 
 
 def thread_of(file: Path) -> list[EmailMessage]:
@@ -324,7 +325,8 @@ def series_of(
         # The branch HEAD is on, which is none when it is detached.
         ref = run("git", "symbolic-ref", "--quiet", "--short", "HEAD")
     files = changed(base, tip, "--diff-filter=d")
-    series: Json = {"schema": 1, "commit": tip, "message_id": message_id, "ref": ref}
+    series: Json = {"schema": SCHEMA, "commit": tip, "message_id": message_id}
+    series["ref"] = ref
     series |= {"trees": trees_of(tip), "base": base}
     series |= {"base_name": named(base, project), "base_trees": trees_of(base)}
     series |= {"commits": commits} | ({"cover": cover} if cover else {})
