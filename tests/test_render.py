@@ -26,7 +26,7 @@ from http.client import HTTPConnection
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from itertools import takewhile
 from pathlib import Path
-from typing import cast
+from typing import TypedDict, cast
 from urllib.parse import unquote, urljoin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
@@ -5126,6 +5126,328 @@ class Metrics(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 found = entry(metrics=[{**good, field: value}])
                 self.assertRaises(render.RecordError, render.parse_entry, found)
+
+
+BLKTESTS = {"name": "blktests", "version": "", "build": "79c32fb31b7b"}
+SPARSE = {"name": "sparse", "version": "0.6.4", "build": "/nix/store/x-sparse-0.6.4"}
+
+
+class Ran(TypedDict):
+    """What an entry ran: its tools, its command and its environment."""
+
+    tools: list[dict[str, str]]
+    command: str
+    env: dict[str, str]
+
+
+# A record of each of two tools, by its key, and what its entries ran.
+TIMED: dict[str, Ran] = {
+    "blktests/nodev_tr_rdma/nvme/060": {
+        "tools": [BLKTESTS],
+        "command": "check nvme/060",
+        "env": {},
+    },
+    "sparse/drivers/nvme/host/multipath.o": {
+        "tools": [SPARSE],
+        "command": "make C=2 drivers/nvme/host/multipath.o",
+        "env": KBUILD,
+    },
+}
+GUEST = {**MACHINE, "cpus": 2, "memory": 3 * 2**30}
+
+
+def took(
+    status: str, *seconds: int, day: int = 1, **extra: object
+) -> dict[str, object]:
+    """An entry run for each of seconds in turn, on day of November 2026.
+
+    extra sets its fields, or each invocation's.
+    """
+    invoked = {k: v for k, v in extra.items() if k in INVOKED}
+    fields = {k: v for k, v in extra.items() if k not in INVOKED}
+    found = entry(status, "e\n" if status == "fail" else "", **fields)
+    found["invocations"] = [
+        invocation(started=f"2026-11-{day:02}T{hour:02}:00:00Z", seconds=n, **invoked)
+        for hour, n in enumerate(seconds)
+    ]
+    return found
+
+
+class RunTime(unittest.TestCase):
+    """A series' run time beside its base's, whatever tool ran."""
+
+    def compare(
+        self,
+        key: str,
+        mine: tuple[render.Record, ...],
+        theirs: tuple[render.Record, ...],
+    ) -> render.Comparison:
+        series, base = (
+            dataclasses.replace(
+                tree({key: render.representative(runs)}, commit), runs={key: runs}
+            )
+            for runs, commit in ((mine, "c"), (theirs, "base"))
+        )
+        return render.compare(series, base)[key]
+
+    def shown(
+        self,
+        key: str,
+        mine: tuple[render.Record, ...],
+        theirs: tuple[render.Record, ...],
+    ) -> tuple[str, list[tuple[str, str]]]:
+        """The time a series' head gives, and its badges."""
+        now = render.representative(mine)
+        head = render.entry_head(key, now, self.compare(key, mine, theirs))
+        time = re.findall(r'<span class="muted"[^>]*>([^<]*)</span>', head)[-1]
+        return time, re.findall(r'<span class="badge (\w+)">([^<]*)</span>', head)
+
+    def rows(
+        self,
+        key: str,
+        mine: tuple[render.Record, ...],
+        theirs: tuple[render.Record, ...],
+    ) -> list[list[str]]:
+        """The cells of each row of a series' table of numbers."""
+        now, comparison = render.representative(mine), self.compare(key, mine, theirs)
+        table = render.metrics_html(now, comparison, series=True)
+        body = table.partition("<tbody>")[2]
+        return [
+            re.findall(r"<td[^>]*>(.*?)</td>", row) for row in body.split("</tr>")[:-1]
+        ]
+
+    def test_beside_the_base(self) -> None:
+        for key, fields in TIMED.items():
+            with self.subTest(key=key):
+                mine = ran(took("pass", 141, **fields))
+                theirs = ran(took("pass", 81, **fields))
+                self.assertEqual(
+                    self.shown(key, mine, theirs),
+                    ("141 s, base 81 s", [("none", "pass")]),
+                )
+                self.assertEqual(
+                    self.shown(key, mine, mine), ("141 s", [("none", "pass")])
+                )
+                self.assertEqual(self.rows(key, mine, mine), [])
+                # A base's page sets nothing against it.
+                now = render.representative(mine)
+                self.assertTrue(
+                    render.entry_head(key, now, None).endswith("141 s</span>")
+                )
+
+    def test_medians(self) -> None:
+        for key, fields in TIMED.items():
+            with self.subTest(key=key):
+                mine = ran(took("pass", 10, 12, 30, **fields))
+                self.assertEqual(render.representative(mine).seconds, 30)
+                theirs = ran(took("pass", 11, 13, 11, **fields))
+                self.assertEqual(self.shown(key, mine, theirs)[0], "12 s, base 11 s")
+                even = ran(took("pass", 62, 63, **fields))
+                theirs = ran(took("pass", 62, **fields))
+                self.assertEqual(self.shown(key, even, theirs)[0], "62.5 s, base 62 s")
+
+    def test_slower_or_faster(self) -> None:
+        for key, fields in TIMED.items():
+            with self.subTest(key=key):
+                slow = ran(took("pass", 20, 22, 21, **fields))
+                fast = ran(took("pass", 10, 12, 11, **fields))
+                self.assertEqual(
+                    self.shown(key, slow, fast),
+                    ("21 s, base 11 s", [("none", "pass"), ("warn", "slower")]),
+                )
+                self.assertEqual(
+                    self.shown(key, fast, slow),
+                    ("11 s, base 21 s", [("none", "pass"), ("pass", "faster")]),
+                )
+                # Ranges that overlap, or two runs a side, have no badge.
+                overlap = ran(took("pass", 10, 15, 14, **fields))
+                self.assertEqual(
+                    self.shown(key, overlap, fast),
+                    ("14 s, base 11 s", [("none", "pass")]),
+                )
+                two, other = (ran(took("pass", n, n + 2, **fields)) for n in (20, 10))
+                self.assertEqual(
+                    self.shown(key, two, other), ("21 s, base 11 s", [("none", "pass")])
+                )
+
+    def test_row(self) -> None:
+        worse = '<span class="badge fail">worse</span>'
+        better = '<span class="badge pass">better</span>'
+        noise = '<span class="muted">within noise</span>'
+        name = "run time (s)"
+        for key, fields in TIMED.items():
+            with self.subTest(key=key):
+                slow = ran(took("pass", 20, 22, 21, **fields))
+                fast = ran(took("pass", 10, 12, 11, **fields))
+                overlap = ran(took("pass", 10, 15, 14, **fields))
+                self.assertEqual(
+                    self.rows(key, slow, fast),
+                    [[name, "11 (10..12, 3)", "21 (20..22, 3)", "1.91", worse]],
+                )
+                self.assertEqual(
+                    self.rows(key, fast, slow),
+                    [[name, "21 (20..22, 3)", "11 (10..12, 3)", "0.524", better]],
+                )
+                self.assertEqual(
+                    self.rows(key, overlap, fast),
+                    [[name, "11 (10..12, 3)", "14 (10..15, 3)", "1.27", noise]],
+                )
+                # A base that took 0 s has no ratio.
+                mine, theirs = ran(took("pass", 6, **fields)), ran(
+                    took("pass", 0, **fields)
+                )
+                self.assertEqual(
+                    self.rows(key, mine, theirs),
+                    [[name, "0 (0..0, 1)", "6 (6..6, 1)", "", ""]],
+                )
+                small = ran(took("pass", 1, **fields)), ran(took("pass", 369, **fields))
+                self.assertEqual(
+                    self.rows(key, *small),
+                    [[name, "369 (369..369, 1)", "1 (1..1, 1)", "0.00271", ""]],
+                )
+
+    def test_ratio_figure(self) -> None:
+        for value, text in (
+            (1 / 369, "0.00271"),
+            (141 / 81, "1.74"),
+            (0.99563, "0.996"),
+            (3.0, "3.00"),
+            (369.0, "369"),
+            (1534.0, "1534"),
+            (-0.5, "-0.500"),
+            (0.0, "0"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(render.ratio_figure(value), text)
+
+    def test_after_the_metrics(self) -> None:
+        iops = [{"name": "iops", "value": 1, "unit": "", "better": "higher"}]
+        series, base = (
+            render.parse_entry(took("pass", n, command="fio a.fio", metrics=iops))
+            for n in (5, 3)
+        )
+        comparison = render.compare_entry(series, base)
+        table = render.metrics_html(series, comparison, series=True)
+        names = re.findall(r"<tr><td>([^<]*)</td>", table)
+        self.assertEqual(names, ["iops", "run time (s)"])
+
+    def test_unstable_sets_passes_against_passes(self) -> None:
+        for key, fields in TIMED.items():
+            with self.subTest(key=key):
+                # The series' latest run failed after 3 s.
+                mine = ran(took("pass", 10, **fields), took("fail", 3, day=2, **fields))
+                theirs = ran(
+                    took("pass", 20, 22, **fields), took("fail", 4, day=2, **fields)
+                )
+                found = self.compare(key, mine, theirs)
+                self.assertEqual(
+                    (found.change, found.took), (Change.UNSTABLE, ((10,), (20, 22)))
+                )
+                self.assertEqual(self.shown(key, mine, theirs)[0], "10 s, base 21 s")
+                # A series with no pass has nothing to set against the base's.
+                fails = ran(took("fail", 3, 4, **fields))
+                self.assertEqual(self.compare(key, fails, theirs).took, ((), ()))
+
+    def test_like_machines(self) -> None:
+        for key, fields in TIMED.items():
+            with self.subTest(key=key):
+                # Each side ran once more, first, on another machine type.
+                elsewhere = invocation(started="2026-10-31T00:00:00Z", seconds=40)
+                mine, theirs = (
+                    took("pass", n, n + 1, n + 2, machine=GUEST, **fields)
+                    for n in (10, 20)
+                )
+                for side in (mine, theirs):
+                    runs = cast("list[object]", side["invocations"])
+                    side["invocations"] = [elsewhere, *runs]
+                self.assertEqual(
+                    self.compare(key, ran(mine), ran(theirs)).took,
+                    ((10, 11, 12), (20, 21, 22)),
+                )
+                apart = ran(took("pass", 20, 21, 22, **fields))
+                self.assertEqual(self.compare(key, ran(mine), apart).took, ((), ()))
+
+    def test_not_set_against(self) -> None:
+        a, b, job = ("sha256:" + c * 64 for c in "abc")
+        for key, fields in TIMED.items():
+            cases = {
+                "skips on the base": (
+                    took("fail", 6, **fields),
+                    took("skip", 0, **fields),
+                ),
+                "fixed": (took("pass", 10, **fields), took("fail", 3, **fields)),
+                "skips": (took("skip", 0, **fields), took("pass", 10, **fields)),
+                "ran differently": (
+                    took("pass", 10, **fields),
+                    took("pass", 20, job=job, **fields),
+                ),
+                "reconfigured": (
+                    took("pass", 10, config=a, **fields),
+                    took("pass", 20, config=b, **fields),
+                ),
+            }
+            for name, (mine, theirs) in cases.items():
+                with self.subTest(key=key, differs=name):
+                    series, base = ran(mine), ran(theirs)
+                    self.assertEqual(self.compare(key, series, base).took, ((), ()))
+                    seconds = render.representative(series).seconds
+                    self.assertEqual(self.shown(key, series, base)[0], f"{seconds} s")
+                    self.assertEqual(self.rows(key, series, base), [])
+            with self.subTest(key=key, differs="an earlier pass of the base"):
+                series = ran(took("pass", 10, **fields))
+                base = ran(took("pass", 20, **fields), took("skip", 0, day=2, **fields))
+                found = self.compare(key, series, base)
+                self.assertEqual(
+                    (found.change, found.took), (Change.PASSES_BASE_SKIPS, ((), ()))
+                )
+
+    def test_no_base_record(self) -> None:
+        for key, fields in TIMED.items():
+            with self.subTest(key=key):
+                runs = ran(took("pass", 10, **fields))
+                series = dataclasses.replace(
+                    tree({key: render.representative(runs)}), runs={key: runs}
+                )
+                unread = render.Unreadable("base.json", "status is not pass")
+                for base, change in (
+                    (tree({}, "base"), Change.NO_BASE),
+                    (tree({key: unread}, "base"), Change.UNREADABLE_BASE),
+                ):
+                    found = render.compare(series, base)[key]
+                    self.assertEqual((found.change, found.took), (change, ((), ())))
+
+    def test_not_the_build(self) -> None:
+        mine = ran(took("pass", 225, 3, 2, 3, 3))
+        theirs = ran(took("pass", 200))
+        self.assertEqual(self.compare(render.BUILD, mine, theirs).took, ((), ()))
+        self.assertEqual(self.shown(render.BUILD, mine, theirs)[0], "3 s")
+        # Another record of make keeps its times.
+        self.assertEqual(
+            self.compare("make/htmldocs", mine, theirs).took,
+            ((225, 3, 2, 3, 3), (200,)),
+        )
+
+    def test_no_finding(self) -> None:
+        key = "blktests/nodev_tr_rdma/nvme/060"
+        slow = ran(took("pass", 20, 22, 21, **TIMED[key]))
+        fast = ran(took("pass", 10, 12, 11, **TIMED[key]))
+        comparison = self.compare(key, slow, fast)
+        self.assertIn("slower", render.pace(comparison))
+        page = render.Page(
+            tree({key: render.representative(slow)}), SERIES, None, {key: comparison}
+        )
+        untimed = dataclasses.replace(comparison, took=((), ()))
+        plain = dataclasses.replace(page, comparisons={key: untimed})
+        for shown in (render.suite_findings, render.build_summary):
+            self.assertEqual(shown(page), shown(plain))
+        self.assertFalse(render.prominent(page, key))
+        reports = [
+            reported(
+                {key: render.representative(slow)}, {key: render.representative(base)}
+            )
+            for base in (fast, slow)
+        ]
+        self.assertEqual(reports[0], reports[1])
 
 
 class Format(unittest.TestCase):

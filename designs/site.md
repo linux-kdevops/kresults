@@ -120,6 +120,29 @@ About is Octicons', under MIT.
   where it changed nothing. An error keeps its own colour, and a
   record's own badge its verdict's. Coloured by verdict, that page had
   11 entries in red, and 4 of them failed as their base did.
+- A head gives the base's time after the series' where the two differ,
+  as `141 s, base 81 s`, and the table under the entry's run gives both
+  sides' runs as a row. Both times are medians of the runs set against
+  each other: the row and the time's badge judge medians and ranges,
+  and the latest run is one sample. A head with no base time gives the
+  latest run's, as the run's line does. On that page 69 heads of 340
+  give a base time.
+- Times are set against each other only between runs of one verdict,
+  the one both sides came to or a pass where either is unstable, on
+  machines alike in CPU, CPU count and memory. The runs are those an
+  unstable test counts. A skip ends at once and a failure may stop
+  early: tests that failed on the series and skipped on its base read
+  6 s against 0 s. A comparison that says ran or configured differently
+  has no base time, nor has one with no base record or an unreadable
+  one. Nor has `make/all`: one series ran it in 225 s, then in 2 or 3 s
+  each time over a tree already built.
+- A head has `slower` or `faster` beside the comparison's badge where
+  the times pass the rule a benchmark's numbers follow (The pages). It
+  gives no verdict, and the rule of one badge only keeps a verdict from
+  being said twice. Of the 261 blktests records that
+  passed on both sides of that series, 237 ran once a side, and 4 of
+  those differ by 5 s and 20% or more; 19 ran three times or more, and
+  in none did the ranges come apart, so neither badge shows there.
 
 ### The pages
 
@@ -327,6 +350,10 @@ About is Octicons', under MIT.
 4. The older tests' records. Most of their trees predate fields the
    format now requires, and only one class of tests runs `validate` on
    what it renders.
+5. Whether `slower` is a finding. The counts, the findings line and the
+   report leave it out, as they leave out a benchmark's `worse`.
+   Counted, a series that slows a test on every run would reach its
+   thread.
 
 [bodnuti]: https://github.com/moto-timo/bodnuti
 [sashiko]: https://github.com/sashiko-dev/sashiko

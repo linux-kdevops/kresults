@@ -818,6 +818,8 @@ class Record:
     series_check: bool = False
     # How many invocations it has.
     runs: int = field(default=1, compare=False)
+    # Every invocation, the oldest first.
+    invocations: tuple[Invocation, ...] = field(default=(), compare=False)
 
     @property
     def ran(self) -> tuple[object, ...]:
@@ -1306,6 +1308,7 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
         range=subject.range if subject else None,
         series_check=subject is not None and subject.range is not None,
         runs=len(invoked),
+        invocations=tuple(sorted(invoked, key=lambda invocation: invocation.started)),
     )
 
 
@@ -2030,6 +2033,17 @@ class Comparison:
     # Of an UNSTABLE one: how the runs compare_entry() counts passed and
     # failed, the series', then the base's.
     sides: tuple[PassFail, PassFail] = (PassFail(), PassFail())
+    # The seconds of the runs run_times() sets against each other, the
+    # series', then the base's; both empty where it sets none.
+    took: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
+
+    @property
+    def medians(self) -> tuple[float, float] | None:
+        """The medians of took, the series' then the base's, where they differ."""
+        ours, theirs = self.took
+        if not (ours and theirs) or median(ours) == median(theirs):
+            return None
+        return median(ours), median(theirs)
 
     @property
     def kind(self) -> str:
@@ -2296,7 +2310,8 @@ def compare_entry(
     so. It is UNSTABLE where one kernel's runs both passed and failed. Those
     are the series' entries in mine (now alone when none are given) that
     ran what now ran under its .config, and the base's in runs that ran it
-    under the .config of the one standing in.
+    under the .config of the one standing in. The times of their runs are
+    set against each other as run_times() says.
     """
     if isinstance(now, Unreadable):
         return Comparison(Change.UNREADABLE)
@@ -2307,13 +2322,50 @@ def compare_entry(
     if isinstance(then, Unreadable):
         return Comparison(Change.UNREADABLE_BASE)
     same = [run for run in runs or (then,) if run.ran == now.ran]
-    ours = pass_fail(run for run in mine or (now,) if alike(run, now))
+    ours = [run for run in mine or (now,) if alike(run, now)]
     if not same:
         found = compare_records(now, then, ran_differently=True)
-        return unsteady(found, ours, PassFail())
+        return unsteady(found, pass_fail(ours), PassFail())
     then = max(same, key=lambda run: (run.config == now.config, run.started))
+    theirs = [run for run in same if alike(run, then)]
     found = dataclasses.replace(compare_records(now, then), against=then.metrics)
-    return unsteady(found, ours, pass_fail(run for run in same if alike(run, then)))
+    found = unsteady(found, pass_fail(ours), pass_fail(theirs))
+    return dataclasses.replace(found, took=run_times(found, now, then, ours, theirs))
+
+
+def run_times(
+    found: Comparison,
+    now: Record,
+    then: Record,
+    ours: Sequence[Record],
+    theirs: Sequence[Record],
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """The seconds of the runs of one verdict on one machine type, each side's.
+
+    The verdict is a pass where found is UNSTABLE, else the one now and then
+    share; the machine type is the one the series' latest such run had.
+    Both are empty where then ran under another .config than now, or where
+    either side has no such run (designs/site.md).
+    """
+    if found.reconfigured:
+        return (), ()
+    if found.change is Change.UNSTABLE:
+        verdict = Status.PASSED
+    elif now.status is then.status:
+        verdict = now.status
+    else:
+        return (), ()
+    runs = [
+        [i for entry in side if entry.status is verdict for i in entry.invocations]
+        for side in (ours, theirs)
+    ]
+    if not runs[0]:
+        return (), ()
+    machine = latest(runs[0], lambda invocation: invocation.started).host.label
+    series, base = (
+        tuple(i.seconds for i in s if i.host.label == machine) for s in runs
+    )
+    return (series, base) if base else ((), ())
 
 
 def alike(run: Record, shown: Record) -> bool:
@@ -2381,7 +2433,7 @@ def compare(
     theirs: Mapping[str, Entry] = base.records if base else {}
     runs: Mapping[str, tuple[Record, ...]] = base.runs if base else {}
     keys = mine.keys() | {k for k, e in theirs.items() if covers(series, k, e)}
-    return {
+    found = {
         key: compare_entry(
             mine.get(key),
             theirs.get(key),
@@ -2391,6 +2443,10 @@ def compare(
         )
         for key in sorted(keys, key=lambda key: key.split("/"))
     }
+    # The runs of make/all after its first find the tree built (designs/site.md).
+    if BUILD in found:
+        found[BUILD] = dataclasses.replace(found[BUILD], took=((), ()))
+    return found
 
 
 class Configured(Enum):
@@ -5082,13 +5138,19 @@ def entry_head(key: str, entry: Entry | None, comparison: Comparison | None) -> 
         head.append(verdict(entry))
     if comparison is not None:
         head.append(badge(comparison.kind, comparison.label))
+        # No second verdict (designs/site.md).
+        head.append(pace(comparison))
         head.extend(badge("warn", note) for note in comparison.notes)
     elif isinstance(entry, Unreadable):
         head.append(badge(Change.UNREADABLE.kind, Change.UNREADABLE.value))
     if isinstance(entry, Record):
         machine = entry.host.label if entry.host else None
         on = f' title="on {escape(machine)}"' if machine else ""
-        head.append(f'<span class="muted"{on}>{entry.seconds} s</span>')
+        took = f"{entry.seconds} s"
+        if comparison is not None and (medians := comparison.medians):
+            ours, theirs = map(figure, medians)
+            took = f"{ours} s, base {theirs} s"
+        head.append(f'<span class="muted"{on}>{took}</span>')
     return "".join(head)
 
 
@@ -5152,6 +5214,13 @@ def spread(values: Sequence[float]) -> str:
     return f"{figure(median(values))} ({low}..{high}, {len(values)})"
 
 
+def above(base: Sequence[float], series: Sequence[float]) -> bool | None:
+    """Whether series' samples all lie above base's, or all below; None if neither."""
+    if min(series) > max(base):
+        return True
+    return False if max(series) < min(base) else None
+
+
 def moved(base: Sequence[float], series: Sequence[float], *, higher: bool) -> str:
     """Whether a series' samples lie apart from its base's, and which way.
 
@@ -5160,17 +5229,50 @@ def moved(base: Sequence[float], series: Sequence[float], *, higher: bool) -> st
     """
     if min(len(base), len(series)) < ENOUGH:
         return ""
-    if min(series) <= max(base) and min(base) <= max(series):
+    if (up := above(base, series)) is None:
         return muted("within noise")
-    better = (min(series) > max(base)) == higher
-    return badge("pass", "better") if better else badge("fail", "worse")
+    return badge("pass", "better") if up == higher else badge("fail", "worse")
+
+
+def pace(comparison: Comparison) -> str:
+    """A badge, slower or faster, where run times lie apart by moved()'s rule."""
+    ours, theirs = comparison.took
+    if min(len(ours), len(theirs)) < ENOUGH or (up := above(theirs, ours)) is None:
+        return ""
+    return badge("warn", "slower") if up else badge("pass", "faster")
+
+
+def ratio_figure(value: float) -> str:
+    """A ratio to three significant digits, every whole one kept: 0.00271, 369.
+
+    Two decimal places would round 1 s against 369 s to 0.00.
+    """
+    if not value:
+        return "0"
+    places = max(0, 2 - math.floor(math.log10(abs(value))))
+    return f"{value:.{places}f}"
+
+
+def compared_row(
+    name: str, base: Sequence[float], own: Sequence[float], *, higher: bool
+) -> list[str]:
+    """A row of a series' metrics: each side, the ratio of medians, and the mark."""
+    ratio = median(own) / median(base) if base and median(base) else None
+    return [
+        escape(name),
+        spread(base),
+        spread(own),
+        "" if ratio is None else ratio_figure(ratio),
+        moved(base, own, higher=higher),
+    ]
 
 
 def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) -> str:
     """The numbers an entry's runs measured, a series' beside its base's.
 
     No verdict comes of them: a record's status says whether its benchmark
-    ran, and the page's counts are of that.
+    ran, and the page's counts are of that. A series' run time is a row
+    where its head gives the base's.
     """
     samples: dict[str, list[Metric]] = {}
     for metric in entry.metrics:
@@ -5178,17 +5280,16 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     rows: list[list[str]] = []
     for name, found in samples.items():
         last, own = found[-1], [metric.value for metric in found]
-        row = [escape(f"{name} ({last.unit})" if last.unit else name)]
+        label = f"{name} ({last.unit})" if last.unit else name
         if series:
             against = comparison.against if comparison else ()
             base = [metric.value for metric in against if metric.name == name]
-            ratio = median(own) / median(base) if base and median(base) else None
-            row += [spread(base), spread(own)]
-            row += ["" if ratio is None else f"{ratio:.2f}"]
-            row += [moved(base, own, higher=last.higher)]
+            rows.append(compared_row(label, base, own, higher=last.higher))
         else:
-            row += [spread(own)]
-        rows.append(row)
+            rows.append([escape(label), spread(own)])
+    if series and comparison is not None and comparison.medians:
+        ours, theirs = comparison.took
+        rows.append(compared_row("run time (s)", theirs, ours, higher=False))
     head = ["Metric", "Base", "Series", "Series / base", ""]
     return stats_table(head if series else ["Metric", "Samples"], rows) if rows else ""
 
