@@ -468,8 +468,7 @@ class Compare(unittest.TestCase):
             (added.change, added.own), (Change.ERRORS, render.Own.NEW_IN_SERIES)
         )
         self.assertEqual(
-            render.verdict(parsed("error")),
-            '<span class="badge error">error, exit 1</span>',
+            render.verdict(parsed("error")), '<span class="badge error">error</span>'
         )
         self.assertIn(".error { color: var(--status-error); }", render.STYLE)
         with self.assertRaises(render.RecordError) as raised:
@@ -491,12 +490,19 @@ class Compare(unittest.TestCase):
     def test_label(self) -> None:
         c = render.Comparison
         self.assertEqual(c(Change.NEW_LINES, 1, 0).label, "fails on both, +1 \u22120")
-        self.assertEqual(
-            c(Change.NOTHING_NEW, 0, 2).label, "fails on both, nothing new, \u22122"
-        )
+        self.assertEqual(c(Change.NOTHING_NEW, 0, 2).label, "fails on both, \u22122")
         self.assertEqual(c(Change.FIXED, 0, 1).label, "fixed, +0 \u22121")
         self.assertEqual(c(Change.FIXED).label, "fixed")
         self.assertEqual(c(Change.NO_BASE).label, "no base record")
+        # What the series left as its base had it reads as its verdict, grey.
+        for change, label in (
+            (Change.PASSES_ON_BOTH, "pass"),
+            (Change.SKIPS_ON_BOTH, "skip"),
+            (Change.NOTHING_NEW, "fails on both"),
+        ):
+            with self.subTest(change=change):
+                self.assertEqual((c(change).label, c(change).kind), (label, "none"))
+        self.assertEqual(c(Change.PASSES_ON_BOTH, 1, 0).label, "pass, +1 \u22120")
         own, added = render.Own.SERIES_ONLY, render.Own.NEW_IN_SERIES
         for comparison, label, kind in (
             (c(Change.PASSES_ON_BOTH, own=own), "series only", "none"),
@@ -510,6 +516,88 @@ class Compare(unittest.TestCase):
         ):
             with self.subTest(label=label):
                 self.assertEqual((comparison.label, comparison.kind), (label, kind))
+
+
+class Badges(unittest.TestCase):
+    """An entry's head: one badge where the comparison's gives the verdict."""
+
+    def badges(
+        self, entry: render.Entry, comparison: render.Comparison | None
+    ) -> list[tuple[str, str]]:
+        head = render.entry_head("blktests/t", entry, comparison)
+        return re.findall(r'<span class="badge (\w+)">([^<]*)</span>', head)
+
+    def test_coloured_by_what_changed(self) -> None:
+        for kind, changes in (
+            ("fail", (Change.INTRODUCED, Change.NEW_LINES, Change.FAILS_BASE_SKIPS)),
+            ("warn", (Change.UNSTABLE, Change.SKIPS)),
+            ("pass", (Change.FIXED, Change.PASSES_BASE_SKIPS)),
+            ("none", (Change.PASSES_ON_BOTH, Change.SKIPS_ON_BOTH, Change.NOTHING_NEW)),
+            ("error", (Change.ERRORS, Change.BASE_ERRORS)),
+        ):
+            for change in changes:
+                with self.subTest(change=change):
+                    self.assertEqual(render.Comparison(change).kind, kind)
+
+    def test_one_where_the_comparison_says_it(self) -> None:
+        c, own = render.Comparison, render.Own.SERIES_ONLY
+        unread = "unreadable base record"
+        for status, comparison, shown in (
+            ("pass", c(Change.PASSES_ON_BOTH), [("none", "pass")]),
+            ("skip", c(Change.SKIPS_ON_BOTH), [("none", "skip")]),
+            ("fail", c(Change.NOTHING_NEW), [("none", "fails on both")]),
+            ("pass", c(Change.FIXED), [("pass", "fixed")]),
+            ("fail", c(Change.INTRODUCED), [("fail", "introduced")]),
+            ("skip", c(Change.SKIPS), [("warn", "skips, runs on the base")]),
+            ("error", c(Change.ERRORS), [("error", "error, no verdict")]),
+            (
+                "fail",
+                c(Change.INTRODUCED, own=own),
+                [("fail", "series only, introduced")],
+            ),
+            (
+                "fail",
+                c(Change.UNSTABLE, sides=(render.PassFail(1, 1), render.PassFail(2))),
+                [("warn", "unstable: series 1 pass, 1 fail; base 2 pass")],
+            ),
+            # Words that leave the verdict unsaid keep the record's own badge.
+            ("fail", c(Change.NO_BASE), [("fail", "fail"), ("none", "no base record")]),
+            ("skip", c(Change.UNREADABLE_BASE), [("none", "skip"), ("warn", unread)]),
+            (
+                "pass",
+                c(Change.BASE_ERRORS),
+                [("pass", "pass"), ("error", "error on the base, no verdict")],
+            ),
+            (
+                "pass",
+                c(Change.PASSES_ON_BOTH, own=own),
+                [("pass", "pass"), ("none", "series only")],
+            ),
+        ):
+            with self.subTest(change=comparison.change, own=comparison.own):
+                self.assertEqual(self.badges(parsed(status), comparison), shown)
+
+    def test_base_without_exit_status(self) -> None:
+        for status, kind in (
+            ("pass", "pass"),
+            ("fail", "fail"),
+            ("skip", "none"),
+            ("error", "error"),
+        ):
+            with self.subTest(status=status):
+                self.assertEqual(self.badges(parsed(status), None), [(kind, status)])
+
+    def test_exit_status_in_the_entry(self) -> None:
+        self.assertIn(", exit 1</p>", render.invocation_html(parsed("fail")))
+        bare = render.Record(render.Status.FAILED, exit=2, output="", command="make")
+        self.assertEqual(
+            render.invocation_html(bare), '<p class="note text-muted-sm">Exit 2</p>'
+        )
+        page = render.Page(tree({"make/all": bare}), None, None, {})
+        shown = render.entry_html(
+            page, "make/all", anchor="r-make-all", base_ids={}, tools=False
+        )
+        self.assertIn("Exit 2", shown)
 
 
 def ran(*entries: dict[str, object]) -> tuple[render.Record, ...]:
@@ -750,8 +838,12 @@ class Unstable(unittest.TestCase):
             '</span><span class="muted" title="on AMD Ryzen 9, 32 CPUs, 128 GiB">'
             "1 s</span>",
         )
-        self.assertIn(
-            '<span class="badge fail">fail, exit 1</span>', heads["blktests/b"]
+        self.assertEqual(
+            heads["blktests/b"],
+            '<span class="mono">b</span>'
+            '<span class="badge fail">introduced, +1 \u22120</span>'
+            '<span class="muted" title="on AMD Ryzen 9, 32 CPUs, 128 GiB">'
+            "1 s</span>",
         )
 
     def test_fixed_closed(self) -> None:
@@ -881,7 +973,7 @@ class CompilerFindings(unittest.TestCase):
         comparison = render.compare_records(parsed("fail", now), parsed("fail", then))
         self.assertEqual(
             (comparison.label, comparison.new, comparison.gone),
-            ("fails on both, nothing new", 0, 0),
+            ("fails on both", 0, 0),
         )
         self.assertGreater(len(render.added(now, then)), 0)
         self.assertEqual(render.diff_html(comparison.rows), "")
@@ -936,7 +1028,7 @@ class CompilerFindings(unittest.TestCase):
             '<pre><span class="skip"></span>\n'
             '<span class="gone">b.c:2:1: error: gone</span></pre>',
         )
-        self.assertEqual(comparison.label, "passes on both, \u22121 finding")
+        self.assertEqual(comparison.label, "pass, \u22121 finding")
 
     def test_drawn(self) -> None:
         finding = (
@@ -977,13 +1069,10 @@ class CompilerFindings(unittest.TestCase):
         added = render.Own.NEW_IN_SERIES
         for label, expected in (
             (c(Change.NEW_LINES, 2, 1), "fails on both, +2 \u22121 findings"),
-            (
-                c(Change.NOTHING_NEW, 0, 3),
-                "fails on both, nothing new, \u22123 findings",
-            ),
-            (c(Change.NOTHING_NEW, 0, 0), "fails on both, nothing new"),
+            (c(Change.NOTHING_NEW, 0, 3), "fails on both, \u22123 findings"),
+            (c(Change.NOTHING_NEW, 0, 0), "fails on both"),
             (c(Change.FIXED, 0, 1), "fixed, \u22121 finding"),
-            (c(Change.PASSES_ON_BOTH, 0, 0), "passes on both"),
+            (c(Change.PASSES_ON_BOTH, 0, 0), "pass"),
             (
                 c(Change.INTRODUCED, 2, 0, own=added),
                 "new in the series, introduced, +2 findings",
@@ -1057,11 +1146,11 @@ class Coverage(unittest.TestCase):
             self.labels(OWN_SERIES),
             {
                 "checkpatch.pl": "series only",
-                "clang/block/a.o": "passes on both",
+                "clang/block/a.o": "pass",
                 "clang/drivers/x/new.o": "new in the series, introduced, +1",
                 "fstests/xfs/generic/001": "no series record",
                 "kernel-doc/include/linux/new.h": "new in the series",
-                "make/all": "passes on both",
+                "make/all": "pass",
                 "make/checkstack": "no series record",
                 "make/htmldocs/block": "no series record",
                 "sparse/block/a.o": "no base record",
@@ -1072,7 +1161,7 @@ class Coverage(unittest.TestCase):
         """Without objects/HEX.json, a build's objects are not the series' own."""
         unbuilt = dataclasses.replace(OWN_SERIES, objects=None)
         labels = self.labels(unbuilt)
-        self.assertEqual(labels["clang/block/a.o"], "passes on both")
+        self.assertEqual(labels["clang/block/a.o"], "pass")
         self.assertNotIn("clang/block/other.o", labels)
         nothing = dataclasses.replace(OWN_SERIES, objects=(), sources=(), docs=())
         self.assertNotIn("make/htmldocs/block", self.labels(nothing))
@@ -1095,19 +1184,12 @@ class Diff(unittest.TestCase):
 
     def test_each_case(self) -> None:
         cases = (
-            ("pass", "a.c:1: x\n", "pass", "a.c:2: x\n", "passes on both", ""),
-            ("pass", "x\n", "pass", "x\ny\n", "passes on both, +1 \u22120", "added"),
+            ("pass", "a.c:1: x\n", "pass", "a.c:2: x\n", "pass", ""),
+            ("pass", "x\n", "pass", "x\ny\n", "pass, +1 \u22120", "added"),
             ("fail", "e\n", "pass", "", "fixed, +0 \u22121", "gone"),
             ("pass", "", "fail", "e\n", "introduced, +1 \u22120", "added"),
-            ("fail", "e\n", "fail", "e\n", "fails on both, nothing new", ""),
-            (
-                "fail",
-                "a\nb\n",
-                "fail",
-                "a\n",
-                "fails on both, nothing new, \u22121",
-                "gone",
-            ),
+            ("fail", "e\n", "fail", "e\n", "fails on both", ""),
+            ("fail", "a\nb\n", "fail", "a\n", "fails on both, \u22121", "gone"),
             ("fail", "a\n", "fail", "a\nb\n", "fails on both, +1 \u22120", "added"),
         )
         for was, then, status, now, label, mark in cases:
@@ -1280,7 +1362,7 @@ class ConfiguredSite(unittest.TestCase):
     def test_records_configured_differently(self) -> None:
         page = self.make("A=y\n", "A=y\n", record_configs=True)
         self.assertIn(
-            '<span class="badge pass">passes on both</span>'
+            '<span class="badge none">pass</span>'
             '<span class="badge warn">configured differently</span>',
             page,
         )
@@ -1540,7 +1622,8 @@ class NotApplied(unittest.TestCase):
         self.assertIn("This series adds a new block layer feature", page)
         self.assertIn(f"$ b4 shazam {MESSAGE_ID}", page)
         self.assertIn('<section><h2>b4</h2><details id="r-b4-shazam" open>', page)
-        self.assertIn('<span class="badge fail">fail, exit 1</span>', page)
+        self.assertIn('<span class="badge fail">fail</span>', page)
+        self.assertIn(" 1 s on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 1</p>", page)
         self.assertIn(
             "<pre>Applying: mctp: accept MSG_CMSG_COMPAT in recvmsg\n"
             "Patch failed at 0001 mctp: accept MSG_CMSG_COMPAT in recvmsg\n"
@@ -2406,14 +2489,14 @@ class SeriesPage(unittest.TestCase):
         self.assertIn(
             '<details id="r-checkpatch.pl" open><summary>'
             '<span class="mono">checkpatch.pl</span>'
-            '<span class="badge fail">fail, exit 1</span>'
             '<span class="badge fail">series only, introduced</span>',
             page,
         )
+        # "series only" gives no verdict, so the record's own badge stays.
         self.assertIn(
             '<details id="r-get_maintainer.pl"><summary>'
             '<span class="mono">get_maintainer.pl</span>'
-            '<span class="badge pass">pass, exit 0</span>'
+            '<span class="badge pass">pass</span>'
             '<span class="badge none">series only</span>',
             page,
         )
@@ -2422,7 +2505,6 @@ class SeriesPage(unittest.TestCase):
         self.assertIn(
             '<details id="r-clang-new.o" open><summary>'
             '<span class="mono">new.o</span>'
-            '<span class="badge fail">fail, exit 1</span>'
             '<span class="badge fail">new in the series, introduced, +1</span>',
             page,
         )
@@ -4900,7 +4982,7 @@ class Resources(unittest.TestCase):
             render.invocation_html(took),
             '<p class="note text-muted-sm">Run <span class="mono">Gn7rQ4G1Nsn</span>'
             ' at <span class="mono">lab-a</span>, started 2026-11-10T09:12:03Z, 1 s'
-            f" on AMD Ryzen 9, 32 CPUs, 128 GiB<br>{TOOK}</p>",
+            f" on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 0<br>{TOOK}</p>",
         )
 
     def test_only_those_given(self) -> None:
@@ -5161,12 +5243,12 @@ class Format(unittest.TestCase):
         self.assertIn(
             '<p class="step muted mono">$ make</p><p class="note text-muted-sm">Run'
             ' <span class="mono">run-1</span> at <span class="mono">lab-a</span>,'
-            " started 2026-01-02T03:04:05Z, 3 s on Example, 4 CPUs, 8 GiB"
+            " started 2026-01-02T03:04:05Z, 3 s on Example, 4 CPUs, 8 GiB, exit 0"
             f"<br>{TOOK}</p>",
             build,
         )
         other = self.page("linux", "v1.2", test_validate.TINY, "index.html")
-        self.assertIn(" 3 s on Example, 4 CPUs, 8 GiB</p>", other)
+        self.assertIn(" 3 s on Example, 4 CPUs, 8 GiB, exit 0</p>", other)
         self.assertNotIn("CPU time", other)
 
     def test_x86_arch_directory(self) -> None:

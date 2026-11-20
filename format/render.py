@@ -1885,15 +1885,19 @@ def history_of(git: str, records: Path) -> dict[tuple[str, ...], Recorded]:
 
 
 class Change(Enum):
-    """How a series' record compares with its base's."""
+    """How a series' record compares with its base's, in its badge's words.
 
-    PASSES_ON_BOTH = "passes on both"
+    Where the series changed nothing they say little more than its verdict
+    (designs/site.md).
+    """
+
+    PASSES_ON_BOTH = "pass"
     FIXED = "fixed"
     INTRODUCED = "introduced"
     UNSTABLE = "unstable"
     NEW_LINES = "fails on both, with new lines"
-    NOTHING_NEW = "fails on both, nothing new"
-    SKIPS_ON_BOTH = "skips on both"
+    NOTHING_NEW = "fails on both"
+    SKIPS_ON_BOTH = "skip"
     SKIPS = "skips, runs on the base"
     PASSES_BASE_SKIPS = "passes, skips on the base"
     FAILS_BASE_SKIPS = "fails, skips on the base"
@@ -1909,13 +1913,14 @@ class Change(Enum):
         return KIND[self]
 
 
+# A badge's colour: what the series changed, not its verdict.
 KIND = {
-    Change.PASSES_ON_BOTH: "pass",
+    Change.PASSES_ON_BOTH: "none",
     Change.FIXED: "pass",
     Change.INTRODUCED: "fail",
     Change.UNSTABLE: "warn",
     Change.NEW_LINES: "fail",
-    Change.NOTHING_NEW: "warn",
+    Change.NOTHING_NEW: "none",
     Change.SKIPS_ON_BOTH: "none",
     Change.SKIPS: "warn",
     Change.PASSES_BASE_SKIPS: "pass",
@@ -1929,6 +1934,9 @@ KIND = {
 }
 # What a series' own record shows, beside its own, when it changed.
 OWN_CHANGES = frozenset({Change.INTRODUCED, Change.ERRORS})
+# The changes whose words leave the series' verdict unsaid, so the record's
+# own badge shows beside them.
+UNSAID = frozenset({Change.NO_BASE, Change.UNREADABLE_BASE, Change.BASE_ERRORS})
 # A finding of the series' own failure or error, which its page opens.
 FAILURES = frozenset(
     {Change.INTRODUCED, Change.NEW_LINES, Change.FAILS_BASE_SKIPS, Change.ERRORS}
@@ -2029,6 +2037,13 @@ class Comparison:
         if self.own is not None and self.change not in OWN_CHANGES:
             return "none"
         return self.change.kind
+
+    @property
+    def says_verdict(self) -> bool:
+        """Whether its badge gives the series' verdict; UNSTABLE says it has none."""
+        if self.own is not None:
+            return self.change in OWN_CHANGES
+        return self.change not in UNSAID
 
     @property
     def notes(self) -> list[str]:
@@ -4846,7 +4861,8 @@ def verdict_of(record: Record) -> tuple[str, str]:
 
 
 def verdict(record: Record) -> str:
-    return badge(*verdict_of(record))
+    """Its verdict's badge, without the exit status its run's line gives."""
+    return badge(verdict_of(record)[0], record.status.value)
 
 
 type Cites = Callable[[str, str], str | None]
@@ -5059,9 +5075,10 @@ def outputs_html(anchor: str, outputs: Sequence[tuple[str, str]], base: str) -> 
 
 def entry_head(key: str, entry: Entry | None, comparison: Comparison | None) -> str:
     head = [mono(key.partition("/")[2] or key)]
-    # An UNSTABLE record has no verdict of its own (designs/site.md).
-    unstable = comparison is not None and comparison.change is Change.UNSTABLE
-    if isinstance(entry, Record) and not unstable:
+    # The record's badge shows where the comparison's leaves its verdict
+    # unsaid; an UNSTABLE record has none of its own (designs/site.md).
+    said = comparison is not None and comparison.says_verdict
+    if isinstance(entry, Record) and not said:
         head.append(verdict(entry))
     if comparison is not None:
         head.append(badge(comparison.kind, comparison.label))
@@ -5103,14 +5120,16 @@ def command_html(record: Record) -> str:
 def invocation_html(record: Record) -> str:
     """A record's latest run: its name, lab, start, time and machine, and what it took.
 
-    Every figure of its resources follows, on a line of their own.
+    Its exit status ends the line, and stands alone where no producer names
+    the run. Every figure of its resources follows, on a line of their own.
     """
     if record.producer is None:
-        return ""
+        return f'<p class="note text-muted-sm">Exit {record.exit}</p>'
     said = f"Run {mono(record.run)} at {mono(record.origin)}, started "
     said += f"{escape(record.started)}, {record.seconds} s"
     if record.host:
         said += f" on {escape(record.host.label)}"
+    said += f", exit {record.exit}"
     if record.resources:
         said += f"<br>{escape(resources_text(record.resources))}"
     return f'<p class="note text-muted-sm">{said}</p>'

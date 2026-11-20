@@ -105,6 +105,21 @@ About is Octicons', under MIT.
   or an unstable test is a label to note, and stays closed whatever its
   diff. A blktests test a series fixed, nvme/035, opened beside its
   failures because its output differed.
+- An entry's head has one badge where the comparison's words give the
+  series' verdict, as `fixed` and `fails, skips on the base` do. The
+  record's own badge shows beside it only where they do not: no base
+  record, an unreadable base record, an error on the base, or a record
+  of the series' own that neither failed nor erred. A record the series
+  left as its base had it reads `pass`, `skip` or `fails on both`. The
+  build page of an NVMe series had 340 entries, 328 of them with two
+  badges that gave the same verdict, and the series changed 29.
+- No head gives the exit status, a base's included; the run's line
+  does. Of the 1,338 verdicts in the heads of every page, each pass read
+  `exit 0` and each failure `exit 1`.
+- A comparison's badge is coloured by what the series changed, grey
+  where it changed nothing. An error keeps its own colour, and a
+  record's own badge its verdict's. Coloured by verdict, that page had
+  11 entries in red, and 4 of them failed as their base did.
 
 ### The pages
 
