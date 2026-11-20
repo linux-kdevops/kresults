@@ -794,6 +794,9 @@ class Record:
     config: str | None = None
     # The same of the job file a benchmark ran, or None.
     job: str | None = None
+    # Of a skip, whether the producer's list of expected skips names it; None
+    # where it gave no list.
+    expected: bool | None = None
     # What every invocation measured, the oldest first: a benchmark's samples.
     metrics: tuple[Metric, ...] = ()
     seconds: int = 0
@@ -825,6 +828,11 @@ class Record:
     def ran(self) -> tuple[object, ...]:
         """What it ran, which a base's entry must equal to be set against it."""
         return self.tools, self.command, tuple(sorted(self.env)), self.job
+
+    @property
+    def unexpected(self) -> bool:
+        """Whether it is a skip the producer's list of expected skips lacks."""
+        return self.status is Status.SKIPPED and self.expected is False
 
     @property
     def command_line(self) -> str:
@@ -1068,7 +1076,8 @@ def member(data: Mapping[str, object], name: str) -> object:
 
 
 def want[T](data: Mapping[str, object], name: str, kind: type[T], what: str) -> T:
-    # No field is a boolean, and JSON's true must not read as the integer 1.
+    # JSON's true must not read as the integer 1; expected_of() reads the one
+    # boolean field.
     value = member(data, name)
     if isinstance(value, bool) or not isinstance(value, kind):
         raise RecordError(f"{name} is not {what}")
@@ -1268,6 +1277,18 @@ def parse_subject(data: object) -> Subject:
     )
 
 
+def expected_of(fields: Mapping[str, object], status: Status) -> bool | None:
+    """Whether an entry's skip was expected; None where its producer gave no list."""
+    if "expected" not in fields:
+        return None
+    expected = fields["expected"]
+    if not isinstance(expected, bool):
+        raise RecordError("expected is not a boolean")
+    if status is not Status.SKIPPED:
+        raise RecordError("expected is given of no skip")
+    return expected
+
+
 def parse_entry(data: object, subject: Subject | None = None) -> Record:
     """An entry of a record of subject, with its latest invocation."""
     fields = json_object(data, "an entry is not a JSON object")
@@ -1290,6 +1311,7 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
         tools=tuple(map(parse_tool, items(fields, "tools", empty=False))),
         config=optional(fields, "config", str, "a string"),
         job=optional(fields, "job", str, "a string"),
+        expected=expected_of(fields, status),
         metrics=tuple(
             metric
             for invocation in sorted(invoked, key=lambda found: found.started)
@@ -1904,6 +1926,7 @@ class Change(Enum):
     SKIPS = "skips, runs on the base"
     PASSES_BASE_SKIPS = "passes, skips on the base"
     FAILS_BASE_SKIPS = "fails, skips on the base"
+    UNEXPECTED_SKIP = "skips, not expected"
     NO_BASE = "no base record"
     NO_SERIES = "no series record"
     UNREADABLE = "unreadable record"
@@ -1928,6 +1951,7 @@ KIND = {
     Change.SKIPS: "warn",
     Change.PASSES_BASE_SKIPS: "pass",
     Change.FAILS_BASE_SKIPS: "fail",
+    Change.UNEXPECTED_SKIP: "fail",
     Change.NO_BASE: "none",
     Change.NO_SERIES: "none",
     Change.UNREADABLE: "warn",
@@ -1942,7 +1966,13 @@ OWN_CHANGES = frozenset({Change.INTRODUCED, Change.ERRORS})
 UNSAID = frozenset({Change.NO_BASE, Change.UNREADABLE_BASE, Change.BASE_ERRORS})
 # A finding of the series' own failure or error, which its page opens.
 FAILURES = frozenset(
-    {Change.INTRODUCED, Change.NEW_LINES, Change.FAILS_BASE_SKIPS, Change.ERRORS}
+    {
+        Change.INTRODUCED,
+        Change.NEW_LINES,
+        Change.FAILS_BASE_SKIPS,
+        Change.UNEXPECTED_SKIP,
+        Change.ERRORS,
+    }
 )
 # What a comparison says when the base's run it is set against differs.
 CONFIGURED_DIFFERENTLY = "configured differently"
@@ -2325,10 +2355,11 @@ def compare_entry(
     under the .config of the one standing in. The times of their runs are
     set against each other as run_times() says.
     """
-    if isinstance(now, Unreadable):
-        return Comparison(Change.UNREADABLE)
-    if now is None:
-        return Comparison(Change.NO_SERIES)
+    if isinstance(now, Unreadable) or now is None:
+        return Comparison(Change.NO_SERIES if now is None else Change.UNREADABLE)
+    # The producer judged the skip, so the base has no say (designs/site.md).
+    if now.unexpected:
+        return Comparison(Change.UNEXPECTED_SKIP)
     if then is None:
         return compare_alone(now, new_file=new_file)
     if isinstance(then, Unreadable):
@@ -2553,12 +2584,15 @@ def overviews_of(pages: list[Page]) -> list[Overview]:
 
 # Render: HTML from the values above; nothing here reads or writes a file.
 
+# What a count of Change.UNEXPECTED_SKIP says it counts.
+UNEXPECTED_SKIPS = "skipped, not expected"
 # What a findings line counts in a suite: the changes, the colour of the count
 # and what its title says it is.
 FINDINGS = (
     ((Change.INTRODUCED, Change.NEW_LINES), "fail", "introduced"),
     ((Change.UNSTABLE,), "warn", Change.UNSTABLE.value),
     ((Change.FAILS_BASE_SKIPS,), "fail", "failed where the base skips"),
+    ((Change.UNEXPECTED_SKIP,), "fail", UNEXPECTED_SKIPS),
     ((Change.SKIPS,), "warn", "skipped where the base runs"),
     ((Change.UNREADABLE, Change.UNREADABLE_BASE), "warn", "unreadable"),
     ((Change.ERRORS, Change.BASE_ERRORS), "error", "with no verdict"),
@@ -2988,18 +3022,21 @@ def suite_findings(page: Page) -> str:
     return " ".join(found) or muted("no records")
 
 
-def failures(tree: Tree) -> tuple[int, int, int]:
-    """How many of tree's records failed, erred, and could not be read."""
+def failures(tree: Tree) -> tuple[int, int, int, int]:
+    """Of tree's records: failed, skipped unexpectedly, erred, and unreadable."""
     entries = tree.records.values()
     statuses = Counter(e.status for e in entries if isinstance(e, Record))
+    unexpected = sum(isinstance(e, Record) and e.unexpected for e in entries)
     unreadable = sum(isinstance(e, Unreadable) for e in entries)
     unreadable += isinstance(tree.series, Unreadable)
-    return statuses[Status.FAILED], statuses[Status.ERROR], unreadable
+    return statuses[Status.FAILED], unexpected, statuses[Status.ERROR], unreadable
 
 
 def failing_html(tree: Tree) -> str:
-    fails, errors, unreadable = failures(tree)
+    fails, unexpected, errors, unreadable = failures(tree)
     found = [badge("fail", f"{fails} failing")] if fails else []
+    if unexpected:
+        found.append(badge("fail", f"{unexpected} {UNEXPECTED_SKIPS}"))
     if errors:
         found.append(badge("error", f"{errors} with no verdict"))
     if unreadable:
@@ -4502,6 +4539,18 @@ def machines_chart(site: Site) -> str:
     )
 
 
+RECORDS_HEAD = (
+    "Of",
+    "Pass",
+    "Fail",
+    "Skip",
+    "Skip, not expected",
+    "Error",
+    "Unreadable",
+    "Total",
+)
+
+
 def stats_page(site: Site) -> str:
     """What the records hold, counted: series, bases, builds, records, weeks."""
     applied, bases = site.applied, site.bases
@@ -4529,13 +4578,17 @@ def stats_page(site: Site) -> str:
         ("Could not apply", (item.record for item in failed)),
         ("Fetched only", (item.record for item in fetched)),
     )
-    kinds = ("pass", "fail", "skip", "error", "unreadable")
+    kinds = ("pass", "fail", "skip", UNEXPECTED_SKIPS, "error", "unreadable")
     records: list[list[str]] = []
     for name, entries in groups:
-        counts = verdicts(entries)
-        records.append(
-            [name, *(str(counts[kind]) for kind in kinds), str(counts.total())]
+        found = list(entries)
+        counts = verdicts(found)
+        total = counts.total()
+        # Of the skips, not a verdict of its own.
+        counts[UNEXPECTED_SKIPS] = sum(
+            isinstance(entry, Record) and entry.unexpected for entry in found
         )
+        records.append([name, *(str(counts[kind]) for kind in kinds), str(total)])
     outcomes = [
         [escape(name), str(checked), str(bad), str(checked - bad)]
         for name, (checked, bad) in suite_outcomes(applied).items()
@@ -4566,7 +4619,7 @@ same builds by the machine each ran on: its CPU, how many CPUs the build could
 use, and its memory.</p>
 <div class="chart-card">{machines_chart(site)}</div></section>
 <section><h2>Records</h2>
-{stats_table(["Of", "Pass", "Fail", "Skip", "Error", "Unreadable", "Total"], records)}
+{stats_table(RECORDS_HEAD, records)}
 </section>
 <section><h2>Suites</h2><p class="note text-muted-sm">The series with a record in
 each suite, and those that introduced a failure, new lines or new findings in
@@ -4923,6 +4976,8 @@ series on it is set against them.</p></section>
 def verdict_of(record: Record) -> tuple[str, str]:
     """Its verdict's class in style.css, and its words with the exit status."""
     status = record.status.value
+    if record.unexpected:
+        return Change.UNEXPECTED_SKIP.kind, Change.UNEXPECTED_SKIP.value
     if record.status is Status.SKIPPED:
         return "none", status
     return status, f"{status}, exit {record.exit}"
@@ -4930,7 +4985,9 @@ def verdict_of(record: Record) -> tuple[str, str]:
 
 def verdict(record: Record) -> str:
     """Its verdict's badge, without the exit status its run's line gives."""
-    return badge(verdict_of(record)[0], record.status.value)
+    kind, words = verdict_of(record)
+    skipped = record.status is Status.SKIPPED
+    return badge(kind, words if skipped else record.status.value)
 
 
 type Cites = Callable[[str, str], str | None]

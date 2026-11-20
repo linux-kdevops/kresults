@@ -904,10 +904,10 @@ def add_tree(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--project", default="linux", metavar="NAME")
 
 
-def add_producer(parser: argparse.ArgumentParser) -> None:
+def add_producer(parser: argparse.ArgumentParser, *, required: bool = True) -> None:
     """Add the options that name who made a run (made_by())."""
-    parser.add_argument("--producer", required=True, metavar="NAME")
-    version = parser.add_mutually_exclusive_group(required=True)
+    parser.add_argument("--producer", required=required, metavar="NAME")
+    version = parser.add_mutually_exclusive_group(required=required)
     version.add_argument("--producer-version", metavar="VERSION")
     version.add_argument("--producer-tree", type=Path, metavar="DIR")
     parser.add_argument("--run", default="manual", metavar="NAME")

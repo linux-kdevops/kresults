@@ -212,6 +212,16 @@ public, a change raises the version (`format/CHANGES.md`).
 - A command that takes one end of the range by itself names that commit
   whole, as the range names both. `scripts/check-uapi.sh` reads the base
   apart from the tip, and `{base}` fills the range's first commit.
+- A skip holds whether its producer expected it, as `expected`, and the
+  list it was judged by stays the producer's. A test skipped on a series
+  and on its base read as nothing, so a skip that should not happen went
+  unseen. Which skips a machine makes, as a guest with no RDMA device
+  does, only its producer knows. The list matches a skip by where it ran
+  and its test, as its record's path names them, since a reason can name
+  `/dev/nvme0n2`, which another boot names otherwise. Without a list a
+  skip has no `expected`: false would call every skip of a producer that
+  keeps none a regression. A list's lines copy the reason as `check`
+  printed it, and `krecord blktests --list-skips` prints them from a run.
 
 ## Open
 

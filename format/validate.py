@@ -68,6 +68,7 @@ class Entry(TypedDict):
     build: NotRequired[Build]
     config: NotRequired[str]
     status: str
+    expected: NotRequired[bool]
     exit: int
     output: NotRequired[str]
 
@@ -378,6 +379,8 @@ def check_entry(entry: Entry, *, built: bool | None) -> Iterator[str]:
         yield f"is a pass, and its exit status is {entry['exit']}"
     if entry["status"] == "skip" and not entry.get("output"):
         yield "is a skip, and has no output to give its reason"
+    if entry["status"] != "skip" and "expected" in entry:
+        yield f"is a {entry['status']}, and only a skip is expected or not"
 
 
 def check_entries(place: Place, entries: list[Entry]) -> Iterator[str]:

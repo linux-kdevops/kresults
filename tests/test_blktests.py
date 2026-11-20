@@ -61,6 +61,29 @@ STDOUT = (
     "block/*** => nvme0n1 [not run]\n"
     "    the group needs a module\n"
 )
+# What check printed of three NVMe tests it did not run, and their results:
+# one with a reason that names the kernel's device, and one that ran
+# before it gave up, which prints its run time above its reason.
+SKIPPED = (
+    "nvme/002 (tr=rdma) (create many subsystems and test discovery) [not run]\n"
+    "    nvme_trtype=rdma is not supported in this test\n"
+    "nvme/035 => nvme-QEMU_NVMe_Ctrl_nvme0_2 (tr=loop) (run mkfs and data"
+    " verification fio job on an NVMeOF passthru controller) [not run]\n"
+    "    /dev/nvme0n2 required at least 1024m\n"
+    "    /dev/nvme0n2 has metadata\n"
+    "nvme/071 (tr=fc) (test nvme-fc marginal path handling) [not run]\n"
+    "    runtime    ...  0.046s\n"
+    "    fcloop does not support set_marginal_rport\n"
+)
+NVME = "nvme-QEMU_NVMe_Ctrl_nvme0_2_tr_loop"
+SKIPS = ("nodev_tr_rdma/nvme/002", f"{NVME}/nvme/035", "nodev_tr_fc/nvme/071")
+# Each of those skips as a list of expected skips has it.
+LISTED = (
+    "nodev_tr_fc nvme/071 fcloop does not support set_marginal_rport\n"
+    "nodev_tr_rdma nvme/002 nvme_trtype=rdma is not supported in this test\n"
+    f"{NVME} nvme/035 /dev/nvme0n2 required at least 1024m\n"
+    f"{NVME} nvme/035 /dev/nvme0n2 has metadata\n"
+)
 QEMU = "QEMU emulator version 11.0.93 (v11.1.0-rc2-19-gc62733676086)"
 INVOCATION = {
     "producer": {"name": "example-ci", "version": "1.0"},
@@ -113,17 +136,33 @@ class BlktestsTest(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
-    def file(self, *options: str) -> str:
-        """Run blktests on the results, and return what it printed."""
+    def run_on(self, *options: str) -> tuple[int, str, str]:
+        """Run blktests on the results: its exit status, then what it printed.
+
+        That is to standard output, then to standard error.
+        """
         argv = [f"--results={self.results}", f"--records={self.records}", *options]
-        argv += ["--producer=example-ci", "--producer-version=1.0", "--run=run-1"]
-        argv += ["--config=build/.config", "--configuration=block-layer"]
         with (
             contextlib.chdir(self.tree),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
-            self.assertEqual(blktests.main(argv), 0)
-        return stderr.getvalue()
+            status = blktests.main(argv)
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def filed(self, *options: str) -> tuple[str, str]:
+        """File the results, and return what it printed to each stream."""
+        argv = ["--producer=example-ci", "--producer-version=1.0", "--run=run-1"]
+        argv += ["--config=build/.config", "--configuration=block-layer"]
+        status, stdout, stderr = self.run_on(*options, *argv)
+        self.assertEqual(status, 0)
+        return stdout, stderr
+
+    def file(self, *options: str) -> str:
+        """File the results, and return what it printed to standard error."""
+        stdout, stderr = self.filed(*options)
+        self.assertEqual(stdout, "")
+        return stderr
 
     def read(self, path: str) -> Json:
         self.assertEqual(list(validate.check(self.records)), [])
@@ -340,6 +379,76 @@ class BlktestsTest(unittest.TestCase):
         self.assertEqual(self.read("blktests/nodev/loop/002.json"), before)
         (entry,) = self.read("blktests/nodev/loop/001.json")["entries"]
         self.assertEqual(entry["invocations"], [INVOCATION])
+
+    def skipped(self) -> None:
+        """Write the results of SKIPPED, and of a test that passed."""
+        for test in SKIPS:
+            self.result(f"nvme/{test}", NOT_RUN)
+        self.result("nvme/nodev_tr_loop/nvme/003", PASSED)
+        self.result("nvme.stdout", SKIPPED)
+
+    def test_list_skips(self) -> None:
+        self.skipped()
+        # A test whose reason nothing kept is no skip.
+        self.result("loop/nodev/loop/012", NOT_RUN)
+        status, stdout, stderr = self.run_on("--list-skips")
+        self.assertEqual((status, stdout, stderr), (0, LISTED, ""))
+        self.assertFalse(self.records.exists())
+        with (
+            self.assertRaises(SystemExit) as raised,
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            blktests.main([f"--results={self.results}", "--list-skips", "--expected=x"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("not allowed with argument --list-skips", stderr.getvalue())
+        missing = self.root / "none"
+        self.results = missing
+        status, _, stderr = self.run_on("--list-skips")
+        self.assertEqual((status, stderr), (1, f"no list: {missing} is no directory\n"))
+
+    def test_expected_skips(self) -> None:
+        self.skipped()
+        # The reason is the reader's: another boot named the device otherwise.
+        expected = self.root / "expected"
+        expected.write_text(
+            "# blktests on the QEMU guest, which has no RDMA device.\n"
+            "nodev_tr_rdma nvme/002 nvme_trtype=rdma is not supported in this test\n"
+            "\n"
+            f"{NVME} nvme/035 /dev/nvme0n1 has metadata\n"
+        )
+        self.file()
+        for test in SKIPS:
+            (entry,) = self.read(f"blktests/{test}.json")["entries"]
+            self.assertNotIn("expected", entry)
+        stdout, _ = self.filed(f"--expected={expected}")
+        unexpected = "nodev_tr_fc nvme/071 fcloop does not support set_marginal_rport\n"
+        self.assertEqual(stdout, unexpected)
+        # A skip judged by a list is another entry than one judged by none.
+        for test, known in zip(SKIPS, (True, True, False), strict=True):
+            with self.subTest(test=test):
+                _, entry = self.read(f"blktests/{test}.json")["entries"]
+                self.assertEqual((entry["status"], entry["expected"]), ("skip", known))
+        (entry,) = self.read("blktests/nodev_tr_loop/nvme/003.json")["entries"]
+        self.assertNotIn("expected", entry)
+        # Results filed before still print the skips the list does not expect.
+        stdout, stderr = self.filed(f"--expected={expected}")
+        self.assertEqual(stdout, unexpected)
+        self.assertEqual(stderr, "no record: 4 of 4 results are recorded already\n")
+
+    def test_a_list_names_a_skip_with_its_reason(self) -> None:
+        self.skipped()
+        expected = self.root / "expected"
+        reason = "nvme_trtype=rdma is not supported in this test"
+        for line in ("nodev_tr_rdma nvme/002", f"nodev_tr_rdma nvme/002.json {reason}"):
+            with self.subTest(line=line):
+                expected.write_text(f"\n{line}\n")
+                why = f"{expected}:2 is not DEVICE TEST REASON: {line}"
+                said = self.file(f"--expected={expected}")
+                self.assertEqual(said, f"no record: {why}\n")
+                self.assertFalse(self.records.exists())
+        missing = self.root / "none"
+        said = self.file(f"--expected={missing}")
+        self.assertEqual(said, f"no record: {missing} does not exist\n")
 
     def test_results_without_the_version_of_blktests_leave_no_record(self) -> None:
         self.result("loop/nodev/loop/001", PASSED)

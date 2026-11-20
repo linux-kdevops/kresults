@@ -183,6 +183,10 @@
             "error"
           ]
         },
+        "expected": {
+          "description": "Of a skip alone: true when the producer's list of expected skips names the test on its device, false when the producer gave a list that does not; absent when it gave none",
+          "type": "boolean"
+        },
         "exit": {
           "description": "The command's exit status; for a test, 1 when it failed, else 0",
           "type": "integer",

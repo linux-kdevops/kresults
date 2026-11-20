@@ -178,6 +178,15 @@ it did not run is one `skip`, of the group: its command is `check
 block`, and it started when `check` last wrote that output. A run stopped
 on purpose, as when its producer cancels it, leaves nothing.
 
+A `skip` may have `expected`, the producer's verdict on it from its list
+of the skips its machines make: `true` where the list names the test
+where it ran, `false` where the producer gave a list that does not. A
+skip has none where the producer gave no list, and no other verdict has
+one. The list names a skip as the record's path does, as blktests' device
+and condition and the test, and not by its reason: a reason can name a
+kernel device, `/dev/nvme0n2`, that another boot names otherwise. A skip
+judged otherwise is another entry, as any difference makes one.
+
 A benchmark's verdict says whether it ran to the end, and never whether
 its numbers are good: they are the `metrics` of its invocations (below).
 

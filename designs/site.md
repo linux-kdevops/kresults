@@ -99,6 +99,14 @@ About is Octicons', under MIT.
   alone decide. One blktests test passed 3 times and failed twice on a
   series, and passed 4 times and failed once on its base. Set last run
   against last run, it read as fixed.
+- A skip whose record says it was not expected, `expected` false, is a
+  regression of its own, `skips, not expected`, coloured, opened, counted
+  and reported as a failure, whatever the base did. The producer's list
+  judged it; set against a base that skipped too, it read as `skip`, the
+  verdict of a test left as the base had it. A build set against nothing
+  shows it the same way, in its badge and its Failing count, and the
+  stats count it among the skips. A skip expected, or with no
+  `expected`, compares as any skip.
 - A record opens, and comes first, only where the series failed: a
   failure its base did not have, new lines in one it had, an error, or a
   failure with no base record. What is open is what to read first. A fix
@@ -285,11 +293,11 @@ About is Octicons', under MIT.
   so the two cannot disagree. Two renders of the same tree are the same
   bytes.
 - A finding where the series failed has a section: introduced, failing
-  on both with new lines, or failing where the base skips. Every other
-  finding is named by its key under its group, a build at a time, and
-  links to its record where the site has an address. One report counted
-  12 unstable tests, 7 failing where the base skips and 9 skipped, and
-  named none of the 28.
+  on both with new lines, failing where the base skips, or a skip not
+  expected. Every other finding is named by its key under its group, a
+  build at a time, and links to its record where the site has an address.
+  One report counted 12 unstable tests, 7 failing where the base skips
+  and 9 skipped, and named none of the 28.
 - The report says how to get its findings again: the commit tested,
   fetched from the public tree its `series.json` names, with the base
   beside it, or else the series applied again; then each section's

@@ -938,6 +938,30 @@ class Validate(unittest.TestCase):
         first_entry(files, TEST).update(status="skip", output="no scratch device\n")
         self.assertEqual(problems(files), [])
 
+    def test_skip_expected_or_not(self) -> None:
+        reason = "nvme_trtype=rdma is not supported in this test\n"
+        for expected in (True, False):
+            with self.subTest(expected=expected):
+                files = good()
+                skip: Json = {"status": "skip", "output": reason, "expected": expected}
+                first_entry(files, TEST).update(skip)
+                self.assertEqual(problems(files), [])
+
+    def test_expected_of_no_skip(self) -> None:
+        for status in ("pass", "fail", "error"):
+            with self.subTest(status=status):
+                files = good()
+                first_entry(files, TEST).update(status=status, expected=True)
+                first_entry(files, TEST)["exit"] = 0 if status == "pass" else 1
+                problem = f"entry 1 is a {status}, and only a skip is expected or not"
+                self.assert_problem(files, TEST, problem)
+
+    def test_expected_is_a_boolean(self) -> None:
+        files = good()
+        skip: Json = {"status": "skip", "output": "/dev/nvme0n2 has metadata\n"}
+        first_entry(files, TEST).update(skip, expected="yes")
+        self.assert_problem(files, TEST, "'yes' is not of type 'boolean'")
+
     # What a record may hold.
 
     def test_home(self) -> None:

@@ -518,6 +518,84 @@ class Compare(unittest.TestCase):
                 self.assertEqual((comparison.label, comparison.kind), (label, kind))
 
 
+# A skip's reason as check printed it, and the badge of a skip not expected.
+RDMA = "nvme_trtype=rdma is not supported in this test\n"
+UNEXPECTED = ("fail", "skips, not expected")
+
+
+def skipped(*, expected: bool | None) -> render.Record:
+    """A skip, judged by the producer's list of expected skips as expected says."""
+    judged: dict[str, object] = {} if expected is None else {"expected": expected}
+    return render.parse_record(record("skip", RDMA, **judged))
+
+
+class UnexpectedSkip(unittest.TestCase):
+    """A skip the producer's list does not expect is a regression."""
+
+    def test_whatever_the_base_did(self) -> None:
+        bad = render.Unreadable("p/c/b/x.json", "no exit")
+        for then in (
+            parsed("pass"),
+            parsed("fail"),
+            parsed("error"),
+            skipped(expected=None),
+            skipped(expected=False),
+            bad,
+            None,
+        ):
+            with self.subTest(then=then):
+                found = render.compare_entry(skipped(expected=False), then)
+                self.assertEqual((found.kind, found.label), UNEXPECTED)
+                self.assertEqual(found.change, Change.UNEXPECTED_SKIP)
+        self.assertIn(Change.UNEXPECTED_SKIP, render.FAILURES)
+        self.assertIn(Change.UNEXPECTED_SKIP, render.FAILING)
+
+    def test_an_expected_skip_is_any_skip(self) -> None:
+        for expected in (True, None):
+            with self.subTest(expected=expected):
+                for then, change in (
+                    (skipped(expected=False), Change.SKIPS_ON_BOTH),
+                    (parsed("pass"), Change.SKIPS),
+                    (None, Change.NO_BASE),
+                ):
+                    found = render.compare_entry(skipped(expected=expected), then)
+                    self.assertEqual(found.change, change)
+
+    def test_of_a_skip_alone(self) -> None:
+        judged = (True, False, None)
+        self.assertEqual(tuple(skipped(expected=e).expected for e in judged), judged)
+        for data, why in (
+            (record("pass", expected=True), "expected is given of no skip"),
+            (record("skip", RDMA, expected=0), "expected is not a boolean"),
+        ):
+            with self.subTest(why=why), self.assertRaises(render.RecordError) as raised:
+                render.parse_record(data)
+            self.assertEqual(str(raised.exception), f"entry 1: {why}")
+
+    def test_counted_where_a_build_is_set_against_nothing(self) -> None:
+        base = tree(
+            {
+                "blktests/a": skipped(expected=False),
+                "blktests/b": skipped(expected=True),
+            }
+        )
+        self.assertEqual(render.failures(base), (0, 1, 0, 0))
+        self.assertEqual(
+            render.failing_html(base),
+            '<span class="badge fail">1 skipped, not expected</span>',
+        )
+
+    def test_a_finding_with_its_section(self) -> None:
+        key = "blktests/nodev_tr_rdma/nvme/002"
+        found = render.compare_entry(skipped(expected=False), skipped(expected=None))
+        self.assertEqual(
+            render.findings_of([found]), [("fail", 1, "skipped, not expected")]
+        )
+        text = reported({key: skipped(expected=False)}, {key: skipped(expected=None)})
+        self.assertIn(f"{key}, {B1}\nskips, not expected\n", text)
+        self.assertIn(f"\n{RDMA}", text)
+
+
 class Badges(unittest.TestCase):
     """An entry's head: one badge where the comparison's gives the verdict."""
 
@@ -529,7 +607,15 @@ class Badges(unittest.TestCase):
 
     def test_coloured_by_what_changed(self) -> None:
         for kind, changes in (
-            ("fail", (Change.INTRODUCED, Change.NEW_LINES, Change.FAILS_BASE_SKIPS)),
+            (
+                "fail",
+                (
+                    Change.INTRODUCED,
+                    Change.NEW_LINES,
+                    Change.FAILS_BASE_SKIPS,
+                    Change.UNEXPECTED_SKIP,
+                ),
+            ),
             ("warn", (Change.UNSTABLE, Change.SKIPS)),
             ("pass", (Change.FIXED, Change.PASSES_BASE_SKIPS)),
             ("none", (Change.PASSES_ON_BOTH, Change.SKIPS_ON_BOTH, Change.NOTHING_NEW)),
@@ -549,6 +635,7 @@ class Badges(unittest.TestCase):
             ("pass", c(Change.FIXED), [("pass", "fixed")]),
             ("fail", c(Change.INTRODUCED), [("fail", "introduced")]),
             ("skip", c(Change.SKIPS), [("warn", "skips, runs on the base")]),
+            ("skip", c(Change.UNEXPECTED_SKIP), [("fail", "skips, not expected")]),
             ("error", c(Change.ERRORS), [("error", "error, no verdict")]),
             (
                 "fail",
@@ -586,6 +673,9 @@ class Badges(unittest.TestCase):
         ):
             with self.subTest(status=status):
                 self.assertEqual(self.badges(parsed(status), None), [(kind, status)])
+        for expected, shown in ((True, ("none", "skip")), (False, UNEXPECTED)):
+            with self.subTest(expected=expected):
+                self.assertEqual(self.badges(skipped(expected=expected), None), [shown])
 
     def test_exit_status_in_the_entry(self) -> None:
         self.assertIn(", exit 1</p>", render.invocation_html(parsed("fail")))
@@ -3481,9 +3571,9 @@ class Index(unittest.TestCase):
                 + "</tr>"
             )
 
-        self.assertIn(row("Series", "4", "1", "0", "0", "1", "6"), stats)
-        self.assertIn(row("Bases", "2", "0", "0", "0", "0", "2"), stats)
-        self.assertIn(row("Could not apply", "0", "1", "0", "0", "0", "1"), stats)
+        self.assertIn(row("Series", "4", "1", "0", "0", "0", "1", "6"), stats)
+        self.assertIn(row("Bases", "2", "0", "0", "0", "0", "0", "2"), stats)
+        self.assertIn(row("Could not apply", "0", "1", "0", "0", "0", "0", "1"), stats)
         self.assertIn(row("make", "3", "0", "3"), stats)
         self.assertIn(row("sparse", "3", "1", "2"), stats)
         weekly = stats.split("<h2>Series per week</h2>")[1].split("</section>")[0]
