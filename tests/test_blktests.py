@@ -961,7 +961,9 @@ class BlktestsTest(unittest.TestCase):
                 ["loop0: set up"],
             ),
         }
-        said = self.file(f"--console={self.logged(mine)}")
+        stdout, said = self.filed(f"--console={self.logged(mine)}")
+        # Only the fail turned: a slower run and a new warning are no turn.
+        self.assertEqual(stdout, "introduced=loop/001\n")
         logs = sorted((directory / "kmsg").iterdir())
         self.assertEqual(len(logs), 3)
         self.assertEqual(said.count("kmsg: "), 3)
@@ -1047,7 +1049,8 @@ class BlktestsTest(unittest.TestCase):
             # A fail where the base skipped is no pass gone bad.
             "loop/005": (FAILED, "2026-11-17 19:04:52", ["loop0: set up"]),
         }
-        self.file(f"--console={self.logged(mine)}")
+        stdout, _ = self.filed(f"--console={self.logged(mine)}")
+        self.assertEqual(stdout, "introduced=loop/001\n")
         for test, kept in (("001", True), ("002", False), ("005", False)):
             with self.subTest(test=test):
                 record = json.loads(
@@ -1055,6 +1058,43 @@ class BlktestsTest(unittest.TestCase):
                 )
                 (invocation,) = record["entries"][0]["invocations"]
                 self.assertEqual("kmsg" in invocation, kept)
+
+    def test_a_run_of_a_series_names_each_test_it_turned(self) -> None:
+        stdout = (
+            "loop/003 (a test) [not run]\n    no loop\n"
+            "nvme/002 (tr=loop) (a test) [passed]\n"
+            "nvme/002 (tr=tcp) (a test) [passed]\n"
+        )
+        base = {
+            "loop/nodev/loop/001": FAILED,
+            "loop/nodev/loop/002": PASSED,
+            "loop/nodev/loop/003": PASSED,
+            "nvme/nodev_tr_loop/nvme/002": PASSED,
+            "nvme/nodev_tr_tcp/nvme/002": PASSED,
+        }
+        for path, text in base.items():
+            self.result(path, text)
+        self.result("block.stdout", stdout)
+        self.file()
+        self.series()
+        mine = {
+            "loop/nodev/loop/001": PASSED,
+            "loop/nodev/loop/002": FAILED,
+            # A skip turns nothing, nor does a test the base did not run.
+            "loop/nodev/loop/003": NOT_RUN,
+            "loop/nodev/loop/004": FAILED,
+            # A test that failed on two devices is named once.
+            "nvme/nodev_tr_loop/nvme/002": FAILED,
+            "nvme/nodev_tr_tcp/nvme/002": FAILED,
+        }
+        for path, text in mine.items():
+            self.result(path, text.replace("2026-11-17 18", "2026-11-17 20"))
+        self.result("block.stdout", stdout)
+        said, _ = self.filed()
+        facts = ["fixed=loop/001", "introduced=loop/002", "introduced=nvme/002"]
+        self.assertEqual(said, "".join(f"{fact}\n" for fact in facts))
+        # Filed again, the runs are recorded already, and turn nothing.
+        self.assertEqual(self.filed()[0], "")
 
     def test_results_without_the_version_of_blktests_leave_no_record(self) -> None:
         self.result("loop/nodev/loop/001", PASSED)

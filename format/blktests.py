@@ -53,6 +53,12 @@ A run of a series' commit, which its series.json says lies on a base,
 that regressed against the base's record of the test keeps its lines as
 kmsg/HEX.log under the commit (README.md, "Invocations").
 
+Of such a series' run, print introduced=TEST for each test that failed
+where the base's entry it is set against passed, or crashed the machine
+where that entry did not fail, and fixed=TEST for each that passed where
+that entry failed, once a test whatever its devices. A slower run or a new
+kind of warning prints none.
+
 --shape names the machine under test, by the SHA-256 of what makes it, in
 hexadecimal. With it, each group whose GROUP.done the results hold, which
 the machine writes once check exits, has its whole run filed as well
@@ -86,6 +92,7 @@ from record import (
     DIRTY,
     KMSG,
     Json,
+    Timed,
     add_build,
     add_producer,
     add_tree,
@@ -132,6 +139,10 @@ STAMP = "%Y-%m-%d %H:%M:%S"
 # fail, or not, for want of the device it ran on.
 CRASHED = "crashed="
 UNFILED = "crashed_unfiled="
+# The facts of a series' run that failed where its base passed, or passed
+# where it failed.
+INTRODUCED = "introduced="
+FIXED = "fixed="
 # The statuses of a test that ran, which blktests marked as it started.
 RAN = frozenset({"pass", "fail"})
 # An entry's verdict, by the status of a result.
@@ -735,7 +746,9 @@ def file_results(args: argparse.Namespace) -> None:
     new = [one for one in runs if not recorded(*one)]
     if new:
         keep_config(directory, settings)
-    keep_logs(filing, base_under(project, directory), new, read.logs, top)
+    base = base_under(project, directory)
+    turns = turns_of(filing, base, new)
+    keep_logs(filing, base, new, read.logs, top)
     for filed, tested, entry in new:
         write(filed, merged(filed, tested, entry))
     grouped = file_groups(filing, results, read.found, args.shape)
@@ -752,6 +765,7 @@ def file_results(args: argparse.Namespace) -> None:
         write_base(directory, subject["commit"], name)
         touch(args.records)
     sys.stdout.writelines(crashed)
+    sys.stdout.writelines(turns)
     if expected is not None:
         sys.stdout.write(listed(read.skips, read.skips.keys() - expected))
 
@@ -771,6 +785,23 @@ def base_under(project: Path, directory: Path) -> Path | None:
     return commit_under(project, series["base_name"])
 
 
+def turn_of(entry: Json, then: Timed) -> str | None:
+    """Return the fact a run of a series turned to against the base's entry.
+
+    INTRODUCED where it failed where then passed, or crashed the machine
+    where then did not fail, FIXED where it passed where then failed, and
+    None where its verdict did not turn.
+    """
+    # A crash's output starts at its marker.
+    crashed = bool(MARKER.search(entry.get("output", "").partition("\n")[0]))
+    worse = then.status == "pass" or (crashed and then.status != "fail")
+    if entry["status"] == "fail" and worse:
+        return INTRODUCED
+    if entry["status"] == "pass" and then.status == "fail":
+        return FIXED
+    return None
+
+
 def regressed(entry: Json, mine: Sequence[Json], base: Sequence[Json]) -> bool:
     """Return whether a run of a series is worse than its base's runs.
 
@@ -778,21 +809,17 @@ def regressed(entry: Json, mine: Sequence[Json], base: Sequence[Json]) -> bool:
     and base the base's. They are set against each other as a page sets
     them (record.run_times()): the base's entry that ran what the run ran,
     under its .config first, stands in for the base. The run is worse when
-    it failed where that entry passed, when it crashed the machine where
-    that entry did not fail, when the series' runs of its verdict are
-    slower than the base's by the page's rule (apart()), or when it warned
-    of a kind no run the base's entry stands for warned of. Without such
-    runs that kept their kernel log, no kind is new.
+    turn_of() says it introduced a fail, when the series' runs of its
+    verdict are slower than the base's by the page's rule (apart()), or
+    when it warned of a kind no run the base's entry stands for warned of.
+    Without such runs that kept their kernel log, no kind is new.
     """
     now = timed_of(entry)
     based = list(map(timed_of, base))
     then = stand_in(now, based)
     if then is None:
         return False
-    # A crash's output starts at its marker.
-    crashed = bool(MARKER.search(entry.get("output", "").partition("\n")[0]))
-    worse = then.status == "pass" or (crashed and then.status != "fail")
-    if entry["status"] == "fail" and worse:
+    if turn_of(entry, then) == INTRODUCED:
         return True
     took = run_times(now, [now, *map(timed_of, mine)], based)
     if (medians := apart(*took)) and medians[0] > medians[1]:
@@ -807,6 +834,31 @@ def regressed(entry: Json, mine: Sequence[Json], base: Sequence[Json]) -> bool:
     seen = {kind for found in kinds for kind in found}
     warned = entry["invocations"][0]["fingerprint"]
     return bool(kinds) and bool(set(warned) - seen)
+
+
+def based_of(filing: Filing, base: Path, filed: Path) -> list[Json]:
+    """Return the base's entries of the test and device a run filed, or none."""
+    against = base / filed.relative_to(filing.directory)
+    if not against.is_file():
+        return []
+    return json.loads(against.read_bytes())["entries"]
+
+
+def turns_of(filing: Filing, base: Path | None, runs: Iterable[Run]) -> list[str]:
+    """Return a fact line for each test whose verdict a series' runs turned.
+
+    turn_of() sets each run against the stand_in() of the base's entries
+    of its test and device.
+    """
+    if base is None:
+        return []
+    facts: set[str] = set()
+    for filed, tested, entry in runs:
+        based = [timed_of(one) for one in based_of(filing, base, filed)]
+        then = stand_in(timed_of(entry), based)
+        if then and (turn := turn_of(entry, then)):
+            facts.add(f"{turn}{tested['test']}\n")
+    return sorted(facts)
 
 
 def keep_logs(
@@ -828,13 +880,12 @@ def keep_logs(
         return
     for filed, tested, entry in runs:
         invocation = entry["invocations"][0]
-        against = base / filed.relative_to(filing.directory)
-        if "fingerprint" not in invocation or not against.is_file():
+        theirs = based_of(filing, base, filed)
+        if "fingerprint" not in invocation or not theirs:
             continue
         log = logs[tested["test"], invocation["started"]]
-        theirs: Json = json.loads(against.read_bytes())
         mine: Json = json.loads(filed.read_bytes()) if filed.is_file() else {}
-        if regressed(entry, mine.get("entries", []), theirs["entries"]):
+        if regressed(entry, mine.get("entries", []), theirs):
             text = output_of(log.printed, top).encode()
             digest = digest_of(text)
             name = f"{digest.removeprefix('sha256:')}.log"
