@@ -385,6 +385,16 @@ class BlktestsTest(unittest.TestCase):
         tests = self.records / COMMIT / "blktests" / "nodev" / "loop"
         self.assertEqual([test.name for test in tests.iterdir()], ["001.json"])
 
+    def test_a_result_with_a_garbled_runtime_leaves_no_record(self) -> None:
+        self.result("nvme/nodev/nvme/001", PASSED)
+        # As a run of nvme/060 wrote it.
+        self.result("nvme/nodev/nvme/002", PASSED.replace("1.682s", "19.:00s"))
+        said = self.file().splitlines()
+        why = "1 of 2 results gave a runtime that is no number of seconds"
+        self.assertIn(f"no record: {why}", said)
+        tests = self.records / COMMIT / "blktests" / "nodev" / "nvme"
+        self.assertEqual([test.name for test in tests.iterdir()], ["001.json"])
+
     def crashed(self, lines: list[str] = CONSOLE) -> Path:
         """Write the results of CRASHED, and a console of lines in a journal."""
         self.result("block/nvme0n1/block/001", PASSED)

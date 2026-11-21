@@ -25,7 +25,8 @@ check printed of its device, else /dev/ and that name, as /dev/sdb.
 --qemu names the QEMU the machine under test ran on, a tool of each entry.
 Print each file written, and how many results leave no record with why.
 A result that lacks its status or its date was cut off as check wrote it,
-and leaves none. Exit 0 either way, as krecord run does.
+and leaves none, as does one whose runtime is no number of seconds. Exit
+0 either way, as krecord run does.
 
 --expected names the producer's list of the skips its machines make, one
 reason a line: DEVICE TEST REASON. DEVICE is the directory check put the
@@ -673,16 +674,22 @@ def found_in(results: Path, console: Path | None) -> Read:
     return Read(found, skips_of(found, reasons), devices, links, lost, by_start)
 
 
+# A runtime as check writes it, from bash's time with TIMEFORMAT=%Rs.
+RUNTIME = re.compile(r"[0-9]+(\.[0-9]+)?s")
+
+
 def runs_of(
     filing: Filing, read: Read, expected: frozenset[Skip] | None, top: str
-) -> tuple[list[Run], int, int]:
-    """Return the runs of the results, then how many name no device or were cut.
+) -> tuple[list[Run], int, int, int]:
+    """Return the runs of the results, then the counts of those left out.
+
+    Those name no device, were cut off, or give a runtime that is no number.
 
     Every result is read before a record is written: one that cannot be
     read leaves none.
     """
     runs: list[Run] = []
-    unnamed = cut = 0
+    unnamed = cut = garbled = 0
     shared = Counter(
         (result.test, started_of(result.file, result.fields["date"]))
         for result in read.found
@@ -693,6 +700,11 @@ def runs_of(
         # check writes the fields in any order.
         if not result.fields.keys() >= {"status", "date"}:
             cut += 1
+            continue
+        # check writes the runtime that time printed, which a process the
+        # test left behind can write over: one result is lost, not the run.
+        if not RUNTIME.fullmatch(result.fields.get("runtime", "0s")):
+            garbled += 1
             continue
         if result.fields.get("status") == "not run" and skip not in read.skips:
             continue
@@ -714,7 +726,7 @@ def runs_of(
             entry["invocations"][0]["fingerprint"] = fingerprint_of(log.printed)
         filed = filing.directory / "blktests" / result.directory / f"{result.test}.json"
         runs.append((filed, {**filing.subject, "test": result.test}, entry))
-    return runs, unnamed, cut
+    return runs, unnamed, cut, garbled
 
 
 def given(config: Path, results: Path) -> None:
@@ -741,7 +753,7 @@ def file_results(args: argparse.Namespace) -> None:
     filing = Filing(directory, subject, ran, who, where)
     read = found_in(results, args.console)
     crashed = crashes_of(directory, read.found, read.lost)
-    runs, unnamed, cut = runs_of(filing, read, expected, top)
+    runs, unnamed, cut, garbled = runs_of(filing, read, expected, top)
     lost = sum(fact.startswith(UNFILED) for fact in crashed)
     new = [one for one in runs if not recorded(*one)]
     if new:
@@ -752,11 +764,12 @@ def file_results(args: argparse.Namespace) -> None:
     for filed, tested, entry in new:
         write(filed, merged(filed, tested, entry))
     grouped = file_groups(filing, results, read.found, args.shape)
-    unknown = len(read.found) - len(runs) - unnamed - cut
+    unknown = len(read.found) - len(runs) - unnamed - cut - garbled
     left = {
         "did not run, and nothing kept their reason": unknown,
         "ran on a device, and nothing kept its name": unnamed,
         "were cut off before they ended": cut,
+        "gave a runtime that is no number of seconds": garbled,
         "crashed the machine, and nothing kept where they ran": lost,
         "are recorded already": len(runs) - len(new),
     }
