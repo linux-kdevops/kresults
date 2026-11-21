@@ -353,8 +353,10 @@ About is Octicons', under MIT.
   sequence would otherwise retitle the window or hide a line.
 - A path unit sees a change in the directory it watches and none below
   it, and records lie several levels down. Whatever writes a record
-  touches the top of the tree afterwards, as `krecord` does, and that is
-  the one event the unit waits for.
+  touches the top of the tree afterwards, as `krecord` does. The page
+  also shows each record's last commit, and commits come after the
+  writes, so the unit waits for the reflog of HEAD too: any committer,
+  a producer or a person, renders the page without knowing of it.
 
 ## Open
 

@@ -424,9 +424,11 @@ Link the units once, then enable the one that serves:
 Installed with Nix, the units to link are
 ``~/.nix-profile/lib/systemd/user/kresults-*``.
 
-The path unit watches the top of the tree alone, since `inotify`_ reports
+The path unit watches the top of the tree, since `inotify`_ reports
 nothing from below a directory. ``krecord`` touches it after it writes, and
-a producer that writes records itself does the same.
+a producer that writes records itself does the same. It also watches
+``.git/logs/HEAD``, which each commit of the records appends to, so a
+commit made after the records renders the page again.
 
 A drop-in (:cmd:`systemd.unit`) changes a setting, such as the port:
 
@@ -445,7 +447,8 @@ A drop-in (:cmd:`systemd.unit`) changes a setting, such as the port:
    $ systemctl --user daemon-reload
 
 Another records tree takes a drop-in on each of the two render units, for
-``PathChanged=`` and ``ExecStart=``.
+the two ``PathChanged=`` and ``ExecStart=``. An empty ``PathChanged=``
+first clears the two the unit has.
 
 :cmd:`journalctl` ``--user-unit kresults-render`` has each render, and why
 one failed.

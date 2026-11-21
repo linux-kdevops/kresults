@@ -2,7 +2,9 @@
 #
 # inotify reports nothing from below a directory, and records lie several
 # levels down. krecord touches the top of the tree it writes in, and that
-# is what this watches.
+# is the first event. The page also shows the records' commits, which are
+# made after the last record is written; each one appends to the reflog of
+# HEAD, the second event.
 
 [Unit]
 Description=kresults Records Watch
@@ -11,3 +13,4 @@ PartOf=kresults-serve.service
 
 [Path]
 PathChanged=%S/krecords
+PathChanged=%S/krecords/.git/logs/HEAD
