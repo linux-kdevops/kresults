@@ -838,6 +838,27 @@ class Unstable(unittest.TestCase):
         self.assertEqual((both.new, both.gone), (0, 1))
         self.assertNotIn(Change.UNSTABLE, render.INTRODUCING)
 
+    def test_a_verdict_runs_confirmed(self) -> None:
+        # nvme/045 of one series: each of 12 runs failed, the base's passed.
+        found = self.compare(ran(repeated("fail", 12, 1)), ran(repeated("pass", 12, 1)))
+        self.assertEqual(
+            (found.change, found.label),
+            (Change.INTRODUCED, "introduced: series 12 fail; base 12 pass"),
+        )
+        once = self.compare(ran(repeated("fail", 1, 1)), ran(repeated("pass", 1, 1)))
+        self.assertEqual(once.label, "introduced, +1 \u22120")
+
+    def test_fails_on_both_whatever_its_lines(self) -> None:
+        # block/011 timed out on both, its message naming other processes.
+        found = self.compare(
+            ran(repeated("fail", 1, 2)),
+            ran({**repeated("fail", 1, 1), "output": "f\n"}),
+        )
+        self.assertEqual(
+            (found.change, found.kind, found.label),
+            (Change.NOTHING_NEW, "none", "fails on both, +1 \u22121"),
+        )
+
     def test_a_difference_chance_does_not_explain(self) -> None:
         # nvme/045 of one series: 11 of 12 runs failed, the base's 12 passed.
         for name, mine, theirs, change, label in (
@@ -962,7 +983,7 @@ class Unstable(unittest.TestCase):
         self.assertEqual(
             heads["blktests/b"],
             '<span class="mono">b</span>'
-            '<span class="badge fail">introduced, +1 \u22120</span>'
+            '<span class="badge fail">introduced: series 2 fail; base 3 pass</span>'
             '<span class="muted" title="on AMD Ryzen 9, 32 CPUs, 128 GiB">'
             "1 s</span>",
         )

@@ -99,6 +99,10 @@ About is Octicons', under MIT.
   alone decide. One blktests test passed 3 times and failed twice on a
   series, and passed 4 times and failed once on its base. Set last run
   against last run, it read as fixed.
+- A test introduced or fixed that ran more than once on either kernel
+  shows both sides' counts, as an unstable one does: `introduced: series
+  12 fail; base 12 pass` says what a run again confirmed, where
+  `introduced, +3 -0` said no more than one run did.
 - Where the two sides' counts are too far apart for one rate of failure
   to give them by chance, at most 1 in 100 by Fisher's exact test, the
   test is introduced or fixed all the same, with both sides' counts. A
@@ -115,8 +119,11 @@ About is Octicons', under MIT.
   stats count it among the skips. A skip expected, or with no
   `expected`, compares as any skip.
 - A record opens, and comes first, only where the series failed: a
-  failure its base did not have, new lines in one it had, an error, or a
-  failure with no base record. What is open is what to read first. A fix
+  failure its base did not have, new findings of a checker in one it had,
+  an error, or a failure with no base record. A test that fails on both
+  is the base's failure whatever its lines, and shows their counts in the
+  colour of a test left as it was: block/011 timed out on both, and the
+  process IDs its message names read as one new line and one gone. What is open is what to read first. A fix
   or an unstable test is a label to note, and stays closed whatever its
   diff. A blktests test a series fixed, nvme/035, opened beside its
   failures because its output differed.
@@ -309,7 +316,7 @@ About is Octicons', under MIT.
   so the two cannot disagree. Two renders of the same tree are the same
   bytes.
 - A finding where the series failed has a section: introduced, failing
-  on both with new lines, failing where the base skips, or a skip not
+  on both with new findings, failing where the base skips, or a skip not
   expected. Every other finding is named by its key under its group, a
   build at a time, and links to its record where the site has an address.
   One report counted 12 unstable tests, 7 failing where the base skips

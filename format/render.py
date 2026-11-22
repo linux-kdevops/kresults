@@ -137,6 +137,9 @@ CITED = re.compile(r"(?<![\w/.-])(?:\.\.?/)?((?:[\w.+-]+/)*[\w+-][\w.+-]*\.\w+):
 DESCRIBED = re.compile(r"-g([0-9a-f]{7,40})(?:-dirty)?$")
 # The record of a blktests group's whole run: blktests/GROUP.json.
 BLKTESTS = "blktests"
+# The suites whose records are tests a machine ran, not a checker's report:
+# a test's output may differ each run, as a process ID does.
+TESTS = frozenset({BLKTESTS})
 GROUP_DEPTH = 2
 # The directory, under a commit's on the site, of the page of its entries
 # that name no build. A configuration's name starts with a letter or a
@@ -2179,7 +2182,7 @@ class Comparison:
             return f"{self.change.value}: {'; '.join(said)}"
         if self.change is Change.NEW_LINES:
             return f"fails on both, {self.counts()}"
-        if self.change is Change.NOTHING_NEW and self.gone:
+        if self.change is Change.NOTHING_NEW and (self.new or self.gone):
             return f"{self.change.value}, {self.counts(both=False)}"
         changed = self.new or self.gone
         if changed and self.change in {
@@ -2443,6 +2446,10 @@ def unsteady(found: Comparison, ours: PassFail, theirs: PassFail) -> Comparison:
     UNSTABLE.
     """
     if not (ours.unstable or theirs.unstable):
+        # A verdict a run again confirmed says how many runs it rests on.
+        again = max(ours.runs, theirs.runs) > 1
+        if again and found.change in {Change.INTRODUCED, Change.FIXED}:
+            return dataclasses.replace(found, sides=(ours, theirs))
         return found
     change = Change.UNSTABLE
     if ours.runs and theirs.runs and by_chance(ours, theirs) < CHANCE:
@@ -2534,6 +2541,10 @@ def compare(
         )
         for key in sorted(keys, key=lambda key: key.split("/"))
     }
+    # A test that fails on both is the base's failure whatever its lines.
+    for key, comparison in found.items():
+        if comparison.change is Change.NEW_LINES and key.split("/")[0] in TESTS:
+            found[key] = dataclasses.replace(comparison, change=Change.NOTHING_NEW)
     # The runs of make/all after its first find the tree built (designs/site.md).
     if BUILD in found:
         found[BUILD] = dataclasses.replace(found[BUILD], took=((), ()))
