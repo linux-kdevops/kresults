@@ -50,9 +50,10 @@ test the console shows the machine crashed in that is filed, now or by a
 filing before the run resumed, and crashed_unfiled=TEST for one whose
 device nothing kept. Each invocation of a test that ran, and whose marker
 the console holds, keeps the kinds of warning it printed, as fingerprint.
-A run of a series' commit, which its series.json says lies on a base,
-that regressed against the base's record of the test keeps its lines as
-kmsg/HEX.log under the commit (README.md, "Invocations").
+A run that timed out, and a run of a series' commit, which its
+series.json says lies on a base, that regressed against the base's record
+of the test, keep their lines as kmsg/HEX.log under the commit (README.md,
+"Invocations").
 
 Of such a series' run, print introduced=TEST for each test that failed
 where the base's entry it is set against passed, or crashed the machine
@@ -130,6 +131,8 @@ from record import (
 RESULT = re.compile(r"[0-9]+")
 # The files a failed test leaves beside its result, in the output's order.
 FAILURES = ("out.bad", "dmesg")
+# The exit status check gives a test it stopped at its time limit.
+TIMED_OUT = 124
 FACTS = ("arch", "cpuinfo", "meminfo", "version")
 # A result's path from the results directory ends in the directory of its
 # device, its group and its number.
@@ -881,24 +884,25 @@ def keep_logs(
     logs: Mapping[tuple[str, str], Log],
     top: str,
 ) -> None:
-    """Keep the kernel log of each run of a series that regressed, and name it.
+    """Keep the kernel log of each run that timed out or regressed, and name it.
 
-    A run with no log of its own, as a skip, is judged by none. The base's
-    record of the same test on the same device holds the runs it is set
-    against. The log is kept as kmsg/HEX.log under the commit, HEX its
-    SHA-256, and only there: a run's log is large, and only a regression's
-    is read.
+    A run with no log of its own, as a skip, is judged by none. A run of a
+    series is set against the base's record of the same test on the same
+    device. A run that timed out, the base's too, keeps its log whatever
+    the other kernel did: it holds the stacks of what hung. The log is
+    kept as kmsg/HEX.log under the commit, HEX its SHA-256, and only
+    there: a run's log is large, and only these are read.
     """
-    if base is None:
-        return
     for filed, tested, entry in runs:
         invocation = entry["invocations"][0]
-        theirs = based_of(filing, base, filed)
-        if "fingerprint" not in invocation or not theirs:
+        if "fingerprint" not in invocation:
             continue
         log = logs[tested["test"], invocation["started"]]
+        theirs = based_of(filing, base, filed) if base else []
         mine: Json = json.loads(filed.read_bytes()) if filed.is_file() else {}
-        if regressed(entry, mine.get("entries", []), theirs):
+        if entry.get("exit") == TIMED_OUT or (
+            theirs and regressed(entry, mine.get("entries", []), theirs)
+        ):
             text = output_of(log.printed, top).encode()
             digest = digest_of(text)
             name = f"{digest.removeprefix('sha256:')}.log"

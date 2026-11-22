@@ -995,6 +995,24 @@ class BlktestsTest(unittest.TestCase):
         # The base keeps none, as nothing is set against it.
         self.assertFalse((self.records / COMMIT / "kmsg").exists())
 
+    def test_a_run_that_timed_out_keeps_its_kernel_log(self) -> None:
+        timed_out = (
+            PASSED.replace("1.682s", "600s")
+            .replace("exit_status\t0", "exit_status\t124")
+            .replace("status\tpass", "status\tfail\nreason\ttimeout")
+        )
+        hung = ["INFO: task fio:7 blocked for more than 120 seconds."]
+        # The base's too, with nothing to set it against.
+        logged = self.logged({"loop/001": (timed_out, "2026-11-17 18:02:52", hung)})
+        self.file(f"--console={logged}")
+        (log,) = (self.records / COMMIT / "kmsg").iterdir()
+        self.assertIn("blocked for more than", log.read_text())
+        record = json.loads(
+            (self.records / COMMIT / "blktests/nodev/loop/001.json").read_text()
+        )
+        (invocation,) = record["entries"][0]["invocations"]
+        self.assertEqual(invocation["kmsg"], f"sha256:{log.stem}")
+
     def test_a_log_is_of_one_run_alone(self) -> None:
         date = "2026-11-17 18:02:52"
         self.result("nvme/nodev_tr_loop/nvme/002", PASSED)

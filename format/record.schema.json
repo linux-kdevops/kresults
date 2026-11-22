@@ -438,7 +438,7 @@
           }
         },
         "kmsg": {
-          "description": "sha256: and the SHA-256 of the kernel log of a run of a series that regressed against its base, kept as kmsg/HEX.log in the commit's directory; absent for any other run",
+          "description": "sha256: and the SHA-256 of the kernel log of a run that timed out, exit 124, or of a run of a series that regressed against its base, kept as kmsg/HEX.log in the commit's directory; absent for any other run",
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
         },

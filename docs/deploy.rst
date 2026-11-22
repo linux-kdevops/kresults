@@ -195,10 +195,11 @@ Each test the machine crashed in is a line of standard output:
 ``crashed=TEST`` where it is filed, now or before the run resumed, and
 ``crashed_unfiled=TEST`` where nothing kept the device it ran on.
 Each test's lines there, from its line to the next test's, give the kinds
-of warning it printed, which its invocation keeps. Of a series' run that
-regressed against its base, the lines are kept as ``kmsg/HEX.log`` under
-the commit, and its page shows them: :doc:`format` says when a run
-regressed. File the base's results before the series'. Of a series' run,
+of warning it printed, which its invocation keeps. Of a run that timed
+out, and of a series' run that regressed against its base, the lines are
+kept as ``kmsg/HEX.log`` under the commit, and its page shows them:
+:doc:`format` says when a run regressed. File the base's results before
+the series'. Of a series' run,
 ``introduced=TEST`` names a test that failed where the base's run of it
 passed, or crashed the machine where that run did not fail, and
 ``fixed=TEST`` one that passed where the base's failed, each once on

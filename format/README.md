@@ -285,8 +285,9 @@ started in the same second share one. Like `seconds`, it takes no part in
 whether two runs are equal: a run filed with its log and without it is
 one entry.
 
-An invocation of a series' test that regressed against its base also
-carries `kmsg`, `sha256:` and the SHA-256 of that kernel log, which the
+An invocation of a test that timed out, on any commit, with `exit` 124,
+and of a series' test that regressed against its base, also carries
+`kmsg`, `sha256:` and the SHA-256 of that kernel log, which the
 commit keeps as `kmsg/HEX.log`. The run is set against the entry of the
 base's record of the same test that a page sets the series' entry
 against: one that ran the same tools, command and environment, under the
@@ -345,7 +346,7 @@ linux/                                   the project
 │           ├── series.json              how it came, and its base
 │           ├── config/HEX.config        each .config an entry names
 │           ├── objects/HEX.json         what a .config compiles
-│           ├── kmsg/HEX.log             the kernel log of a regression
+│           ├── kmsg/HEX.log             the kernel log of a timeout or a regression
 │           ├── checkpatch.pl.json       a tool that reads no build
 │           ├── make/
 │           │   ├── htmldocs/filesystems.json
