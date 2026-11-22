@@ -2071,6 +2071,10 @@ class PassFail:
         return bool(self.passed and self.failed)
 
     @property
+    def runs(self) -> int:
+        return self.passed + self.failed
+
+    @property
     def text(self) -> str:
         """Its counts but a 0: "3 pass, 2 fail", "5 pass", or ""."""
         counts = ((self.passed, "pass"), (self.failed, "fail"))
@@ -2169,7 +2173,7 @@ class Comparison:
             if self.new:
                 found.append(self.counts(both=False))
             return ", ".join(found)
-        if self.change is Change.UNSTABLE:
+        if any(side.runs for side in self.sides):
             named = zip(("series", "base"), self.sides, strict=True)
             said = [f"{side} {runs.text}" for side, runs in named if runs.text]
             return f"{self.change.value}: {'; '.join(said)}"
@@ -2384,9 +2388,9 @@ def compare_entry(
     Of runs, the base's entries (then alone when none are given), the one
     that ran what now ran stands in for then, the one with now's .config
     first, then the latest; without one, then does, and the comparison says
-    so. It is UNSTABLE where one kernel's runs both passed and failed. Those
-    are the series' entries in mine (now alone when none are given) that
-    ran what now ran under its .config, and the base's in runs that ran it
+    so. unsteady() judges it where one kernel's runs both passed and failed:
+    the series' entries in mine (now alone when none are given) that ran
+    what now ran under its .config, and the base's in runs that ran it
     under the .config of the one standing in. The times of their runs are
     set against each other as run_times() says.
     """
@@ -2426,11 +2430,45 @@ def alike(run: Record, shown: Record) -> bool:
     return (run.ran, run.config) == (shown.ran, shown.config)
 
 
+# How likely, at most, the two sides' counts of a test whose runs both
+# passed and failed may come by chance from one rate of failure, for the
+# test to read as introduced or fixed, not unstable (designs/site.md).
+CHANCE = 0.01
+
+
 def unsteady(found: Comparison, ours: PassFail, theirs: PassFail) -> Comparison:
-    """found, or UNSTABLE with its diff where either side passed and failed."""
+    """found, or with both sides' runs where either passed and failed.
+
+    It is then INTRODUCED or FIXED where by_chance() is below CHANCE, else
+    UNSTABLE.
+    """
     if not (ours.unstable or theirs.unstable):
         return found
-    return dataclasses.replace(found, change=Change.UNSTABLE, sides=(ours, theirs))
+    change = Change.UNSTABLE
+    if ours.runs and theirs.runs and by_chance(ours, theirs) < CHANCE:
+        worse = ours.failed * theirs.runs > theirs.failed * ours.runs
+        change = Change.INTRODUCED if worse else Change.FIXED
+    return dataclasses.replace(found, change=change, sides=(ours, theirs))
+
+
+def by_chance(ours: PassFail, theirs: PassFail) -> float:
+    """How likely counts as far apart as these are from one rate of failure.
+
+    It is Fisher's exact test, two-sided: of the ways the fails of both
+    sides could fall between them, those no likelier than these.
+    """
+    failed = ours.failed + theirs.failed
+    total = math.comb(ours.runs + theirs.runs, failed)
+
+    def likely(fails: int) -> float:
+        return (
+            math.comb(ours.runs, fails) * math.comb(theirs.runs, failed - fails) / total
+        )
+
+    seen = likely(ours.failed)
+    least = max(0, failed - theirs.runs)
+    ways = range(least, min(failed, ours.runs) + 1)
+    return sum(p for p in map(likely, ways) if p <= seen * (1 + 1e-9))
 
 
 # make's target that builds the Documentation directory after it, which the

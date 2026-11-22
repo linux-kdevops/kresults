@@ -99,6 +99,13 @@ About is Octicons', under MIT.
   alone decide. One blktests test passed 3 times and failed twice on a
   series, and passed 4 times and failed once on its base. Set last run
   against last run, it read as fixed.
+- Where the two sides' counts are too far apart for one rate of failure
+  to give them by chance, at most 1 in 100 by Fisher's exact test, the
+  test is introduced or fixed all the same, with both sides' counts. A
+  series failed nvme/045 11 times of 12 and its base passed it 12 times;
+  one pass made it unstable, beside tests that fail half the time on
+  both. At 1 in 20, a series' 40 confirmed tests would give two such
+  labels by chance alone, and the base's flaky tests gave them.
 - A skip whose record says it was not expected, `expected` false, is a
   regression of its own, `skips, not expected`, coloured, opened, counted
   and reported as a failure, whatever the base did. The producer's list

@@ -838,6 +838,35 @@ class Unstable(unittest.TestCase):
         self.assertEqual((both.new, both.gone), (0, 1))
         self.assertNotIn(Change.UNSTABLE, render.INTRODUCING)
 
+    def test_a_difference_chance_does_not_explain(self) -> None:
+        # nvme/045 of one series: 11 of 12 runs failed, the base's 12 passed.
+        for name, mine, theirs, change, label in (
+            (
+                "introduced",
+                ran(repeated("pass", 1, 1), repeated("fail", 11, 2)),
+                ran(repeated("pass", 12, 1)),
+                Change.INTRODUCED,
+                "introduced: series 1 pass, 11 fail; base 12 pass",
+            ),
+            (
+                "fixed",
+                ran(repeated("fail", 1, 1), repeated("pass", 11, 2)),
+                ran(repeated("pass", 1, 1), repeated("fail", 11, 2)),
+                Change.FIXED,
+                "fixed: series 11 pass, 1 fail; base 1 pass, 11 fail",
+            ),
+            (
+                "chance",
+                ran(repeated("fail", 1, 1), repeated("pass", 10, 2)),
+                ran(repeated("pass", 11, 1)),
+                Change.UNSTABLE,
+                "unstable: series 10 pass, 1 fail; base 11 pass",
+            ),
+        ):
+            with self.subTest(name):
+                found = self.compare(mine, theirs)
+                self.assertEqual((found.change, found.label), (change, label))
+
     def test_consistent(self) -> None:
         passes, fails = ran(repeated("pass", 3, 1)), ran(repeated("fail", 2, 1))
         self.assertEqual(self.compare(passes, fails).change, Change.FIXED)
