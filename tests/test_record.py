@@ -47,6 +47,9 @@ FAKES = {
     'case "$*" in\n'
     "*StartTimestampMonotonic*) echo 1000000 ;;\n"
     "*ExitTimestampMonotonic*) echo 4500000 ;;\n"
+    '*ExecStart*) echo "{ path=/usr/bin/make ; argv[]=/usr/bin/make -s O=build'
+    " --jobs=2 KCFLAGS=-fdebug-prefix-map=$PWD/= ; ignore_errors=no ;"
+    ' start_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }" ;;\n'
     f"*) echo @{STARTED} ;;\n"
     "esac\n",
     "make": "echo GNU Make 4.4.1\necho Built for x86_64-pc-linux-gnu\n",
@@ -327,6 +330,9 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(entry, ran)
         machine = invocation.pop("machine")
         self.assertEqual(invocation.pop("seconds"), 3.5)
+        # What the manager ran, less the tree's path, as an output has it.
+        line = "/usr/bin/make -s O=build --jobs=2 KCFLAGS=-fdebug-prefix-map=="
+        self.assertEqual(invocation.pop("line"), line)
         who = {"producer": {"name": "example-ci", "version": "1.0"}, "origin": "lab-a"}
         when = {"run": "run-1", "started": "2026-01-02T03:04:05Z"}
         self.assertEqual(invocation, who | when)

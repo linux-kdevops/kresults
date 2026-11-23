@@ -127,10 +127,12 @@ with none has no `url`.
 
 ## Command and environment
 
-`command` is the command as run at the top of the tree, its paths
-relative to it: `make -s C=2 CF=-Wsparse-error init/main.o`. It leaves
-out the options that only place files, such as make's `-C` and `O=`,
-and the variables in `env`. Where the command read a range of commits,
+`command` is the command as a developer runs it at the top of the tree,
+its paths relative to it: `make -s C=2 CF=-Wsparse-error init/main.o`.
+It leaves out the options that only place files, such as make's `-C`
+and `O=`, and the variables in `env`. It is not the line that ran: an
+invocation's `line` is. A test's is the command that runs the test
+alone, `check block/001`, where its suite ran it in a group. Where the command read a range of commits,
 it names the range whole, as `git rev-parse` resolves its ends: the same
 commits, wherever `HEAD` has moved. One that takes one end of the range
 by itself names that commit whole too, as `scripts/check-uapi.sh -b
@@ -255,6 +257,10 @@ Each invocation carries every field:
   letters, digits and `-`;
 - `run`: the producer's name for the run, such as its run id;
 - `started`: when the command started, in UTC, `2026-11-10T09:12:03Z`;
+- `line`: the command line the service manager ran, as it shows the
+  unit's, with the host's paths as an output has them. The entry's
+  `command` is how a developer runs the same, and this is what ran, with
+  every flag its producer gave. Absent where no service manager kept it;
 - `seconds`: how long it ran, as the tool or the service manager that
   ran it gives it, absent where neither does: a test that did not run
   has none;

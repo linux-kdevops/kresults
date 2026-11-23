@@ -149,7 +149,7 @@
           }
         },
         "command": {
-          "description": "The command as run at the top of the tree, its paths relative to it, less the variables in env",
+          "description": "The command as a developer runs it at the top of the tree, its paths relative to it, less the variables in env; an invocation's line is what ran",
           "type": "string",
           "minLength": 1
         },
@@ -440,6 +440,11 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "line": {
+          "description": "The command line the service manager ran, as it shows the unit's ExecStart, with the host's paths as an output has them; absent where no service manager ran the command or none kept its line. The entry's command is the developer's way to run the same, and this is what ran",
+          "type": "string",
+          "minLength": 1
         },
         "kmsg": {
           "description": "sha256: and the SHA-256 of the kernel log of a run that timed out, exit 124, or of a run of a series that regressed against its base, kept as kmsg/HEX.log in the commit's directory; absent for any other run",

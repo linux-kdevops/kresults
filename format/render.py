@@ -797,6 +797,8 @@ class Invocation:
     kmsg: str | None = None
     # Of a test that left no result: the console line that shows the crash.
     crash: str | None = None
+    # The command line its service manager ran, where one kept it.
+    line: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -825,6 +827,8 @@ class Record:
     seconds: float | None = None
     # Of a test that left no result: the console's line that shows the crash.
     crash: str | None = None
+    # The command line the service manager ran for its latest invocation.
+    line: str | None = None
     # When its latest invocation started, in UTC: 2026-11-10T09:12:03Z.
     started: str = ""
     # When its first invocation started.
@@ -1250,6 +1254,7 @@ def parse_invocation(data: object) -> Invocation:
         ),
         kmsg=optional(fields, "kmsg", str, "a string"),
         crash=optional(fields, "crash", str, "a string"),
+        line=optional(fields, "line", str, "a string"),
     )
 
 
@@ -1362,6 +1367,7 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
         ),
         seconds=last.seconds,
         crash=last.crash,
+        line=last.line,
         started=last.started,
         first=min(invocation.started for invocation in invoked),
         producer=last.producer,
@@ -5035,7 +5041,9 @@ def series_head(page: Page, series: Series, root: str) -> str:
 {config_section(page, root)}<p class="muted">Each record shows how its output
 differs from its base's, positions aside: + a line the base's lacks, - one the
 series' lacks, a compiler's finding marked whole by its first line and drawn as
-that line, its source and its notes but a macro's.</p>
+that line, its source and its notes but a macro's. The command after $ is how
+a developer runs the same at the top of the tree. For a test it runs the test
+alone, where its suite ran it in a group.</p>
 """
 
 
@@ -5359,8 +5367,16 @@ def shared_tools(entries: Iterable[Entry | None]) -> str:
 
 
 def command_html(record: Record) -> str:
-    """A record's command as a developer types it."""
-    return f'<p class="step muted mono">$ {escape(record.command_line)}</p>'
+    """A record's command as a developer types it, then the line that ran.
+
+    The second is the service manager's own, where an invocation kept it:
+    the command with every flag and variable its producer gave it.
+    """
+    shown = f'<p class="step muted mono">$ {escape(record.command_line)}</p>'
+    if record.line:
+        shown += '<details class="note text-muted-sm"><summary>The line that ran'
+        shown += f'</summary><p class="mono">{escape(record.line)}</p></details>'
+    return shown
 
 
 def invocation_html(record: Record) -> str:

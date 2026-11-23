@@ -840,14 +840,33 @@ def qemu_of(file: Path) -> Json:
     return {**found, "version": find(f"({VERSION.pattern})", printed)}
 
 
-def invocation(who: Json, started: int) -> Json:
+def line_of(shown: str) -> str:
+    """Return the command line of what the manager shows as a unit's ExecStart.
+
+    Each command is { path=... ; argv[]=WORD... ; ignore_errors=... }, and
+    a unit of several has a line for each, joined here as a shell would
+    run them one after the other.
+    """
+    return " && ".join(re.findall(r"argv\[\]=(.*?) ; ignore_errors=", shown))
+
+
+def ran_as(top: str) -> str:
+    """Return the command line the manager ran in the unit, or "" where none says."""
+    name = Path(cgroup()).name
+    show = ("systemctl", "--user", "show", "--value", "--property=ExecStart")
+    line = line_of(name and run(*show, "--", name))
+    return output_of([line], top).rstrip("\n") if line else ""
+
+
+def invocation(who: Json, started: int, top: str) -> Json:
     """Return who ran the command, when and where, and what it used."""
     at = datetime.fromtimestamp(started, UTC)
-    seconds = lasted()
+    seconds, line = lasted(), ran_as(top)
     return {
         **who,
         "started": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         **({} if seconds is None else {"seconds": seconds}),
+        **({"line": line} if line else {}),
         **resources(),
         "machine": machine(),
     }
@@ -1057,7 +1076,7 @@ def file_run(args: argparse.Namespace) -> None:
     entry |= {"status": "fail" if status else "pass", "exit": status}
     if any(printed):
         entry["output"] = output_of(printed, top)
-    entry["invocations"] = [invocation(who, started)]
+    entry["invocations"] = [invocation(who, started, top)]
     # Without a name given, commands.json names the record of the command.
     given = named(args.output or "", configuration, checked, worked, compiler)
     filed_as = given or record_of(entry["command"], args.project)
