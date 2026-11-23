@@ -784,7 +784,8 @@ class Invocation:
     origin: str
     run: str
     started: str
-    seconds: int
+    # How long it ran, where its tool or its service manager said.
+    seconds: float | None
     host: Host
     # What the run took, as its resources give it, in the schema's order.
     resources: tuple[Figure, ...] = ()
@@ -819,7 +820,7 @@ class Record:
     expected: bool | None = None
     # What every invocation measured, the oldest first: a benchmark's samples.
     metrics: tuple[Metric, ...] = ()
-    seconds: int = 0
+    seconds: float | None = None
     # When its latest invocation started, in UTC: 2026-11-10T09:12:03Z.
     started: str = ""
     # When its first invocation started.
@@ -1106,6 +1107,16 @@ def want[T](data: Mapping[str, object], name: str, kind: type[T], what: str) -> 
     return value
 
 
+def seconds_of(fields: Mapping[str, object]) -> float | None:
+    """How long an invocation ran, where it says."""
+    if "seconds" not in fields:
+        return None
+    value = fields["seconds"]
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        raise RecordError("seconds is not a number of seconds")
+    return float(value)
+
+
 def optional[T](
     data: Mapping[str, object], name: str, kind: type[T], what: str
 ) -> T | None:
@@ -1217,7 +1228,7 @@ def parse_invocation(data: object) -> Invocation:
         origin=want(fields, "origin", str, "a string"),
         run=want(fields, "run", str, "a string"),
         started=want(fields, "started", str, "a string"),
-        seconds=want(fields, "seconds", int, "an integer"),
+        seconds=seconds_of(fields),
         host=Host(
             machine=want(machine, "arch", str, "a string"),
             cpu=want(machine, "cpu", str, "a string"),
@@ -2117,7 +2128,7 @@ class Comparison:
     sides: tuple[PassFail, PassFail] = (PassFail(), PassFail())
     # The seconds of the runs run_times() sets against each other, the
     # series', then the base's; both empty where it sets none.
-    took: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
+    took: tuple[tuple[float, ...], tuple[float, ...]] = ((), ())
 
     @property
     def sampled(self) -> bool:
@@ -4462,6 +4473,8 @@ def build_times(site: Site) -> tuple[list[BuildTime], int]:
             if when is None:
                 undated += 1
                 continue
+            if entry.seconds is None:
+                continue
             took = resources_text(entry.resources)
             minutes = entry.seconds / 60
             found.append(
@@ -5306,7 +5319,7 @@ def entry_head(key: str, entry: Entry | None, comparison: Comparison | None) -> 
         head.append(badge(Change.UNREADABLE.kind, Change.UNREADABLE.value))
     if isinstance(entry, Record):
         said = [f"on {entry.host.label}"] if entry.host else []
-        kind, took = "muted", f"{entry.seconds} s"
+        kind, took = "muted", lasting(entry.seconds)
         if comparison is not None and (medians := comparison.medians):
             ours, theirs = map(figure, medians)
             kind, took = pace_of(medians), f"{ours} s, base {theirs} s"
@@ -5350,7 +5363,9 @@ def invocation_html(record: Record) -> str:
     if record.producer is None:
         return f'<p class="note text-muted-sm">Exit {record.exit}</p>'
     said = f"Run {mono(record.run)} at {mono(record.origin)}, started "
-    said += f"{escape(record.started)}, {record.seconds} s"
+    said += escape(record.started)
+    if record.seconds is not None:
+        said += f", {lasting(record.seconds)}"
     if record.host:
         said += f" on {escape(record.host.label)}"
     if record.test is None:
@@ -5358,6 +5373,11 @@ def invocation_html(record: Record) -> str:
     if record.resources:
         said += f"<br>{escape(resources_text(record.resources))}"
     return f'<p class="note text-muted-sm">{said}</p>'
+
+
+def lasting(seconds: float | None) -> str:
+    """How long a run took as a page shows it, and nothing where no one said."""
+    return "" if seconds is None else f"{figure(round(seconds, 3))} s"
 
 
 def figure(value: float) -> str:

@@ -265,7 +265,6 @@ class Log:
     test: str
     # When blktests marked the test as started, as its result's date.
     date: str
-    seconds: int
     # The lines, less the prefix the marker's line holds.
     printed: tuple[str, ...]
     # Where the first sign of a crash or a hang lies in them, or None.
@@ -381,9 +380,7 @@ def log_of(marked: re.Match[str], lines: Sequence[str]) -> Log:
         line[cut.end() :] if (cut := shape.match(line)) else line for line in lines
     ]
     first = next((at for at, line in enumerate(printed) if CRASH.search(line)), None)
-    stamps = [float(found[1]) for line in printed if (found := SINCE.search(line))]
-    seconds = round(stamps[-1] - stamps[0]) if stamps else 0
-    return Log(marked[1], marked[2], seconds, tuple(printed), first)
+    return Log(marked[1], marked[2], tuple(printed), first)
 
 
 def fingerprint_of(printed: Iterable[str]) -> list[str]:
@@ -431,7 +428,7 @@ def crashed_in(
         directory, on = running[log.test]
         if (directory, log.test, log.date) in ended:
             continue
-        fields = {"status": "fail", "date": log.date, "runtime": f"{log.seconds}s"}
+        fields = {"status": "fail", "date": log.date}
         crashed.append(Result(results, directory, log.test, fields, log.excerpt))
         devices[directory, log.test] = on
     return crashed, devices, lost
@@ -601,11 +598,13 @@ def entry_of(
         elif fields.get("reason") == "exit":
             # The line check prints of such a test, and of no other.
             entry["output"] = f"exited with status {exited}\n"
-    seconds = round(float(fields.get("runtime", "0").removesuffix("s")))
     started = started_of(file, fields.get("date", ""))
     # check keeps the files of the scope it ran the test in beside its result.
     took = resources_in(file.with_name(f"{file.name}.cgroup"))
-    entry["invocations"] = [{"started": started, "seconds": seconds, **took}]
+    # check writes a runtime of a test it ran, and none of one it did not.
+    if "runtime" in fields:
+        took = {"seconds": float(fields["runtime"].removesuffix("s")), **took}
+    entry["invocations"] = [{"started": started, **took}]
     return entry
 
 
@@ -1023,7 +1022,7 @@ def group_of(
     if failed:
         entry["output"] = "".join(f"{test}\n" for test in failed)
     entry["tests"] = len(found)
-    seconds = sum(invocation["seconds"] for _, _, invocation in found)
+    seconds = sum(invocation.get("seconds", 0) for _, _, invocation in found)
     invocation = {"started": min(mine), "seconds": seconds}
     invocation |= resources_of(one for _, _, one in found)
     entry["invocations"] = [{**filing.who, **invocation, **filing.where}]

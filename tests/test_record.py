@@ -43,7 +43,12 @@ TINY = {"configuration": ["tinyconfig"], "arch": "x86_64", "compiler": "gcc"}
 FAKES = {
     # The manager's answer for the unit, the last word asked of it.
     "systemctl": f"for unit; do :; done\n[ \"$unit\" = '{NAME}' ] || exit 1\n"
-    f"echo @{STARTED}\n",
+    # Its two stamps on the clock that never steps lie 3.5 s apart.
+    'case "$*" in\n'
+    "*StartTimestampMonotonic*) echo 1000000 ;;\n"
+    "*ExitTimestampMonotonic*) echo 4500000 ;;\n"
+    f"*) echo @{STARTED} ;;\n"
+    "esac\n",
     "make": "echo GNU Make 4.4.1\necho Built for x86_64-pc-linux-gnu\n",
     "gcc": "echo 'gcc (Debian 14.2.0-19) 14.2.0'\n",
     "clang": "echo 'Debian clang version 19.1.7 (3+b1)'\n",
@@ -321,7 +326,7 @@ class RecordTest(unittest.TestCase):
         }
         self.assertEqual(entry, ran)
         machine = invocation.pop("machine")
-        self.assertGreaterEqual(invocation.pop("seconds"), 0)
+        self.assertEqual(invocation.pop("seconds"), 3.5)
         who = {"producer": {"name": "example-ci", "version": "1.0"}, "origin": "lab-a"}
         when = {"run": "run-1", "started": "2026-01-02T03:04:05Z"}
         self.assertEqual(invocation, who | when)
@@ -848,12 +853,18 @@ class RecordTest(unittest.TestCase):
         name = f"v1.2-1-g{self.git('rev-parse', 'HEAD')[:12]}-dirty"
         self.assertEqual(len(self.entries(f"linux/v1.2/{name}/make/all.json")), 1)
 
-    def test_started_is_now_when_the_manager_names_no_time(self) -> None:
+    def test_no_record_when_the_manager_names_no_time(self) -> None:
         (self.root / "bin" / "systemctl").write_text("#!/bin/sh\nexit 1\n")
-        with mock.patch.object(record.time, "time", return_value=STARTED + 60):
-            self.make()
+        why = "the service manager does not say when the command started"
+        self.assert_no_record(self.make(), why)
+
+    def test_no_seconds_where_the_manager_stamps_no_exit(self) -> None:
+        fake = '#!/bin/sh\ncase "$*" in *Monotonic*) echo 0 ;; '
+        fake += f"*) echo @{STARTED} ;; esac\n"
+        (self.root / "bin" / "systemctl").write_text(fake)
+        self.make()
         (entry,) = self.entries()
-        self.assertEqual(entry["invocations"][0]["started"], "2026-01-02T03:05:05Z")
+        self.assertNotIn("seconds", entry["invocations"][0])
 
     def test_what_the_kernel_counted_of_the_cgroup(self) -> None:
         self.cgroup()

@@ -31,7 +31,6 @@ INVOCATION = {
     "origin": "lab-a",
     "run": "run-1",
     "started": "2026-11-17T18:02:52Z",
-    "seconds": 0,
     "machine": MACHINE,
 }
 ENTRY: Json = {

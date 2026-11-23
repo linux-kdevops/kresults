@@ -34,7 +34,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -214,8 +213,8 @@ class Timed:
     config: str | None
     status: str
     # Each invocation, the oldest first: when it started, its machine's type
-    # as label_of() gives it, and its seconds.
-    runs: tuple[tuple[str, str, int], ...]
+    # as label_of() gives it, and its seconds, where it has them.
+    runs: tuple[tuple[str, str, float | None], ...]
 
     @property
     def started(self) -> str:
@@ -237,7 +236,11 @@ def timed_of(entry: Json) -> Timed:
     ran = (tuple(tools), entry["command"], tuple(sorted(entry["env"].items())))
     invocations = sorted(entry["invocations"], key=lambda one: one["started"])
     runs = tuple(
-        (one["started"], label_of(*map(one["machine"].get, MACHINE)), one["seconds"])
+        (
+            one["started"],
+            label_of(*map(one["machine"].get, MACHINE)),
+            one.get("seconds"),
+        )
         for one in invocations
     )
     return Timed((*ran, entry.get("job")), entry.get("config"), entry["status"], runs)
@@ -262,7 +265,7 @@ def unstable(entries: Iterable[Timed]) -> bool:
 
 def run_times(
     now: Timed, mine: Sequence[Timed], base: Sequence[Timed]
-) -> tuple[tuple[int, ...], tuple[int, ...]]:
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
     """Return the seconds of the runs of one verdict on one machine type, each side's.
 
     Of the base's entries, the stand_in() is set against now, a series'
@@ -295,7 +298,11 @@ def run_times(
     # Of runs that started together, the last.
     machine = max(reversed(runs[0]), key=lambda run: run[0])[1]
     series, against = (
-        tuple(seconds for _, label, seconds in side if label == machine)
+        tuple(
+            seconds
+            for _, label, seconds in side
+            if label == machine and seconds is not None
+        )
         for side in runs
     )
     return (series, against) if against else ((), ())
@@ -677,7 +684,26 @@ def started_at() -> int:
     name = Path(cgroup()).name
     show = ("systemctl", "--user", "show", "--value", "--timestamp=unix")
     at = name and run(*show, "--property=ExecMainStartTimestamp", "--", name)
-    return int(find(r"^@(\d+)$", at) or time.time())
+    started = find(r"^@(\d+)$", at)
+    need(started, "the service manager does not say when the command started")
+    return int(started)
+
+
+def lasted() -> float | None:
+    """Return how long the unit's command ran, or nothing where no stamp says.
+
+    The manager stamps its start and its exit on the clock that never
+    steps, in microseconds.
+    """
+    name = Path(cgroup()).name
+    show = ("systemctl", "--user", "show", "--value")
+    stamps = [
+        name and run(*show, f"--property=ExecMain{end}TimestampMonotonic", "--", name)
+        for end in ("Start", "Exit")
+    ]
+    if not all(stamp.isdigit() and int(stamp) for stamp in stamps):
+        return None
+    return max(0.0, round((int(stamps[1]) - int(stamps[0])) / 10**6, 3))
 
 
 def build_of(path: str, version: str = "") -> str:
@@ -817,10 +843,11 @@ def qemu_of(file: Path) -> Json:
 def invocation(who: Json, started: int) -> Json:
     """Return who ran the command, when and where, and what it used."""
     at = datetime.fromtimestamp(started, UTC)
+    seconds = lasted()
     return {
         **who,
         "started": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "seconds": max(0, int(time.time() - started)),
+        **({} if seconds is None else {"seconds": seconds}),
         **resources(),
         "machine": machine(),
     }

@@ -151,9 +151,11 @@ INVOCATION = {
     "origin": "lab-a",
     "run": "run-1",
     "started": "2026-11-17T18:02:52Z",
-    "seconds": 2,
+    "seconds": 1.682,
     "machine": {"arch": "x86_64", "cpu": "Example CPU", "cpus": 2, "memory": 2097152},
 }
+# One of a test that check gave no runtime: it did not run, or did not end.
+UNTIMED: Json = {key: value for key, value in INVOCATION.items() if key != "seconds"}
 
 
 @unittest.skipUnless(shutil.which("git"), "blktests reads the tree with git")
@@ -325,7 +327,7 @@ class BlktestsTest(unittest.TestCase):
             (entry,) = self.read(f"blktests/{test}.json")["entries"]
             verdict: Json = {"status": "skip", "exit": 0, "output": reason}
             self.assertEqual({name: entry[name] for name in verdict}, verdict)
-            self.assertEqual(entry["invocations"][0]["seconds"], 0)
+            self.assertNotIn("seconds", entry["invocations"][0])
         tests = self.records / COMMIT / "blktests" / "nvme0n1" / "block"
         self.assertEqual([test.name for test in tests.iterdir()], ["004.json"])
 
@@ -385,8 +387,8 @@ class BlktestsTest(unittest.TestCase):
             )
             verdict["output"] = reason
             self.assertEqual({name: entry[name] for name in verdict}, verdict)
-            when = {"started": "2026-11-17T18:02:52Z", "seconds": 0}
-            self.assertEqual(entry["invocations"], [INVOCATION | when])
+            when = {"started": "2026-11-17T18:02:52Z"}
+            self.assertEqual(entry["invocations"], [UNTIMED | when])
         said = self.file()
         self.assertEqual(said, "no record: 3 of 3 results are recorded already\n")
 
@@ -445,12 +447,12 @@ class BlktestsTest(unittest.TestCase):
         self.assertEqual(
             entry["output"], "".join(f"{line}\n" for line in CONSOLE[5:10])
         )
-        when: Json = {"started": "2026-11-17T18:02:55Z", "seconds": 121}
+        when: Json = {"started": "2026-11-17T18:02:55Z"}
         when["fingerprint"] = [
             "INFO: task fio:# blocked for more than # seconds.",
             "Kernel panic - not syncing: hung_task: blocked tasks",
         ]
-        self.assertEqual(entry["invocations"], [INVOCATION | when])
+        self.assertEqual(entry["invocations"], [UNTIMED | when])
         # The tests that ended before it are as their results say.
         for test in ("001", "002"):
             (entry,) = self.read(f"blktests/nvme0n1/block/{test}.json")["entries"]
@@ -561,7 +563,7 @@ class BlktestsTest(unittest.TestCase):
         self.crash_filed(console, "crashed=loop/001")
         (entry,) = self.read("blktests/nodev/loop/001.json")["entries"]
         self.assertEqual((entry["env"], entry["status"]), ({}, "fail"))
-        self.assertEqual(entry["invocations"][0]["seconds"], 0)
+        self.assertNotIn("seconds", entry["invocations"][0])
         missing = self.root / "none"
         said = self.file(f"--console={missing}")
         self.assertEqual(said, f"no record: {missing} does not exist\n")
@@ -627,7 +629,7 @@ class BlktestsTest(unittest.TestCase):
         (entry,) = record["entries"]
         self.assertEqual(entry["command"], "check block/003")
         self.assertEqual(entry["env"], {"TEST_DEVS": "/dev/nvme0n1"})
-        self.assertEqual(entry["invocations"][0]["seconds"], 0)
+        self.assertEqual(entry["invocations"][0]["seconds"], 0.282)
 
     def linked(self) -> None:
         """Write the results of LINKED, each where check put it."""
@@ -825,7 +827,7 @@ class BlktestsTest(unittest.TestCase):
         expected |= {"status": "fail", "exit": 1, "output": "nvme0n1/block/002\n"}
         expected |= {"tests": 2, "env": {}}
         self.assertEqual({name: entry[name] for name in expected}, expected)
-        self.assertEqual(entry["invocations"], [INVOCATION | {"seconds": 4}])
+        self.assertEqual(entry["invocations"], [INVOCATION | {"seconds": 3.364}])
         said = self.file(f"--shape={SHAPE}")
         self.assertEqual(said, "no record: 2 of 2 results are recorded already\n")
         # Without a shape, nothing says the run can stand for another.

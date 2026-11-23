@@ -140,7 +140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # What krecord run reads of its unit, and of the host it runs on.
     parser.add_argument("--exit", type=int, required=True, metavar="STATUS")
     parser.add_argument("--started", required=True, metavar="TIME")
-    parser.add_argument("--seconds", type=int, required=True, metavar="SECONDS")
+    parser.add_argument("--seconds", type=float, required=True, metavar="SECONDS")
     parser.add_argument("--machine", type=Path, required=True, metavar="DIR")
     parser.add_argument("--install", type=Path, required=True, metavar="DIR")
     parser.add_argument("--qemu", type=Path, metavar="FILE")

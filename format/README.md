@@ -252,7 +252,9 @@ Each invocation carries every field:
   letters, digits and `-`;
 - `run`: the producer's name for the run, such as its run id;
 - `started`: when the command started, in UTC, `2026-11-10T09:12:03Z`;
-- `seconds`: how long it ran;
+- `seconds`: how long it ran, as the tool or the service manager that
+  ran it gives it, absent where neither does: a test that did not run
+  has none;
 - `machine`: what it ran on, never its name: `arch` as `uname --machine`
   gives it, `cpu` as lscpu's Model name, `cpus` as nproc counts them,
   and `memory` in bytes. For a test, the machine under test.
@@ -596,7 +598,7 @@ has a subject whose prefixes hold `PATCH`, as `[PATCH v3 0/2]` and
 a `FAILED:` notice. A series with a prefix that names a kernel version,
 as `[PATCH 6.12 000/670]` and `[PATCH 6.6.y]` do, is for a stable tree
 and is not recorded. An invocation starts when lorefetch wrote the
-thread's last mail, and its `seconds` are 0: nothing keeps how long one
+thread's last mail, and has no `seconds`: nothing keeps how long one
 thread of a query took. A series filed is fetched once: mail that joins
 its thread later adds no invocation.
 

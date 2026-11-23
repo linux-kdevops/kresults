@@ -257,7 +257,6 @@
         "origin",
         "run",
         "started",
-        "seconds",
         "machine"
       ],
       "properties": {
@@ -296,8 +295,8 @@
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
         },
         "seconds": {
-          "description": "How long the command ran, in whole seconds",
-          "type": "integer",
+          "description": "How long the command ran, in seconds, as the tool or the service manager that ran it gives it; absent where neither does",
+          "type": "number",
           "minimum": 0
         },
         "resources": {

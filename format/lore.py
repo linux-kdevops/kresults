@@ -195,7 +195,7 @@ def file_series(args: argparse.Namespace) -> None:
     entry |= {"status": "pass", "exit": 0}
     who = made_by(args, lab)
     # What lorefetch took for one thread of a query, no file says.
-    where = {"seconds": 0, "machine": machine()}
+    where = {"machine": machine()}
     files = held_in(maildir)
     read = [mail for mail in map(mail_of, files) if mail]
     threads = threads_of({mail.name: mail for mail in read})

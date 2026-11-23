@@ -2053,7 +2053,7 @@ class Parse(unittest.TestCase):
                 {**record(), "entries": [{**one, "invocations": none}]},
                 "entry 1: invocations is empty",
             ),
-            (record(seconds="<x>"), "entry 1: seconds is not an integer"),
+            (record(seconds="<x>"), "entry 1: seconds is not a number of seconds"),
             (record(producer="me"), "entry 1: producer is not a JSON object"),
             (
                 {
@@ -5735,7 +5735,8 @@ class RunTime(unittest.TestCase):
                     series, base = ran(mine), ran(theirs)
                     self.assertEqual(self.compare(key, series, base).took, ((), ()))
                     seconds = render.representative(series).seconds
-                    self.assertEqual(self.shown(key, series, base)[0], f"{seconds} s")
+                    shown = render.lasting(seconds)
+                    self.assertEqual(self.shown(key, series, base)[0], shown)
                     self.assertEqual(self.rows(key, series, base), [])
             with self.subTest(key=key, differs="an earlier pass of the base"):
                 series = ran(took("pass", 10, **fields))
