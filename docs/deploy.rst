@@ -35,6 +35,9 @@ Name your :term:`lab <Lab>` once, in lowercase letters, digits and ``-``:
 ``krecord`` writes each kind of file by a subcommand: ``run``, ``series``,
 ``objects``, ``blktests``, ``lore`` and ``sample``. Options with no
 subcommand are ``run``'s.
+``changed`` lists the directories a filing changed and ``commit`` commits
+one of them: ``krecord changed --help`` and ``krecord commit --help`` say
+how.
 
 ``krecord`` files a :term:`record <Record>` of one run of a command. Run
 the command as a transient `systemd`_ user unit, in the tree, and name

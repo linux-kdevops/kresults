@@ -28,6 +28,8 @@ SUBCOMMANDS = {
     "sample": "sample",
     "message": "message",
     "find": "find",
+    "changed": "changed",
+    "commit": "commit",
 }
 
 
