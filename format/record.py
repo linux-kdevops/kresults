@@ -149,6 +149,7 @@ STAMP = re.compile(r"^\[ *\d+\.\d+\]")
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{6,}")
 DIFF_TIME = re.compile(r"^((?:---|\+\+\+) [^\t]*)\t.*")
 VERSION = re.compile(r"\d+(?:\.\d+)+")
+AFTER_VERSION = re.compile(r"\bversion\s+v?(\d+(?:\.\d+)+)")
 # A word that is a `git describe` name, as a tool built from its Git tree
 # prints for its version: v0.5.0-9187-g5189e3fb.
 DESCRIBE = re.compile(r"(?<!\S)\S*-g[0-9a-f]{7,}(?:-dirty)?(?!\S)")
@@ -713,9 +714,11 @@ def tool(name: str) -> Json:
 
 def tool_of(name: str, path: str, printed: str) -> Json:
     """Return a tool as an entry names it, from the line it prints of its version."""
-    versions = VERSION.findall(printed)
+    # The number after the word "version" where the line has it, as spatch
+    # names OCaml's after its own, and else the last on the line.
+    versions = AFTER_VERSION.findall(printed)[:1] or VERSION.findall(printed)[-1:]
     build = build_of(str(Path(path).resolve()), printed)
-    return {"name": name, "version": versions[-1] if versions else "", "build": build}
+    return {"name": name, "version": "".join(versions), "build": build}
 
 
 def installed(name: str, directory: Path) -> Json:
