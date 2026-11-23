@@ -14,6 +14,10 @@ from.
     systemd-run --user --unit=NAME --wait -p StandardError=append:FILE \
         -p ExecStopPost='krecord --output-file FILE ...' make
 
+--unless REGEX leaves no record of a run whose output holds a line the
+expression matches: the line a tool prints where it did none of its work
+and still exits 0.
+
 Print each file written, or why the run leaves no record. Exit 0 either way:
 a failing ExecStopPost= would change the unit's result.
 """
@@ -997,6 +1001,9 @@ def file_run(args: argparse.Namespace) -> None:
     config: Path | None = args.config
     need(config is None or config.is_file(), f"{config} does not exist")
     need(environ.get("EXIT_CODE") == "exited", "the command was stopped")
+    for pattern in args.unless:
+        said = next((line for line in printed if re.search(pattern, line)), None)
+        need(said is None, f"the command did not do its work: {said}")
     configuration = configuration_of(args)
     checked = range_of(args)
     worked = file_of(args)
@@ -1129,6 +1136,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--output-file", type=Path, action="append", default=[], metavar="FILE"
     )
+    parser.add_argument("--unless", action="append", default=[], metavar="REGEX")
     args = parser.parse_args(argv)
     if args.config and not (args.configuration or args.configuration_file):
         parser.error("--config needs --configuration or --configuration-file")

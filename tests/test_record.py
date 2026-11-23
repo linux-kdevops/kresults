@@ -417,6 +417,13 @@ class RecordTest(unittest.TestCase):
         output += "In file included from ~/include/example.h:3:\n"
         self.assertEqual(entry["output"], output)
 
+    def test_a_line_that_says_the_work_was_not_done_leaves_no_record(self) -> None:
+        line = "Makefile:1292: C=2 specified, but sparse is not available"
+        said = self.make(printed(line), "--unless=: C=2 specified, but .* is not")
+        self.assert_no_record(said, f"the command did not do its work: {line}")
+        self.make(printed("init/main.c:1:1: warning: x"), "--unless=: C=2 specified")
+        self.assertEqual(len(self.entries()), 1)
+
     def test_a_path_in_the_git_directory_of_a_linked_worktree(self) -> None:
         # A worktree of a bare clone a tool keeps under the home: its git
         # directory lies outside the work tree, under the common one.

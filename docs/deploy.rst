@@ -63,7 +63,10 @@ in the order given: a path from the working directory, or an absolute
 one. Here that is make's standard error, so the journal has make's
 progress and the record does not. A tool that reports on standard output,
 as ``checkpatch.pl`` does, has a ``StandardOutput=append:`` file too,
-named first. A file that does not exist holds no line. ``krecord`` reads
+named first. A file that does not exist holds no line. A run whose
+output holds a line that ``--unless REGEX`` matches leaves no record: the
+producer gives the line its tool prints where it did none of its work
+and still exits 0, as kbuild's of a checker it could not use. ``krecord`` reads
 the rest from the unit: what the run took from its cgroup, when it started
 from :cmd:`systemctl`, and the commit, the ``.config`` and the tools'
 builds from the tree and the host.
