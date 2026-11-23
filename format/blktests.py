@@ -55,11 +55,12 @@ series.json says lies on a base, that regressed against the base's record
 of the test, keep their lines as kmsg/HEX.log under the commit (README.md,
 "Invocations").
 
-Of such a series' run, print introduced=TEST for each test that failed
-where the base's entry it is set against passed, or crashed the machine
-where that entry did not fail, and fixed=TEST for each that passed where
-that entry failed, once a test whatever its devices. A slower run or a new
-kind of warning prints none.
+Of such a series' run, print introduced=TEST DEVICE for each test that
+failed where the base's entry it is set against passed, or crashed the
+machine where that entry did not fail, and fixed=TEST DEVICE for each that
+passed where that entry failed. DEVICE is the directory of the record, as
+nodev_tr_tcp: a test may turn one way on one and the other way on another.
+A slower run or a new kind of warning prints none.
 
 --shape names the machine under test, by the SHA-256 of what makes it, in
 hexadecimal. With it, each group whose GROUP.done the results hold, which
@@ -878,7 +879,7 @@ def based_of(filing: Filing, base: Path, filed: Path) -> list[Json]:
 
 
 def turns_of(filing: Filing, base: Path | None, runs: Iterable[Run]) -> list[str]:
-    """Return a fact line for each test whose verdict a series' runs turned.
+    """Return a fact line for each test and device a series' runs turned.
 
     turn_of() sets each run against the stand_in() of the base's entries
     of its test and device.
@@ -890,7 +891,7 @@ def turns_of(filing: Filing, base: Path | None, runs: Iterable[Run]) -> list[str
         based = [timed_of(one) for one in based_of(filing, base, filed)]
         then = stand_in(timed_of(entry), based)
         if then and (turn := turn_of(entry, then)):
-            facts.add(f"{turn}{tested['test']}\n")
+            facts.add(f"{turn}{tested['test']} {filed.parent.parent.name}\n")
     return sorted(facts)
 
 

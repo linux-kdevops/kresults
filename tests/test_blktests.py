@@ -996,7 +996,7 @@ class BlktestsTest(unittest.TestCase):
         }
         stdout, said = self.filed(f"--console={self.logged(mine)}")
         # Only the fail turned: a slower run and a new warning are no turn.
-        self.assertEqual(stdout, "introduced=loop/001\n")
+        self.assertEqual(stdout, "introduced=loop/001 nodev\n")
         logs = sorted((directory / "kmsg").iterdir())
         self.assertEqual(len(logs), 3)
         self.assertEqual(said.count("kmsg: "), 3)
@@ -1101,7 +1101,7 @@ class BlktestsTest(unittest.TestCase):
             "loop/005": (FAILED, "2026-11-17 19:04:52", ["loop0: set up"]),
         }
         stdout, _ = self.filed(f"--console={self.logged(mine)}")
-        self.assertEqual(stdout, "introduced=loop/001\n")
+        self.assertEqual(stdout, "introduced=loop/001 nodev\n")
         for test, kept in (("001", True), ("002", False), ("005", False)):
             with self.subTest(test=test):
                 record = json.loads(
@@ -1134,7 +1134,7 @@ class BlktestsTest(unittest.TestCase):
             # A skip turns nothing, nor does a test the base did not run.
             "loop/nodev/loop/003": NOT_RUN,
             "loop/nodev/loop/004": FAILED,
-            # A test that failed on two devices is named once.
+            # A test that failed on two devices is named with each.
             "nvme/nodev_tr_loop/nvme/002": FAILED,
             "nvme/nodev_tr_tcp/nvme/002": FAILED,
         }
@@ -1142,7 +1142,12 @@ class BlktestsTest(unittest.TestCase):
             self.result(path, text.replace("2026-11-17 18", "2026-11-17 20"))
         self.result("block.stdout", stdout)
         said, _ = self.filed()
-        facts = ["fixed=loop/001", "introduced=loop/002", "introduced=nvme/002"]
+        facts = [
+            "fixed=loop/001 nodev",
+            "introduced=loop/002 nodev",
+            "introduced=nvme/002 nodev_tr_loop",
+            "introduced=nvme/002 nodev_tr_tcp",
+        ]
         self.assertEqual(said, "".join(f"{fact}\n" for fact in facts))
         # Filed again, the runs are recorded already, and turn nothing.
         self.assertEqual(self.filed()[0], "")

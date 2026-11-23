@@ -203,10 +203,12 @@ out, and of a series' run that regressed against its base, the lines are
 kept as ``kmsg/HEX.log`` under the commit, and its page shows them:
 :doc:`format` says when a run regressed. File the base's results before
 the series'. Of a series' run,
-``introduced=TEST`` names a test that failed where the base's run of it
-passed, or crashed the machine where that run did not fail, and
-``fixed=TEST`` one that passed where the base's failed, each once on
-standard output.
+``introduced=TEST DEVICE`` names a test that failed where the base's run
+of it passed, or crashed the machine where that run did not fail, and
+``fixed=TEST DEVICE`` one that passed where the base's failed, on standard
+output. ``DEVICE`` is the directory of the test's record, as
+``nodev_tr_tcp``: a test may turn one way on one device and the other way
+on another.
 
 ``--shape HEX`` names the machine under test by the SHA-256 of what makes
 it. With it, each group whose ``GROUP.done`` the directory holds, which
