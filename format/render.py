@@ -2411,11 +2411,12 @@ def compare_entry(
     ours = [run for run in mine or (now,) if alike(run, now)]
     if not same:
         found = compare_records(now, then, ran_differently=True)
-        return unsteady(found, pass_fail(ours), PassFail())
+        return unsteady(found, pass_fail(ours), PassFail(), test=now.test is not None)
     then = max(same, key=lambda run: (run.config == now.config, run.started))
     theirs = [run for run in same if alike(run, then)]
     found = dataclasses.replace(compare_records(now, then), against=then.metrics)
-    found = unsteady(found, pass_fail(ours), pass_fail(theirs))
+    counted = now.test is not None
+    found = unsteady(found, pass_fail(ours), pass_fail(theirs), test=counted)
     took = run_times(
         timed(now), list(map(timed, mine or (now,))), list(map(timed, base))
     )
@@ -2439,15 +2440,20 @@ def alike(run: Record, shown: Record) -> bool:
 CHANCE = 0.01
 
 
-def unsteady(found: Comparison, ours: PassFail, theirs: PassFail) -> Comparison:
+def unsteady(
+    found: Comparison, ours: PassFail, theirs: PassFail, *, test: bool = False
+) -> Comparison:
     """found, or with both sides' runs where either passed and failed.
+
+    A test's verdict always says how many runs it rests on: one run a side
+    is one sample of a test that may pass and fail on the same kernel. A
+    command's does once it was run again.
 
     It is then INTRODUCED or FIXED where by_chance() is below CHANCE, else
     UNSTABLE.
     """
     if not (ours.unstable or theirs.unstable):
-        # A verdict a run again confirmed says how many runs it rests on.
-        again = max(ours.runs, theirs.runs) > 1
+        again = test or max(ours.runs, theirs.runs) > 1
         if again and found.change in {Change.INTRODUCED, Change.FIXED}:
             return dataclasses.replace(found, sides=(ours, theirs))
         return found
@@ -5063,6 +5069,9 @@ def verdict_of(record: Record) -> tuple[str, str]:
         return Change.UNEXPECTED_SKIP.kind, Change.UNEXPECTED_SKIP.value
     if record.status is Status.SKIPPED:
         return "none", status
+    # A test has a verdict and no exit status of its own (README.md).
+    if record.test is not None:
+        return status, status
     return status, f"{status}, exit {record.exit}"
 
 
@@ -5150,7 +5159,7 @@ def output_html(record: Record, whole: str, cited: Cites | None = None) -> str:
     """The output, cut short with a link to whole, its text file, when long."""
     rows = lines(record.output)
     if not rows:
-        return '<p class="note muted">The tool printed nothing.</p>'
+        return '<p class="note muted">The record holds no output.</p>'
     shown = "\n".join(pictured(row, cited) for row in rows[:CUT])
     note = ""
     if len(rows) > CUT:
@@ -5344,7 +5353,8 @@ def invocation_html(record: Record) -> str:
     said += f"{escape(record.started)}, {record.seconds} s"
     if record.host:
         said += f" on {escape(record.host.label)}"
-    said += f", exit {record.exit}"
+    if record.test is None:
+        said += f", exit {record.exit}"
     if record.resources:
         said += f"<br>{escape(resources_text(record.resources))}"
     return f'<p class="note text-muted-sm">{said}</p>'
@@ -6095,7 +6105,7 @@ def quoted(rows: Sequence[str], seen: dict[str, str], name: str) -> str:
     if len(rows) > CUT:
         shown.append(f"[{len(rows) - CUT} more lines]")
     seen.update(ours)
-    return "\n".join(shown or ["[The tool printed nothing.]"])
+    return "\n".join(shown or ["[The record holds no output.]"])
 
 
 def report_head(

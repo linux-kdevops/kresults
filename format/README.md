@@ -175,7 +175,8 @@ entry.
   failing. A comparison counts it neither introduced nor fixed.
 
 `exit` is the command's exit status, and a test's is 1 when it failed,
-else 0. A `pass` has an exit status of 0. A `fail` may have one too, for
+else 0: a suite reports a verdict for a test and no exit status, so the
+site shows a test's verdict alone. A `pass` has an exit status of 0. A `fail` may have one too, for
 a tool that exits 0 whatever it finds, where the producer reads the
 verdict from what the tool printed. A `skip` always has its reason as
 `output`. blktests writes no reason to a test's result, only to its
