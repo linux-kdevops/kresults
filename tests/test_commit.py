@@ -101,6 +101,9 @@ class CommitTest(unittest.TestCase):
         os.utime(self.records / BASE / "make" / "all.json", (100, 100))
         self.file(f"{APPLIED}/make/.all.json.abcdefgh.tmp")
         self.assertEqual(self.changed(since=200), ["changes=0"])
+        # A time as a record writes it is the same as its seconds.
+        status, stdout, _ = self.run_on(changed, "--since=1970-01-01T00:03:20Z")
+        self.assertEqual((status, stdout), (0, "changes=0\n"))
         self.assertEqual(self.changed(since=100), [f"changed={BASE}", "changes=1"])
 
     def test_a_tree_that_is_no_repository(self) -> None:

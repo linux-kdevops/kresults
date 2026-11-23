@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: copyleft-next-0.3.1
 """List the record directories with a file changed and not committed.
 
-    krecord changed [--records DIR] --since SECONDS
+    krecord changed [--records DIR] --since TIME
 
 DIR is a Git repository. Print changed=PATH for each directory of a base, of
 a commit or of a series that holds a file Git calls modified or untracked,
-changed at SECONDS since the epoch or later, a base or a commit before a
-series, then changes=N, their number. A series that was only fetched, with
+changed at TIME or later, a base or a commit before a series, then
+changes=N, their number. TIME is seconds since the epoch, or a time in UTC
+as a record writes one, 2026-11-10T09:12:03Z. A series that was only fetched, with
 its series.json and its b4/ alone, is left out, and so is a file krecord has
 not finished writing. Exit 0, or say why there is no list and exit 1.
 """
@@ -16,6 +17,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from record import TEMPORARY, exit_of, need, parser_of, state
@@ -82,10 +84,22 @@ def write_changed(args: argparse.Namespace) -> None:
     sys.stdout.write(f"changes={len(changed)}\n")
 
 
+def since_of(given: str) -> int:
+    """Return a time given in seconds or as a record writes it, in seconds."""
+    if given.isdigit():
+        return int(given)
+    try:
+        at = datetime.strptime(given, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        why = f"{given} is no number of seconds and no time as 2026-11-10T09:12:03Z"
+        raise argparse.ArgumentTypeError(why) from None
+    return int(at.timestamp())
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = parser_of(__doc__, "changed")
     parser.add_argument("--records", type=Path, default=state(), metavar="DIR")
-    parser.add_argument("--since", type=int, required=True, metavar="SECONDS")
+    parser.add_argument("--since", type=since_of, required=True, metavar="TIME")
     args = parser.parse_args(argv)
     return exit_of(lambda: write_changed(args), "list", fails=True)
 
