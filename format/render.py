@@ -795,6 +795,8 @@ class Invocation:
     # "sha256:" and the hash of its kernel log, kept for a run of a series
     # that regressed, or None.
     kmsg: str | None = None
+    # Of a test that left no result: the console line that shows the crash.
+    crash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -821,6 +823,8 @@ class Record:
     # What every invocation measured, the oldest first: a benchmark's samples.
     metrics: tuple[Metric, ...] = ()
     seconds: float | None = None
+    # Of a test that left no result: the console's line that shows the crash.
+    crash: str | None = None
     # When its latest invocation started, in UTC: 2026-11-10T09:12:03Z.
     started: str = ""
     # When its first invocation started.
@@ -1245,6 +1249,7 @@ def parse_invocation(data: object) -> Invocation:
             strings(fields, "fingerprint") if "fingerprint" in fields else None
         ),
         kmsg=optional(fields, "kmsg", str, "a string"),
+        crash=optional(fields, "crash", str, "a string"),
     )
 
 
@@ -1356,6 +1361,7 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
             for metric in invocation.metrics
         ),
         seconds=last.seconds,
+        crash=last.crash,
         started=last.started,
         first=min(invocation.started for invocation in invoked),
         producer=last.producer,
@@ -5082,7 +5088,10 @@ def verdict_of(record: Record) -> tuple[str, str]:
         return Change.UNEXPECTED_SKIP.kind, Change.UNEXPECTED_SKIP.value
     if record.status is Status.SKIPPED:
         return "none", status
-    # A test has a verdict and no exit status of its own (README.md).
+    # A test has a verdict and no exit status of its own (README.md), and
+    # one the machine crashed in has the console's and none of its own.
+    if record.crash:
+        return status, "crashed"
     if record.test is not None:
         return status, status
     return status, f"{status}, exit {record.exit}"
@@ -5370,6 +5379,9 @@ def invocation_html(record: Record) -> str:
         said += f" on {escape(record.host.label)}"
     if record.test is None:
         said += f", exit {record.exit}"
+    if record.crash:
+        said += "<br>The test left no result. The console of the machine shows "
+        said += f"{mono(record.crash)}, and the output is from that console."
     if record.resources:
         said += f"<br>{escape(resources_text(record.resources))}"
     return f'<p class="note text-muted-sm">{said}</p>'

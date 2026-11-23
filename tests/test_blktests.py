@@ -448,6 +448,7 @@ class BlktestsTest(unittest.TestCase):
             entry["output"], "".join(f"{line}\n" for line in CONSOLE[5:10])
         )
         when: Json = {"started": "2026-11-17T18:02:55Z"}
+        when["crash"] = "INFO: task fio:812 blocked for more than 120 seconds."
         when["fingerprint"] = [
             "INFO: task fio:# blocked for more than # seconds.",
             "Kernel panic - not syncing: hung_task: blocked tasks",

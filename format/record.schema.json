@@ -427,6 +427,11 @@
             "$ref": "#/definitions/metric"
           }
         },
+        "crash": {
+          "description": "Of a test that left no result: the line of the console of the machine under test that first shows it crashed or hung while the test ran, less its time stamp. The entry's verdict and its output are then read from that console, and the test's own are unknown",
+          "type": "string",
+          "minLength": 1
+        },
         "fingerprint": {
           "description": "The kinds of warning the kernel log of the run held, each a line that warns less its time stamp and its numbers, sorted; absent where no kernel log was read",
           "type": "array",

@@ -691,6 +691,19 @@ class Badges(unittest.TestCase):
         )
         self.assertIn("Exit 2", shown)
 
+    def test_a_test_has_a_verdict_and_no_exit_status(self) -> None:
+        failed = dataclasses.replace(parsed("fail"), test="block/001")
+        self.assertEqual(render.verdict_of(failed), ("fail", "fail"))
+        self.assertNotIn("exit", render.invocation_html(failed))
+        # One the machine crashed in has the console's verdict, and says so.
+        sign = "Kernel panic - not syncing"
+        crashed = dataclasses.replace(failed, crash=sign, seconds=None)
+        self.assertEqual(render.verdict_of(crashed), ("fail", "crashed"))
+        said = render.invocation_html(crashed)
+        self.assertIn("The test left no result.", said)
+        self.assertIn("Kernel panic - not syncing", said)
+        self.assertNotIn(" s on ", said)
+
 
 def ran(*entries: dict[str, object]) -> tuple[render.Record, ...]:
     """The entries of a record file, as render reads them."""

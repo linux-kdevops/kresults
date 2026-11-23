@@ -186,7 +186,10 @@ it did not run is one `skip`, of the group: its command is `check
 block`, and it started when `check` last wrote that output. A test that
 the machine under test crashed or hung in leaves no result: its `fail`
 holds the console from the line blktests wrote to the kernel log as the
-test started, and it started at the date that line gives. A run stopped
+test started, and it started at the date that line gives. Its invocation
+names the console's line that first shows the crash, as `crash`, and
+has no `seconds`: the verdict and the output are then the console's, and
+a reader is told so. A run stopped
 on purpose, as when its producer cancels it, leaves nothing.
 
 The run of a whole group, once `check` exited, is one more record of the

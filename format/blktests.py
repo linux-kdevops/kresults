@@ -241,8 +241,9 @@ class Result:
     test: str
     fields: dict[str, str]
     # What the console printed of a test the machine crashed in, which check
-    # left no result of.
+    # left no result of, and the line that first shows the crash.
     printed: tuple[str, ...] = ()
+    crash: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -429,7 +430,8 @@ def crashed_in(
         if (directory, log.test, log.date) in ended:
             continue
         fields = {"status": "fail", "date": log.date}
-        crashed.append(Result(results, directory, log.test, fields, log.excerpt))
+        sign = SINCE.sub("", log.printed[log.crashed]).strip()
+        crashed.append(Result(results, directory, log.test, fields, log.excerpt, sign))
         devices[directory, log.test] = on
     return crashed, devices, lost
 
@@ -604,6 +606,9 @@ def entry_of(
     # check writes a runtime of a test it ran, and none of one it did not.
     if "runtime" in fields:
         took = {"seconds": float(fields["runtime"].removesuffix("s")), **took}
+    # The verdict and the output of a test with no result are the console's.
+    if result.crash:
+        took = {**took, "crash": result.crash}
     entry["invocations"] = [{"started": started, **took}]
     return entry
 
