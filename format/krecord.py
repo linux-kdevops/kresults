@@ -23,6 +23,7 @@ SUBCOMMANDS = {
     "run": "record",
     "series": "series",
     "objects": "objects",
+    "files": "files",
     "blktests": "blktests",
     "lore": "lore",
     "sample": "sample",

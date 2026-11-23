@@ -33,7 +33,8 @@ Name your :term:`lab <Lab>` once, in lowercase letters, digits and ``-``:
    $ git config --global kresults.origin my-lab
 
 ``krecord`` writes each kind of file by a subcommand: ``run``, ``series``,
-``objects``, ``blktests``, ``lore`` and ``sample``. Options with no
+``objects``, ``blktests``, ``lore`` and ``sample``. ``files`` and
+``find`` print what they read and write none. Options with no
 subcommand are ``run``'s.
 ``changed`` lists the directories a filing changed and ``commit`` commits
 one of them: ``krecord changed --help`` and ``krecord commit --help`` say
@@ -161,6 +162,34 @@ named by the hash of the ``.config``. It takes ``--project`` and
 ``--records`` as ``krecord run`` does, and ignores ``--configuration`` and
 ``--configuration-file``. It exits 1 with the reason when the commit has
 no series or the build is not finished.
+
+``krecord files`` prints what else of a series a check reads, and writes
+nothing. Run it as ``krecord objects``, built or not:
+
+.. code-block:: console
+
+   $ krecord files --config build/.config
+   source=block/bio.c
+   source=include/linux/bio.h
+   sources=2
+   header=include/linux/bio.h
+   headers=1
+   sphinxdirs=0
+   uapi=no
+   kconfig=no
+   maintainers=no
+   documentation=no
+   doctools=no
+   rust=no
+
+``source=`` is each C file and header the series changes, ``header=``
+each header a build of the ``.config``'s architecture can compile, and
+``sphinxdir=`` each directory of ``Documentation`` with an ``index.rst``
+that it changes, each list with its length. The last six say whether a
+path the series changes, adds or deletes lies in that part of the tree:
+the UAPI headers, a ``Kconfig`` file, ``MAINTAINERS``, ``Documentation``,
+the documentation's tools and the Rust code. ``rust`` is ``yes`` only
+where the ``.config`` has ``CONFIG_RUST`` too.
 
 ``krecord blktests`` files the results of a `blktests`_ run, one record for
 each test. Run it at the top of the tree of the kernel that ran, with

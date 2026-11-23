@@ -13,7 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
 import krecord
 
-NAMES = "run, series, objects, blktests, lore, sample, message, find, changed, commit"
+NAMES = (
+    "run, series, objects, files, blktests, lore, sample, message, find, "
+    "changed, commit"
+)
 
 
 class KrecordTest(unittest.TestCase):
