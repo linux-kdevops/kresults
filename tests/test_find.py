@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
 import find
 import krecord
+import record
 
 type Json = dict[str, Any]
 
@@ -26,6 +27,11 @@ SPARSE = {"name": "sparse", "version": "0.6.4", "build": "debian:sparse 0.6.4-4"
 GCC = {"name": "gcc", "version": "14.2.0", "build": "debian:gcc-14 14.2.0-19"}
 COMMAND = "make -s C=2 init/main.o"
 RECORD = "sparse/init/main.o.json"
+
+
+def on_path(name: str) -> Json:
+    """Return a tool as its name alone tells it: no host has the same builds."""
+    return {"name": name, "version": "1.0", "build": f"example:{name} 1.0-1"}
 
 
 def invocation(started: str, run: str) -> Json:
@@ -155,6 +161,64 @@ class FindTest(unittest.TestCase):
         status, _, stderr = self.find("--env=ARCH")
         self.assertEqual((status, stderr), (1, "no search: --env takes NAME=VALUE\n"))
         self.assertEqual(find.builds_of(["sparse=v0.6.4"]), {"sparse": "v0.6.4"})
+
+    def name_tools(self) -> None:
+        """Name each tool by its name alone: what is on PATH is the host's."""
+        for module in (record, find):
+            self.enterContext(mock.patch.object(module, "tool", on_path))
+
+    def as_run(self, *options: str) -> tuple[int, str, str]:
+        argv = ["find", f"--records={self.records}", "--command=make C=2 {file}"]
+        argv += ["--file=init/main.o", "--output=sparse/{file}.json", *options]
+        with (
+            contextlib.chdir(self.tree),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            status = krecord.main(argv)
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_a_run_asked_for_as_run_files_it(self) -> None:
+        """The tools are those on PATH, and the compiler the .config names."""
+        self.name_tools()
+        build = ("--config=build/.config", "--configuration=tinyconfig")
+        self.assertEqual(self.as_run(*build), (0, "found=no\n", ""))
+        tools = [on_path("make"), on_path("gcc")]
+        entry: Json = self.entry | {"tools": tools, "env": {}}
+        self.filed(entry | {"command": "make C=2 init/main.o"})
+        self.assertEqual(self.as_run(*build)[1].partition("\n")[0], "found=yes")
+        # A variable commands.json lists for make, set, is another run's.
+        with mock.patch.dict(os.environ, {"LLVM": "1"}):
+            self.assertEqual(self.as_run(*build)[1], "found=no\n")
+        # So is another tool, and a record of no build.
+        self.assertEqual(self.as_run(*build, "--tool=git")[1], "found=no\n")
+        self.assertEqual(self.as_run()[1], "found=no\n")
+        with self.assertRaises(SystemExit):
+            self.as_run("--env=ARCH=x86_64")
+
+    def test_a_record_of_a_range_lies_under_its_last_commit(self) -> None:
+        self.name_tools()
+        (self.tree / "file").write_text("changed\n")
+        self.git("commit", "--quiet", "--all", "--message", "file: change")
+        tip = self.git("rev-parse", "HEAD").strip()
+        argv = ["find", f"--records={self.records}", "--range=v1.2.."]
+        argv += ["--command=git log {range}", "--output=log.json"]
+        name = f"v1.2-1-g{tip[:12]}"
+        file = self.records / "linux" / "v1.2" / name / "log.json"
+        subject = {"project": "linux", "commit": tip, "range": f"{self.commit}..{tip}"}
+        entry = {key: self.entry[key] for key in ("status", "exit", "invocations")}
+        entry |= {"tools": [on_path("git")], "env": {}}
+        entry |= {"command": f"git log {self.commit}..{tip}"}
+        file.parent.mkdir(parents=True)
+        file.write_text(
+            json.dumps({"schema": 2, "subject": subject, "entries": [entry]})
+        )
+        with (
+            contextlib.chdir(self.tree),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            self.assertEqual(krecord.main(argv), 0)
+        self.assertEqual(stdout.getvalue().partition("\n")[0], "found=yes")
 
 
 if __name__ == "__main__":

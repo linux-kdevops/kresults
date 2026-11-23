@@ -288,6 +288,22 @@ given, must match as well, every variable of the environment. Without
 such a run it prints ``found=no``, and it exits 1 with the reason where
 it cannot search.
 
+A producer that files its run with ``krecord run`` asks with the same
+options instead, ``--output`` in place of ``--record``:
+
+.. code-block:: console
+
+   $ krecord find --command 'make C=2 CF=-Wsparse-error {file}' \
+       --file init/main.o --config build/.config \
+       --configuration-file build/.config.name \
+       --output 'sparse/{file}.json' --tool sparse
+
+The tools are then those ``krecord run`` would name, the build's compiler
+among them, each of the build on ``PATH``, and the environment the
+variables set that ``commands.json`` lists for the command. ``--range``
+names the commits a check read, whose record lies under the last of
+them.
+
 ``krecord lore`` files the :term:`series <Series>` of a maildir that
 lorefetch fills, each under its Message-ID in the day it was posted. Run it
 once lorefetch has added the threads that match a query, with the maildir
