@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
@@ -69,13 +70,13 @@ class CommitTest(unittest.TestCase):
         self.file(f"{APPLIED}/series.json", json.dumps({"base_name": "v1.2-1-gabc"}))
         self.file(f"{APPLIED}/make/all.json")
 
-    def run_on(self, module: object, *options: str) -> tuple[int, str, str]:
+    def run_on(self, module: ModuleType, *options: str) -> tuple[int, str, str]:
         """Run a subcommand on the records: its status, then what it printed."""
         with (
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
-            status = module.main([f"--records={self.records}", *options])  # type: ignore[attr-defined]
+            status: int = module.main([f"--records={self.records}", *options])
         return status, stdout.getvalue(), stderr.getvalue()
 
     def changed(self, since: int = 0) -> list[str]:
