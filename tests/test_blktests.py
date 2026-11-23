@@ -820,6 +820,29 @@ class BlktestsTest(unittest.TestCase):
         said = self.file("--shape=abc")
         self.assertEqual(said, "no record: --shape abc is no SHA-256 in hexadecimal\n")
 
+    def took(self, path: str, microseconds: int, peak: int) -> None:
+        """Write the files check keeps of the scope a test ran in."""
+        self.result(f"{path}.cgroup/cpu.stat", f"usage_usec {microseconds}\n")
+        self.result(f"{path}.cgroup/memory.peak", f"{peak}\n")
+
+    def test_a_test_keeps_what_its_scope_took(self) -> None:
+        self.result("loop/nodev/loop/001", PASSED)
+        self.took("loop/nodev/loop/001", 2500000, 4096)
+        self.file()
+        (entry,) = self.read("blktests/nodev/loop/001.json")["entries"]
+        took = {"cpu": {"seconds": 2.5}, "memory": {"peak": 4096}}
+        self.assertEqual(entry["invocations"][0]["resources"], took)
+
+    def test_a_group_took_what_its_tests_did(self) -> None:
+        self.group()
+        self.took("block/nvme0n1/block/001", 1000000, 100)
+        self.took("block/nvme0n1/block/002", 2000000, 300)
+        self.result("block.done", "")
+        self.file(f"--shape={SHAPE}")
+        (entry,) = self.read("blktests/block.json")["entries"]
+        took = {"cpu": {"seconds": 3}, "memory": {"peak": 300}}
+        self.assertEqual(entry["invocations"][0]["resources"], took)
+
     def test_a_group_resumed_after_a_crash_is_one_run(self) -> None:
         console = self.crashed()
         stdout, _ = self.filed(f"--console={console}", f"--shape={SHAPE}")

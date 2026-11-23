@@ -744,18 +744,23 @@ def cgroup() -> str:
     return find(r"^0::(/.*)$", own)
 
 
-def resources() -> Json:
-    """Return what the kernel counted of this process's cgroup: the unit's."""
-    # Without a cgroup v2 path, CGROUPS alone would be the whole machine's.
-    directory = f"{CGROUPS}{cgroup()}"
+def resources_in(directory: Path) -> Json:
+    """Return what the kernel counted in the files of a cgroup, or of a copy."""
     used: Json = {}
-    for group, members in RESOURCES.items() if directory != str(CGROUPS) else ():
+    for group, members in RESOURCES.items():
         for member, (file, pattern) in members.items():
-            if (total := counted(Path(directory, file), pattern)) is not None:
+            if (total := counted(directory / file, pattern)) is not None:
                 seconds = member.endswith("seconds")
                 value = round(total / 10**6, 3) if seconds else total
                 used.setdefault(group, {})[member] = value
     return {"resources": used} if used else {}
+
+
+def resources() -> Json:
+    """Return what the kernel counted of this process's cgroup: the unit's."""
+    # Without a cgroup v2 path, CGROUPS alone would be the whole machine's.
+    directory = f"{CGROUPS}{cgroup()}"
+    return resources_in(Path(directory)) if directory != str(CGROUPS) else {}
 
 
 def memory_of(meminfo: Path) -> int:

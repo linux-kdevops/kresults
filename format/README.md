@@ -272,6 +272,10 @@ out:
   controller is delegated to the user's service manager;
 - `tasks`: the `peak` number of processes and threads.
 
+A blktests test's are those of the scope `check` ran it in, whose files
+`check` keeps beside the test's result, and a group's are its tests'
+totals and the greatest of their peaks.
+
 An invocation of a test whose kernel log the producer read, as blktests'
 from the console of the machine under test, carries `fingerprint`: the
 kinds of warning the log held, from the test's start to the next test's,

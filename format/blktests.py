@@ -117,6 +117,7 @@ from record import (
     printed_in,
     qemu_of,
     recorded,
+    resources_in,
     run_times,
     stand_in,
     timed_of,
@@ -599,8 +600,24 @@ def entry_of(
             entry["output"] = output_of(printed, top)
     seconds = round(float(fields.get("runtime", "0").removesuffix("s")))
     started = started_of(file, fields.get("date", ""))
-    entry["invocations"] = [{"started": started, "seconds": seconds}]
+    # check keeps the files of the scope it ran the test in beside its result.
+    took = resources_in(file.with_name(f"{file.name}.cgroup"))
+    entry["invocations"] = [{"started": started, "seconds": seconds, **took}]
     return entry
+
+
+def resources_of(invocations: Iterable[Json]) -> Json:
+    """Return what a group's tests took as the group's: totals, and peaks."""
+    used: Json = {}
+    for invocation in invocations:
+        for group, members in invocation.get("resources", {}).items():
+            mine = used.setdefault(group, {})
+            for member, value in members.items():
+                if member.endswith("peak"):
+                    mine[member] = max(mine.get(member, 0), value)
+                else:
+                    mine[member] = round(mine.get(member, 0) + value, 3)
+    return {"resources": used} if used else {}
 
 
 def skips_of(found: Iterable[Result], reasons: Reasons) -> dict[Skip, list[str]]:
@@ -1005,6 +1022,7 @@ def group_of(
     entry["tests"] = len(found)
     seconds = sum(invocation["seconds"] for _, _, invocation in found)
     invocation = {"started": min(mine), "seconds": seconds}
+    invocation |= resources_of(one for _, _, one in found)
     entry["invocations"] = [{**filing.who, **invocation, **filing.where}]
     filed = filing.directory / "blktests" / f"{group}.json"
     return filed, {**filing.subject, "test": group}, entry
