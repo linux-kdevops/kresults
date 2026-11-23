@@ -8,9 +8,10 @@ tip, once krecord series has written the series:
 
 The file is named by the hash of the .config, and names no build: what
 compiles is the .config's alone. --configuration and --configuration-file
-are taken as krecord run takes them, and change nothing. Print each object
-and each file not built, then the file written, and exit 0, or why there is
-none and exit 1.
+are taken as krecord run takes them, and change nothing. Print the file
+written, then on standard output object=PATH for each object, unbuilt=PATH
+for each file not built and objects=N, and exit 0, or why there is none and
+exit 1.
 """
 
 import argparse
@@ -91,9 +92,11 @@ def objects_of(args: argparse.Namespace) -> tuple[Path, Json]:
 def write_objects(args: argparse.Namespace) -> None:
     """Write what a build compiles of its series and print it, or raise why not."""
     file, objects = objects_of(args)
-    for kind, paths in (("object", "objects"), ("unbuilt", "unbuilt")):
-        sys.stderr.write("".join(f"{kind}: {path}\n" for path in objects[paths]))
     write(file, objects, "objects")
+    # A caller that reads no objects= line read no list: an empty one has it.
+    for kind, paths in (("object", "objects"), ("unbuilt", "unbuilt")):
+        sys.stdout.write("".join(f"{kind}={path}\n" for path in objects[paths]))
+    sys.stdout.write(f"objects={len(objects['objects'])}\n")
     touch(args.records)
 
 

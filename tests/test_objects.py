@@ -110,10 +110,12 @@ class ObjectsTest(unittest.TestCase):
             self.assertEqual(series.main(given) if named else 0, 0)
         with (
             contextlib.chdir(self.tree),
+            contextlib.redirect_stdout(io.StringIO()) as facts,
             contextlib.redirect_stderr(io.StringIO()) as said,
         ):
             given = [f"--records={self.records}", "--config=build/.config", *options]
             self.assertEqual(objects.main(given), status)
+        self.facts = facts.getvalue()
         return said.getvalue()
 
     def test_a_build_of_a_series(self) -> None:
@@ -124,9 +126,9 @@ class ObjectsTest(unittest.TestCase):
         place.write_text("{}\n")
         before = self.records.stat().st_mtime_ns
         said = self.write("--configuration=nvme+block")
-        wanted = "object: block/built.o\nobject: block/includer.o\n"
-        wanted += f"unbuilt: block/unbuilt.c\nobjects: {place}\n"
-        self.assertEqual(said, wanted)
+        self.assertEqual(said, f"objects: {place}\n")
+        wanted = "object=block/built.o\nobject=block/includer.o\n"
+        self.assertEqual(self.facts, wanted + "unbuilt=block/unbuilt.c\nobjects=2\n")
         self.assertEqual(list(validate.check(self.records)), [])
         wanted = {
             "schema": 2,
