@@ -128,11 +128,11 @@ from record import (
     write_base,
 )
 
-# A result file is named by its test's number alone: 001.full, 001.out.bad
-# and 001.dmesg lie beside it.
+# A result file is named by its test's number alone: 001.full, 001.out.bad,
+# 001.dmesg and 001.kmemleak lie beside it.
 RESULT = re.compile(r"[0-9]+")
 # The files a failed test leaves beside its result, in the output's order.
-FAILURES = ("out.bad", "dmesg")
+FAILURES = ("out.bad", "dmesg", "kmemleak")
 # The exit status check gives a test it stopped at its time limit.
 TIMED_OUT = 124
 FACTS = ("arch", "cpuinfo", "meminfo", "version")
@@ -596,9 +596,11 @@ def entry_of(
         exited = int(fields.get("exit_status") or 0)
         printed = printed_in([file.with_name(f"{file.name}.{end}") for end in FAILURES])
         entry["exit"] = exited or 1
-        entry["output"] = f"exited with status {exited}\n"
         if any(printed):
             entry["output"] = output_of(printed, top)
+        elif fields.get("reason") == "exit":
+            # The line check prints of such a test, and of no other.
+            entry["output"] = f"exited with status {exited}\n"
     seconds = round(float(fields.get("runtime", "0").removesuffix("s")))
     started = started_of(file, fields.get("date", ""))
     # check keeps the files of the scope it ran the test in beside its result.

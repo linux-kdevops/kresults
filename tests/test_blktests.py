@@ -281,6 +281,22 @@ class BlktestsTest(unittest.TestCase):
         self.assertEqual((entry["status"], entry["exit"]), ("fail", 3))
         self.assertEqual(entry["output"], "exited with status 3\n")
 
+    def test_a_fail_for_a_leak_has_what_kmemleak_found(self) -> None:
+        self.result("loop/nodev/loop/004", FAILED.replace("\toutput", "\tkmemleak"))
+        leak = "unreferenced object 0xffff888104a3c000 (size 64):\n"
+        self.result("loop/nodev/loop/004.kmemleak", leak)
+        self.file()
+        (entry,) = self.read("blktests/nodev/loop/004.json")["entries"]
+        self.assertEqual((entry["status"], entry["exit"]), ("fail", 1))
+        self.assertEqual(entry["output"], leak)
+
+    def test_a_fail_with_nothing_of_the_tool_has_no_output(self) -> None:
+        self.result("loop/nodev/loop/005", FAILED.replace("\toutput", "\tkmemleak"))
+        self.file()
+        (entry,) = self.read("blktests/nodev/loop/005.json")["entries"]
+        self.assertEqual((entry["status"], entry["exit"]), ("fail", 1))
+        self.assertNotIn("output", entry)
+
     def test_a_test_that_did_not_run_leaves_no_record(self) -> None:
         self.result("loop/nodev/loop/001", PASSED)
         self.result("loop/nodev/loop/004", NOT_RUN)
