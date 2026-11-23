@@ -154,6 +154,22 @@ INVOCATION = {
     "seconds": 1.682,
     "machine": {"arch": "x86_64", "cpu": "Example CPU", "cpus": 2, "memory": 2097152},
 }
+# What check ran as in a group's unit, and what the unit writes of itself
+# as it ends: the manager's account of each of its commands.
+LINE = "/usr/lib/blktests/check --config=/var/lib/blktests/config block"
+
+
+def done(status: int, started: int = 1794938572) -> str:
+    """Return what a unit that ran check once, for 4 s, wrote as GROUP.done."""
+    return (
+        f"ExecStart={{ path=/usr/lib/blktests/check ; argv[]={LINE} ;"
+        f" ignore_errors=no ; start_time=[@{started}] ;"
+        f" stop_time=[@{started + 4}] ; pid=7 ; code=exited ; status={status} }}\n"
+        "ExecStart={ path=sh ; argv[]=sh -c systemctl show ; ignore_errors=no ;"
+        " start_time=[@1] ; stop_time=[n/a] ; pid=8 ; code=(null) ; status=0/0 }\n"
+    )
+
+
 # One of a test that check gave no runtime: it did not run, or did not end.
 UNTIMED: Json = {key: value for key, value in INVOCATION.items() if key != "seconds"}
 
@@ -814,7 +830,11 @@ class BlktestsTest(unittest.TestCase):
         # check has not exited: the group's run is no record.
         self.file(f"--shape={SHAPE}")
         self.assertFalse((self.records / COMMIT / "blktests" / "block.json").exists())
+        # A unit that says nothing of how check ran leaves none either.
         self.result("block.done", "")
+        self.file(f"--shape={SHAPE}")
+        self.assertFalse((self.records / COMMIT / "blktests" / "block.json").exists())
+        self.result("block.done", done(1))
         said = self.file(f"--shape={SHAPE}")
         self.assertEqual(
             said,
@@ -825,15 +845,17 @@ class BlktestsTest(unittest.TestCase):
         self.assertEqual(record["subject"]["test"], "block")
         (entry,) = record["entries"]
         expected: Json = {"command": "check block", "shape": f"sha256:{SHAPE}"}
-        expected |= {"status": "fail", "exit": 1, "output": "nvme0n1/block/002\n"}
-        expected |= {"tests": 2, "env": {}}
+        # The verdict is check's own exit status, and no list of ours.
+        expected |= {"status": "fail", "exit": 1, "tests": 2, "env": {}}
         self.assertEqual({name: entry[name] for name in expected}, expected)
-        self.assertEqual(entry["invocations"], [INVOCATION | {"seconds": 3.364}])
+        self.assertNotIn("output", entry)
+        when = {"started": "2026-11-17T18:02:52Z", "seconds": 4, "line": LINE}
+        self.assertEqual(entry["invocations"], [UNTIMED | when])
         said = self.file(f"--shape={SHAPE}")
         self.assertEqual(said, "no record: 2 of 2 results are recorded already\n")
         # Without a shape, nothing says the run can stand for another.
         self.result("loop/nodev/loop/001", PASSED)
-        self.result("loop.done", "")
+        self.result("loop.done", done(0))
         self.file()
         self.assertFalse((self.records / COMMIT / "blktests" / "loop.json").exists())
         said = self.file("--shape=abc")
@@ -852,16 +874,6 @@ class BlktestsTest(unittest.TestCase):
         took = {"cpu": {"seconds": 2.5}, "memory": {"peak": 4096}}
         self.assertEqual(entry["invocations"][0]["resources"], took)
 
-    def test_a_group_took_what_its_tests_did(self) -> None:
-        self.group()
-        self.took("block/nvme0n1/block/001", 1000000, 100)
-        self.took("block/nvme0n1/block/002", 2000000, 300)
-        self.result("block.done", "")
-        self.file(f"--shape={SHAPE}")
-        (entry,) = self.read("blktests/block.json")["entries"]
-        took = {"cpu": {"seconds": 3}, "memory": {"peak": 300}}
-        self.assertEqual(entry["invocations"][0]["resources"], took)
-
     def test_a_group_resumed_after_a_crash_is_one_run(self) -> None:
         console = self.crashed()
         stdout, _ = self.filed(f"--console={console}", f"--shape={SHAPE}")
@@ -870,12 +882,12 @@ class BlktestsTest(unittest.TestCase):
         # The producer changed between the two parts, and named the run anew.
         self.result("block/nvme0n1/block/004", PASSED.replace("52", "59"))
         self.result("block.stdout", "block/004 => nvme0n1 (run fio) [passed]\n")
-        self.result("block.done", "")
+        self.result("block.done", done(1))
         argv = ["--producer=example-ci", "--producer-version=2.0", "--run=run-2"]
         argv += ["--config=build/.config", "--configuration=block-layer"]
         self.assertEqual(self.run_on(f"--shape={SHAPE}", *argv)[:2], (0, ""))
         (entry,) = self.read("blktests/block.json")["entries"]
-        verdict: Json = {"status": "fail", "output": "nvme0n1/block/003\n", "tests": 4}
+        verdict: Json = {"status": "fail", "exit": 1, "tests": 4}
         self.assertEqual({name: entry[name] for name in verdict}, verdict)
         # A run on another machine is no part of it.
         self.result("machine/meminfo", "MemTotal:        4096 kB\n")
@@ -891,6 +903,7 @@ class BlktestsTest(unittest.TestCase):
                 for test in ("001", "002", "004")
             ),
         )
+        self.result("block.done", done(0, 1795024972))
         self.file(f"--shape={SHAPE}")
         entries = self.read("blktests/block.json")["entries"]
         self.assertEqual(
@@ -901,7 +914,7 @@ class BlktestsTest(unittest.TestCase):
     def test_find_a_run_of_a_group(self) -> None:
         self.assertEqual(self.find(), (0, "found=no\n", ""))
         self.group()
-        self.result("block.done", "")
+        self.result("block.done", done(1))
         self.file(f"--shape={SHAPE}", f"--qemu={self.qemu()}")
         status, stdout, stderr = self.find()
         group = self.records / COMMIT / "blktests" / "block.json"

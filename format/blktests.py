@@ -63,9 +63,10 @@ nodev_tr_tcp: a test may turn one way on one and the other way on another.
 A slower run or a new kind of warning prints none.
 
 --shape names the machine under test, by the SHA-256 of what makes it, in
-hexadecimal. With it, each group whose GROUP.done the results hold, which
-the machine writes once check exits, has its whole run filed as well
-(README.md, "Verdicts").
+hexadecimal. With it, each group whose GROUP.done the results hold has
+its whole run filed as well: the machine's unit writes there, once check
+exits, what `systemctl show --timestamp=unix --property=ExecStart` says
+of the unit itself (README.md, "Verdicts").
 
 --find prints whether the records hold a run of a group that a run on the
 tree's HEAD would repeat: found=yes, then record=, run=, started=,
@@ -613,20 +614,6 @@ def entry_of(
     return entry
 
 
-def resources_of(invocations: Iterable[Json]) -> Json:
-    """Return what a group's tests took as the group's: totals, and peaks."""
-    used: Json = {}
-    for invocation in invocations:
-        for group, members in invocation.get("resources", {}).items():
-            mine = used.setdefault(group, {})
-            for member, value in members.items():
-                if member.endswith("peak"):
-                    mine[member] = max(mine.get(member, 0), value)
-                else:
-                    mine[member] = round(mine.get(member, 0) + value, 3)
-    return {"resources": used} if used else {}
-
-
 def skips_of(found: Iterable[Result], reasons: Reasons) -> dict[Skip, list[str]]:
     """Return each result that did not run, with the reason check printed.
 
@@ -1000,15 +987,46 @@ def runs_in(filing: Filing, group: str, since: str) -> list[tuple[str, Json, Jso
     return found
 
 
-def group_of(
-    filing: Filing, group: str, results: Iterable[Result]
-) -> tuple[Path, Json, Json] | None:
-    """Return the record of a group's whole run, or None where it filed no test.
+# What the service manager shows of one command of a unit that ended: its
+# line, when it started and stopped in seconds since the epoch, and its
+# exit status.
+CHECKED = re.compile(
+    r"argv\[\]=(?P<line>\S*/check \S.*?) ; ignore_errors=\S+ ;"
+    r" start_time=\[@(?P<start>\d+)\] ; stop_time=\[@(?P<stop>\d+)\] ;"
+    r" pid=\d+ ; code=exited ; status=(?P<status>\d+) "
+)
 
-    The run started with the first test of the group whose result the
-    results hold: check removes a test's result as it runs it again. That
-    holds for a test filed before the run was resumed, whose line check
-    printed in an output since removed.
+
+def checks_of(done: Path) -> list[Json]:
+    """Return each run of check a group's unit made, as the manager showed it.
+
+    The unit writes what `systemctl show --property=ExecStart` says of
+    itself as its last command. One that wrote nothing, as an older one
+    did, says nothing of how check ran.
+    """
+    shown = done.read_text("utf-8", errors="replace")
+    return [
+        {
+            "line": found["line"],
+            "started": int(found["start"]),
+            "seconds": int(found["stop"]) - int(found["start"]),
+            "exit": int(found["status"]),
+        }
+        for found in CHECKED.finditer(shown)
+    ]
+
+
+def group_of(
+    filing: Filing, group: str, results: Iterable[Result], done: Path
+) -> list[tuple[Path, Json, Json]]:
+    """Return a record of each run of check a group's unit made, where it filed a test.
+
+    Each has check's own exit status, 1 where a test failed, the time the
+    service manager stamped its start and its stop, and its line. The run
+    counts the tests filed since the first test of the group whose result
+    the results hold: check removes a test's result as it runs it again.
+    That holds for a test filed before the run was resumed, whose line
+    check printed in an output since removed.
     """
     mine = [
         started_of(result.file, result.fields["date"])
@@ -1018,21 +1036,21 @@ def group_of(
     ]
     found = runs_in(filing, group, min(mine)) if mine else []
     if not found:
-        return None
-    failed = sorted(test for test, entry, _ in found if entry["status"] == "fail")
+        return []
     ran = filing.ran
-    entry: Json = {"tools": ran["tools"], "command": f"check {group}", "env": {}}
-    entry |= {"build": ran["build"], "config": ran["config"], "shape": ran["shape"]}
-    entry |= {"status": "fail" if failed else "pass", "exit": int(bool(failed))}
-    if failed:
-        entry["output"] = "".join(f"{test}\n" for test in failed)
-    entry["tests"] = len(found)
-    seconds = sum(invocation.get("seconds", 0) for _, _, invocation in found)
-    invocation = {"started": min(mine), "seconds": seconds}
-    invocation |= resources_of(one for _, _, one in found)
-    entry["invocations"] = [{**filing.who, **invocation, **filing.where}]
     filed = filing.directory / "blktests" / f"{group}.json"
-    return filed, {**filing.subject, "test": group}, entry
+    records: list[tuple[Path, Json, Json]] = []
+    for check in checks_of(done):
+        entry: Json = {"tools": ran["tools"], "command": f"check {group}", "env": {}}
+        entry |= {"build": ran["build"], "config": ran["config"]}
+        entry |= {"shape": ran["shape"], "exit": check["exit"]}
+        entry |= {"status": "fail" if check["exit"] else "pass", "tests": len(found)}
+        at = datetime.fromtimestamp(check["started"], UTC)
+        invocation = {"started": at.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        invocation |= {"seconds": check["seconds"], "line": check["line"]}
+        entry["invocations"] = [{**filing.who, **invocation, **filing.where}]
+        records.append((filed, {**filing.subject, "test": group}, entry))
+    return records
 
 
 def file_groups(
@@ -1047,11 +1065,14 @@ def file_groups(
         return 0
     ran = filing.ran | {"shape": shape_of(shape)}
     filing = dataclasses.replace(filing, ran=ran)
-    groups = [group_of(filing, group, found) for group in done_in(results)]
-    new = [group for group in groups if group and not recorded(*group)]
-    for filed, tested, entry in new:
-        write(filed, merged(filed, tested, entry))
-    return len(new)
+    new = 0
+    for group in done_in(results):
+        done = results / f"{group}{DONE}"
+        for filed, tested, entry in group_of(filing, group, found, done):
+            if not recorded(filed, tested, entry):
+                write(filed, merged(filed, tested, entry))
+                new += 1
+    return new
 
 
 def same_tool(tool: Json, want: Json) -> bool:
