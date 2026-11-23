@@ -94,6 +94,16 @@
           "reads": "build"
         },
         {
+          "command": "make includecheck",
+          "record": "make/includecheck.json",
+          "reads": "commit"
+        },
+        {
+          "command": "make versioncheck",
+          "record": "make/versioncheck.json",
+          "reads": "commit"
+        },
+        {
           "command": "make kconfig-sym-check",
           "record": "make/kconfig-sym-check.json",
           "reads": "commit"
@@ -141,6 +151,11 @@
         {
           "command": "scripts/get_maintainer.pl PATCH",
           "record": "get_maintainer.pl.json",
+          "reads": "commit"
+        },
+        {
+          "command": "scripts/get_maintainer.pl --self-test=sections,patterns",
+          "record": "get_maintainer.pl/self-test.json",
           "reads": "commit"
         },
         {
