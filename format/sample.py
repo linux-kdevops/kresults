@@ -16,6 +16,10 @@ source can be read. --qemu names the QEMU the machine ran on, a second
 tool. --env names a variable the command read, as this program's
 environment sets it.
 
+--line names a file with what the service manager of the machine showed
+of the unit that ran the command, as `systemctl show --property=ExecStart`
+prints it: the invocation keeps the line that ran from it.
+
 --metrics names a file of the numbers the run measured, one a line: its
 name, its value, its unit and higher or lower, the way it improves, with
 a tab between them. --job names the job file the command ran. Print each
@@ -45,6 +49,7 @@ from record import (
     filed_from,
     installed,
     keep_config,
+    line_of,
     machine_of,
     made_by,
     merged,
@@ -119,6 +124,8 @@ def file_sample(args: argparse.Namespace) -> None:
         entry["output"] = output_of(printed, top)
     metrics = metrics_in(args.metrics) if args.metrics else []
     invocation = {**who, "started": args.started, "seconds": args.seconds}
+    if args.line and args.line.is_file() and (line := line_of(args.line.read_text())):
+        invocation["line"] = line
     invocation |= {"metrics": metrics} if metrics else {}
     entry["invocations"] = [invocation | {"machine": machine_of(args.machine)}]
     filed = directory / args.output
@@ -148,6 +155,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--output-file", type=Path, action="append", default=[], metavar="FILE"
     )
+    parser.add_argument("--line", type=Path, metavar="FILE")
     parser.add_argument("--metrics", type=Path, metavar="FILE")
     parser.add_argument("--job", type=Path, metavar="FILE")
     args = parser.parse_args(argv)

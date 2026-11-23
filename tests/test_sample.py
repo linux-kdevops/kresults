@@ -112,6 +112,22 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(list(validate.check(self.records)), [])
         return json.loads((self.records / COMMIT / RECORD).read_text("utf-8"))
 
+    def test_the_line_the_machine_ran(self) -> None:
+        shown = self.home / "unit"
+        shown.write_text(
+            "ExecStart={ path=sh ; argv[]=sh -c fio --output-format=json a.fio ;"
+            " ignore_errors=no ; start_time=[n/a] ; pid=0 ; status=0/0 }\n"
+        )
+        self.file(f"--line={shown}")
+        (entry,) = self.read()["entries"]
+        line = "sh -c fio --output-format=json a.fio"
+        self.assertEqual(entry["invocations"][0]["line"], line)
+
+    def test_no_line_where_the_machine_kept_none(self) -> None:
+        self.file(f"--line={self.home / 'none'}")
+        (entry,) = self.read()["entries"]
+        self.assertNotIn("line", entry["invocations"][0])
+
     def metrics(self, text: str) -> str:
         """Return why a metrics file leaves no record, less the file's name."""
         (self.home / "metrics").write_text(text)
