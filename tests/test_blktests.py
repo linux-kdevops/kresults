@@ -1183,6 +1183,30 @@ class BlktestsTest(unittest.TestCase):
         self.assertEqual(said, "".join(f"{fact}\n" for fact in facts))
         # Filed again, the runs are recorded already, and turn nothing.
         self.assertEqual(self.filed()[0], "")
+        # The records still say what turned, a group at a time.
+        self.assertEqual(self.turned("loop"), (0, "".join(f"{f}\n" for f in facts[:2])))
+        self.assertEqual(self.turned("nvme"), (0, "".join(f"{f}\n" for f in facts[2:])))
+        self.assertEqual(self.turned("block"), (0, ""))
+        # Under another .config, no entry is the series'.
+        (self.tree / "other").write_text(CONFIG + "CONFIG_NVME_CORE=y\n")
+        self.assertEqual(self.turned("loop", "other"), (0, ""))
+
+    def turned(self, group: str, config: str = "build/.config") -> tuple[int, str]:
+        """Ask the records which tests of a group the tree's HEAD turned."""
+        argv = [f"--records={self.records}", f"--turned={group}", f"--config={config}"]
+        with (
+            contextlib.chdir(self.tree),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            status = blktests.main(argv)
+        return status, stdout.getvalue()
+
+    def test_a_base_turned_nothing(self) -> None:
+        self.result("loop/nodev/loop/001", PASSED)
+        self.result("loop.stdout", "loop/001 (a test) [passed]\n")
+        self.file()
+        self.assertEqual(self.turned("loop"), (1, ""))
 
     def test_results_without_the_version_of_blktests_leave_no_record(self) -> None:
         self.result("loop/nodev/loop/001", PASSED)

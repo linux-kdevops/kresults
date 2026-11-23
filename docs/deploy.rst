@@ -242,6 +242,18 @@ output. ``DEVICE`` is the directory of the test's record, as
 ``nodev_tr_tcp``: a test may turn one way on one device and the other way
 on another.
 
+``--turned GROUP`` prints those two facts again from the records, for
+each test of a group that a run on the tree's ``HEAD``, under a
+``.config`` of the same SHA-256, turned against the base's, and files
+nothing. It reads no results, so it also names a test that a filing
+before a crash turned:
+
+.. code-block:: console
+
+   $ krecord blktests --turned nvme --config build/.config
+   fixed=nvme/062 nodev_tr_tcp
+   introduced=nvme/045 nodev_tr_loop
+
 ``--shape HEX`` names the machine under test by the SHA-256 of what makes
 it. With it, each group whose ``GROUP.done`` the directory holds, which
 the machine writes once ``check`` exits, is filed as a run of its own,

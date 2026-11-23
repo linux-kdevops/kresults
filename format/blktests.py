@@ -21,6 +21,7 @@ check printed of its device, else /dev/ and that name, as /dev/sdb.
     krecord blktests --results DIR --config build/.config --configuration NAME ...
     krecord blktests --results DIR --list-skips
     krecord blktests --find GROUP --shape HEX --config FILE --blktests BUILD --qemu FILE
+    krecord blktests --turned GROUP --config FILE
 
 --qemu names the QEMU the machine under test ran on, a tool of each entry.
 Print each file written, and how many results leave no record with why.
@@ -76,6 +77,13 @@ the blktests build --blktests names, the same build and version of the
 QEMU --qemu names, on a machine of the same shape, and ran to the end. A
 tree with changes not committed has none. It exits 1 where it cannot
 search.
+
+--turned prints those two facts again from the records, for each test of
+a group that an entry of the series' commit at HEAD, under a .config of
+the same SHA-256, turned against the base's, and files nothing: what a
+filing printed is gone once it ends, and a run that a crash cut filed its
+tests in more than one. It exits 1 where HEAD is no commit of a series
+the records hold.
 
 --list-skips prints every skip of the results in the list's form, and
 files nothing. It exits 1 where it cannot read them.
@@ -1119,18 +1127,52 @@ def find_group(args: argparse.Namespace) -> None:
     sys.stdout.write("".join(f"{name}={value}\n" for name, value in facts.items()))
 
 
+def turned_in(args: argparse.Namespace) -> None:
+    """Print each test of --turned that the records say the series turned."""
+    need(args.config, "--turned takes --config")
+    config: Path = args.config
+    need(config.is_file(), f"{config} does not exist")
+    commit = whole("HEAD")
+    need(commit, "the working directory is no Git work tree")
+    _, name = placed(None, commit, args.project)
+    project = args.records / args.project
+    directory = commit_under(project, name)
+    base = base_under(project, directory)
+    need(base, f"{directory} holds no series.json that names a base")
+    if base is None:
+        return
+    digest = digest_of(config.read_bytes())
+    facts: set[str] = set()
+    for filed in (directory / "blktests").glob(f"*/{args.turned}/*.json"):
+        against = base / filed.relative_to(directory)
+        if not against.is_file():
+            continue
+        based = [timed_of(one) for one in json.loads(against.read_bytes())["entries"]]
+        for entry in json.loads(filed.read_bytes())["entries"]:
+            if entry.get("config") != digest:
+                continue
+            then = stand_in(timed_of(entry), based)
+            if then and (turn := turn_of(entry, then)):
+                test = f"{args.turned}/{filed.stem}"
+                facts.add(f"{turn}{test} {filed.parent.parent.name}\n")
+    sys.stdout.writelines(sorted(facts))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     words = sys.argv[1:] if argv is None else argv
     # A list files nothing, so it needs nothing that names a run, and a
     # search reads no results.
     finding = any(word.partition("=")[0] == "--find" for word in words)
-    filing = "--list-skips" not in words and not finding
+    turning = any(word.partition("=")[0] == "--turned" for word in words)
+    filing = "--list-skips" not in words and not finding and not turning
     parser = parser_of(__doc__, "blktests")
-    parser.add_argument("--results", type=Path, required=not finding, metavar="DIR")
+    asking = finding or turning
+    parser.add_argument("--results", type=Path, required=not asking, metavar="DIR")
     listing = parser.add_mutually_exclusive_group()
     listing.add_argument("--expected", type=Path, metavar="FILE")
     listing.add_argument("--list-skips", action="store_true")
     listing.add_argument("--find", metavar="GROUP")
+    listing.add_argument("--turned", metavar="GROUP")
     add_tree(parser)
     add_producer(parser, required=filing)
     # A test names the build of the kernel it ran on.
@@ -1144,4 +1186,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return exit_of(lambda: list_skips(args), "list", fails=True)
     if finding:
         return exit_of(lambda: find_group(args), "search", fails=True)
+    if turning:
+        return exit_of(lambda: turned_in(args), "search", fails=True)
     return exit_of(lambda: file_results(args), fails=False)
