@@ -223,7 +223,8 @@ public, a change raises the version (`format/CHANGES.md`).
   keeps none a regression. A list's lines copy the reason as `check`
   printed it, and `krecord blktests --list-skips` prints them from a run.
 - A blktests group's whole run is a record of its own, filed once
-  `check` exits, with the shape of the machine it ran on. A producer runs
+  `check` exits, with the shape of the machine it ran on. So is the run
+  of a version of pynfs, `pynfs/nfsVERSION.json`. A producer runs
   a series' base only where the records lack such a run, and it can tell
   that before it builds the base's kernel or boots its machine. The shape
   is a hash of the files that make the machine, which the producer has

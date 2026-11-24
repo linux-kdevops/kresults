@@ -292,13 +292,31 @@ shows of the unit that ran it:
        --producer-version v0.1
 
 A test's verdict is the word ``testserver.py`` printed of it between its
-two rows of stars: ``PASS`` is a pass, ``FAILURE`` a fail,
-``UNSUPPORTED`` a skip, and ``WARNING`` a pass that keeps the warning as
-its output. The JSON alone tells a failure from the rest. pynfs dates
-no test and exits for the whole run, so each record has the time its run
-started and the exit status of ``testserver.py``, as the manager
-stamped them, with the test's own seconds. A test that did not run
-leaves no record, nor does a version whose run did not end.
+two rows of stars: ``PASS`` is a pass, ``FAILURE`` a fail, ``WARNING`` a
+pass that keeps the warning as its output, and ``UNSUPPORTED`` and
+``OMIT`` a skip with what pynfs printed under it. ``OMIT`` is a test
+left out since one it depends on did not pass, which ``testserver.py``
+prints with ``--showomit``. The JSON alone tells a failure from the
+rest. pynfs dates no test and exits for the whole run, so each record
+has the time its run started and the exit status of ``testserver.py``,
+as the manager stamped them, with the test's own seconds. A test that
+was not asked for leaves no record, nor does a version whose run did
+not end.
+
+``--shape HEX`` files the whole run of a version as well, as
+``pynfs/nfs4.1.json``, with the flags ``testserver.py`` took, its exit
+status, how long it took and how many tests it filed. ``--find`` then
+says whether a run on the tree's ``HEAD`` would repeat one, as it does
+for a blktests group, and ``--turned`` names each test a series' commit
+turned against its base:
+
+.. code-block:: console
+
+   $ krecord pynfs --find nfs4.1 --shape HEX --config build/.config \
+       --pynfs pynfs-0.5-4-ge315fb8 --qemu ~/.local/bin/qemu-system-x86_64
+   found=no
+   $ krecord pynfs --turned nfs4.1 --config build/.config
+   introduced=EID4
 
 ``krecord find`` says whether the records hold a run of any command that
 a run on the tree's ``HEAD`` would repeat, and files nothing. Run it at

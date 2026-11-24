@@ -113,10 +113,10 @@ ADDED = {"shape": 2, "tests": 2}
 INVOKED = {"fingerprint": 2, "kmsg": 2}
 # How an invocation names its kernel log: by the SHA-256 of what it holds.
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
-# The fields of the run of a whole blktests group, blktests/GROUP.json, and
-# of no other record.
+# The fields of a suite's whole run, as blktests/GROUP.json and
+# pynfs/nfsVERSION.json, and of no other record.
 GROUP_FIELDS = frozenset({"shape", "tests"})
-BLKTESTS = "blktests"
+SUITES = frozenset({"blktests", "pynfs"})
 GROUP_DEPTH = 2
 # A .config kept under its commit, by the SHA-256 of what it holds.
 KEPT = re.compile(r"([0-9a-f]{64})\.config")
@@ -403,14 +403,14 @@ def check_entry(entry: Entry, *, built: bool | None) -> Iterator[str]:
 def check_added(place: Place, record: Record) -> Iterator[str]:
     """Yield what a record holds of the fields a version added after its own.
 
-    And of a group's fields, on a record that is no run of a blktests group.
+    And of a whole run's fields, on a record that is none of a suite's.
     """
-    group = len(place.below) == GROUP_DEPTH and place.below[0] == BLKTESTS
+    group = len(place.below) == GROUP_DEPTH and place.below[0] in SUITES
     for number, entry in enumerate(record["entries"], 1):
         fields = cast("dict[str, object]", entry)
         held = sorted(fields.keys() & GROUP_FIELDS)
         if held and not group:
-            yield f"entry {number} has {', '.join(held)}, of a blktests group alone"
+            yield f"entry {number} has {', '.join(held)}, of a suite's whole run alone"
         for name, version in ADDED.items():
             if record["schema"] < version and name in fields:
                 yield f"entry {number} has {name}, which version {version} added"

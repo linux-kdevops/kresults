@@ -135,11 +135,10 @@ TAG_TREES = {
 CITED = re.compile(r"(?<![\w/.-])(?:\.\.?/)?((?:[\w.+-]+/)*[\w+-][\w.+-]*\.\w+):(\d+)")
 # A commit's name that no tag gives whole: git describe's hash after -g.
 DESCRIBED = re.compile(r"-g([0-9a-f]{7,40})(?:-dirty)?$")
-# The record of a blktests group's whole run: blktests/GROUP.json.
-BLKTESTS = "blktests"
 # The suites whose records are tests a machine ran, not a checker's report:
-# a test's output may differ each run, as a process ID does.
-TESTS = frozenset({BLKTESTS})
+# a test's output may differ each run, as a process ID does. The record of
+# a whole run of one lies right under it: blktests/GROUP.json.
+TESTS = frozenset({"blktests", "pynfs"})
 GROUP_DEPTH = 2
 # The directory, under a commit's on the site, of the page of its entries
 # that name no build. A configuration's name starts with a letter or a
@@ -1601,8 +1600,9 @@ def load_came(records: Path, commit: Path) -> Came:
 def commit_files(commit: Path) -> list[Path]:
     """The records under a commit: no series.json, nor the files of its builds.
 
-    Nor the run of a whole blktests group: a producer reads it to reuse a
-    base, and its tests' own records show what it holds (designs/format.md).
+    Nor a suite's whole run, as that of a blktests group: a producer reads
+    it to reuse a base, and its tests' own records show what it holds
+    (designs/format.md).
     """
     kept = (CONFIGS, OBJECTS, KMSG)
     return [
@@ -1610,7 +1610,7 @@ def commit_files(commit: Path) -> list[Path]:
         for file in json_files(commit)
         if (parts := file.relative_to(commit).parts) != (SERIES_JSON,)
         and parts[0] not in kept
-        and not (len(parts) == GROUP_DEPTH and parts[0] == BLKTESTS)
+        and not (len(parts) == GROUP_DEPTH and parts[0] in TESTS)
     ]
 
 

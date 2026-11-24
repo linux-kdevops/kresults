@@ -453,7 +453,7 @@ class Validate(unittest.TestCase):
             built(TINY, entry("check block/003", **fields)),
         ) | {"schema": 2}
         self.assert_problem(
-            files, test, "entry 1 has shape, tests, of a blktests group alone"
+            files, test, "entry 1 has shape, tests, of a suite's whole run alone"
         )
 
     def test_a_run_names_the_kernel_log_its_commit_keeps(self) -> None:

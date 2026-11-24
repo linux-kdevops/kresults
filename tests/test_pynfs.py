@@ -16,6 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
 import pynfs
+import record
 import validate
 
 type Json = dict[str, Any]
@@ -39,6 +40,12 @@ MACHINE = {
     "version": f"{VERSION}\n",
 }
 STARS = "*" * 50
+# What pynfs prints of a test whose dependency did not pass, wrapped.
+OMITTED = (
+    "OMIT\n           Dependency DELEG3 st_delegation.testReadDeleg3 had status\n"
+    "           WARNING.\n"
+)
+SHAPE = "5c2e9a41d0b7" + "0" * 52
 # What testserver.py prints as it ends, after what its tests printed.
 STDOUT = (
     "open_file res:  COMPOUND4res(status=NFS4_OK)\n"
@@ -51,11 +58,14 @@ STDOUT = (
     "           Server does not support xattrs\n"
     "DELEG3   st_delegation.testReadDeleg3                             : WARNING\n"
     "           Could not get a read delegation\n"
+    "DELEG4   st_delegation.testCloseDeleg                             : OMIT\n"
+    "           Dependency DELEG3 st_delegation.testReadDeleg3 had status\n"
+    "           WARNING.\n"
     f"{STARS}\n"
     "Command line asked for 5 of 6 tests\n"
     "Of those: 0 Skipped, 1 Failed, 2 Warned, 2 Passed\n"
 )
-REPORT = {
+REPORT: Json = {
     "tests": 6,
     "failures": 1,
     "skipped": 1,
@@ -70,6 +80,8 @@ REPORT = {
         | {"time": "0.01"},
         {"code": "DELEG3", "name": "testReadDeleg3", "classname": "st_delegation"}
         | {"time": "1.0"},
+        {"code": "DELEG4", "name": "testCloseDeleg", "classname": "st_delegation"}
+        | {"time": "0", "skipped": 1},
         # Asked for, and the output does not name it.
         {"code": "LOST1", "name": "testLost", "classname": "st_lost", "time": "0"},
         # Not asked for.
@@ -130,9 +142,9 @@ class Pynfs(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
-    def file(self) -> str:
+    def file(self, *options: str) -> str:
         """File the results, and return what it printed to standard error."""
-        argv = [f"--results={self.results}", f"--records={self.records}"]
+        argv = [f"--results={self.results}", f"--records={self.records}", *options]
         argv += ["--producer=example-ci", "--producer-version=1.0", "--run=run-1"]
         argv += ["--config=build/.config", "--configuration=nfsd"]
         with (
@@ -149,16 +161,16 @@ class Pynfs(unittest.TestCase):
         file = self.records / COMMIT / "pynfs" / "nfs4.1" / f"{code}.json"
         return json.loads(file.read_text("utf-8"))
 
-    def run_of_four(self) -> None:
+    def run_of_five(self) -> None:
         self.result("4.1.json", json.dumps(REPORT))
         self.result("4.1.stdout", STDOUT)
         self.result("4.1.done", DONE)
 
     def test_each_test_the_output_names_is_a_record(self) -> None:
-        self.run_of_four()
+        self.run_of_five()
         said = self.file()
-        self.assertIn("no record: 1 of 6 tests did not run\n", said)
-        self.assertIn("no record: 1 of 6 tests have no outcome in the output\n", said)
+        self.assertIn("no record: 1 of 7 tests did not run\n", said)
+        self.assertIn("no record: 1 of 7 tests have no outcome in the output\n", said)
         wanted = {
             "EID1": ("pass", None, 0.25),
             "EID2": ("fail", "EXCHANGE_ID should return NFS4_OK\nTb\n", 0.5),
@@ -171,6 +183,11 @@ class Pynfs(unittest.TestCase):
                 "pass",
                 "WARNING\n           Could not get a read delegation\n",
                 1.0,
+            ),
+            "DELEG4": (
+                "skip",
+                OMITTED,
+                0.0,
             ),
         }
         for code, (status, output, seconds) in wanted.items():
@@ -193,10 +210,10 @@ class Pynfs(unittest.TestCase):
             self.assertFalse(file.exists())
 
     def test_a_run_filed_again_adds_nothing(self) -> None:
-        self.run_of_four()
+        self.run_of_five()
         self.file()
         said = self.file()
-        self.assertIn("no record: 4 of 6 tests are recorded already\n", said)
+        self.assertIn("no record: 5 of 7 tests are recorded already\n", said)
         (entry,) = self.read("EID1")["entries"]
         self.assertEqual(len(entry["invocations"]), 1)
 
@@ -205,6 +222,106 @@ class Pynfs(unittest.TestCase):
         self.result("4.1.stdout", STDOUT)
         self.assertEqual(self.file(), "")
         self.assertFalse(self.records.exists())
+
+    def ask(self, *options: str) -> tuple[int, str]:
+        """Search the records from the tree: the status, and what it printed."""
+        argv = [f"--records={self.records}", "--config=build/.config", *options]
+        with (
+            contextlib.chdir(self.tree),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            status = pynfs.main(argv)
+        return status, stdout.getvalue()
+
+    def qemu(self) -> Path:
+        """Return a QEMU of no package, as one built from its tree."""
+        fakes = self.root / "bin"
+        fakes.mkdir(exist_ok=True)
+        said = "QEMU emulator version 10.1.50 (v10.1.0-12-g0123456789ab)"
+        scripts = {"qemu-system-x86_64": f"echo '{said}'", "dpkg-query": "exit 1"}
+        for name, script in scripts.items():
+            (fakes / name).write_text(f"#!/bin/sh\n{script}\n")
+            (fakes / name).chmod(0o755)
+        release = self.root / "os-release"
+        release.write_text("ID=debian\n")
+        self.enterContext(mock.patch.object(record, "OS_RELEASE", release))
+        path = f"{fakes}{os.pathsep}{os.environ['PATH']}"
+        self.enterContext(mock.patch.dict(os.environ, {"PATH": path}))
+        return fakes / "qemu-system-x86_64"
+
+    def test_a_whole_run_is_a_record_a_base_is_found_by(self) -> None:
+        self.run_of_five()
+        qemu = self.qemu()
+        search = (f"--shape={SHAPE}", f"--pynfs={VERSION}", f"--qemu={qemu}")
+        self.assertEqual(self.ask("--find=nfs4.1", *search), (0, "found=no\n"))
+        # Without the machine's shape, no run says what it can stand for.
+        self.file(f"--qemu={qemu}")
+        run = self.records / COMMIT / "pynfs" / "nfs4.1.json"
+        self.assertFalse(run.exists())
+        self.file(f"--qemu={qemu}", f"--shape={SHAPE}")
+        self.assertEqual(list(validate.check(self.records)), [])
+        (entry,) = json.loads(run.read_text())["entries"]
+        self.assertEqual(entry["command"], "testserver.py all deleg xattr")
+        self.assertEqual(
+            (entry["status"], entry["exit"], entry["tests"]), ("pass", 0, 5)
+        )
+        (invocation,) = entry["invocations"]
+        self.assertEqual((invocation["seconds"], invocation["line"]), (602, LINE))
+        facts = (
+            f"found=yes\nrecord={run}\nrun=run-1\nstarted=2026-11-24T06:38:21Z\n"
+            "status=pass\ntests=5\n"
+        )
+        self.assertEqual(self.ask("--find=nfs4.1", *search), (0, facts))
+        other = (f"--shape={'0' * 64}", f"--pynfs={VERSION}", f"--qemu={qemu}")
+        self.assertEqual(self.ask("--find=nfs4.1", *other), (0, "found=no\n"))
+        self.assertEqual(self.ask("--find=nfs4.0", *search), (0, "found=no\n"))
+
+    def test_one_test_run_alone_adds_a_run_of_it(self) -> None:
+        self.run_of_five()
+        self.file(f"--shape={SHAPE}")
+        first: list[Json] = REPORT["testcase"][:1]
+        report = REPORT | {"testcase": first}
+        self.result("4.1-EID1.json", json.dumps(report))
+        self.result("4.1-EID1.stdout", "\n".join([*STDOUT.splitlines()[:3], STARS, ""]))
+        self.result("4.1-EID1.done", DONE.replace("1795502301", "1795509999"))
+        self.file(f"--shape={SHAPE}")
+        (entry,) = self.read("EID1")["entries"]
+        self.assertEqual(len(entry["invocations"]), 2)
+        # One test is no whole run.
+        run = self.records / COMMIT / "pynfs" / "nfs4.1.json"
+        (whole,) = json.loads(run.read_text())["entries"]
+        self.assertEqual(len(whole["invocations"]), 1)
+
+    def test_the_records_say_what_a_series_turned(self) -> None:
+        self.run_of_five()
+        self.file()
+        self.assertEqual(self.ask("--turned=nfs4.1")[0], 1)
+        git = ["git", "-C", str(self.tree)]
+        message = ["--message", "nfsd: a change"]
+        subprocess.run(  # noqa: S603
+            [*git, "commit", "--quiet", "--allow-empty", *message], check=True
+        )
+        describe = ["describe", "--tags", "--match", "v[0-9]*", "--abbrev=12"]
+        name = subprocess.run(  # noqa: S603
+            [*git, *describe], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        directory = self.records / "linux" / "2026" / "11" / "24" / name
+        directory.mkdir(parents=True)
+        series = {"commits": [{"subject": "nfsd: a change"}], "base_name": "v1.2"}
+        (directory / "series.json").write_text(json.dumps(series))
+        # On the series EID1 fails where the base passed, and EID2 passes.
+        mine = STDOUT.replace(": PASS", ": TURN").replace(": FAILURE", ": PASS")
+        mine = mine.replace(": TURN", ": FAILURE")
+        cases: list[Json] = [dict(case) for case in REPORT["testcase"]]
+        cases[0]["failure"] = cases[1].pop("failure")
+        self.result("4.1.json", json.dumps(REPORT | {"testcase": cases}))
+        self.result("4.1.stdout", mine)
+        self.result("4.1.done", DONE.replace("1795502301", "1795509999"))
+        self.file()
+        self.assertEqual(
+            self.ask("--turned=nfs4.1"), (0, "fixed=EID2\nintroduced=EID1\n")
+        )
 
 
 if __name__ == "__main__":
