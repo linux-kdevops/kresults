@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 import krecord
 
 NAMES = (
-    "run, series, objects, files, blktests, pynfs, lore, sample, message, "
-    "find, changed, commit"
+    "run, series, objects, files, blktests, pynfs, fstests, lore, sample, "
+    "message, find, changed, commit"
 )
 
 

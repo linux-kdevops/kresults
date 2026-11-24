@@ -113,10 +113,10 @@ ADDED = {"shape": 2, "tests": 2}
 INVOKED = {"fingerprint": 2, "kmsg": 2}
 # How an invocation names its kernel log: by the SHA-256 of what it holds.
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
-# The fields of a suite's whole run, as blktests/GROUP.json and
-# pynfs/nfsVERSION.json, and of no other record.
+# The fields of a suite's whole run, as blktests/GROUP.json,
+# fstests/SECTION.json and pynfs/nfsVERSION.json, and of no other record.
 GROUP_FIELDS = frozenset({"shape", "tests"})
-SUITES = frozenset({"blktests", "pynfs"})
+SUITES = frozenset({"blktests", "fstests", "pynfs"})
 GROUP_DEPTH = 2
 # A .config kept under its commit, by the SHA-256 of what it holds.
 KEPT = re.compile(r"([0-9a-f]{64})\.config")

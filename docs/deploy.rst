@@ -318,6 +318,27 @@ turned against its base:
    $ krecord pynfs --turned nfs4.1 --config build/.config
    introduced=EID4
 
+``krecord fstests`` files `fstests`_' reports the same way, one record
+for each test of a ``result.xml`` that ``check -R xunit`` wrote, as
+``fstests/SECTION/generic/001.json``. The directory holds ``machine/``,
+and for each run a directory of its name with a report a section,
+``auto/nfs_v42/result.xml``, and ``auto.done``, what the service manager
+shows of the unit that ran ``check``. A skip keeps its reason and a
+failure its message and the difference from the expected output. The
+report dates the run and no test, so a record has the time its run
+started. ``--shape``, ``--find`` with ``--group`` and ``--turned`` are
+pynfs', for a section:
+
+.. code-block:: console
+
+   $ krecord fstests --find nfs_v42 --group auto --shape HEX \
+       --config build/.config --fstests v2026.11.01-3-g0123456789ab \
+       --qemu ~/.local/bin/qemu-system-x86_64
+   found=no
+
+A run whose name ends in ``.requirements`` stopped each test after what
+it requires of the system, and leaves no record.
+
 ``krecord find`` says whether the records hold a run of any command that
 a run on the tree's ``HEAD`` would repeat, and files nothing. Run it at
 the top of the tree, with the record's path under the commit, the
@@ -595,6 +616,7 @@ lines need root:
    $ echo 'fs.inotify.max_user_instances=1024' |
        sudo tee /etc/sysctl.d/90-inotify.conf
 
+.. _fstests: https://git.kernel.org/pub/scm/fs/xfs/xfstests-dev.git/about/
 .. _pynfs: https://github.com/linux-nfs/pynfs
 .. _blktests: https://github.com/linux-blktests/blktests
 .. _fio: https://github.com/axboe/fio

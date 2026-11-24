@@ -26,6 +26,7 @@ SUBCOMMANDS = {
     "files": "files",
     "blktests": "blktests",
     "pynfs": "pynfs",
+    "fstests": "fstests",
     "lore": "lore",
     "sample": "sample",
     "message": "message",

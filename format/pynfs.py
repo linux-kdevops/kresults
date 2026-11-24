@@ -71,9 +71,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from blktests import base_under, same_tool, shape_of, turn_of
+from blktests import shape_of
 from record import (
-    DIRTY,
     Json,
     add_build,
     add_producer,
@@ -94,13 +93,11 @@ from record import (
     placed,
     qemu_of,
     recorded,
-    stand_in,
-    timed_of,
     touch,
-    whole,
     write,
     write_base,
 )
+from suite import say_found, say_turned
 
 DONE = ".done"
 # The word testserver.py prints of a test, and the verdict it is.
@@ -274,67 +271,19 @@ def file_results(args: argparse.Namespace) -> None:
 def find_run(args: argparse.Namespace) -> None:
     """Print found=yes and the run of --find that is the same, or found=no."""
     need(args.config and args.pynfs and args.qemu and args.shape, FIND_TAKES)
-    config: Path = args.config
-    need(config.is_file(), f"{config} does not exist")
-    commit = whole("HEAD")
-    need(commit, "the working directory is no Git work tree")
-    subject, name = placed(None, commit, args.project)
-    record = commit_under(args.records / args.project, name) / "pynfs"
-    record /= f"{args.find}.json"
     tools = [{"name": "pynfs", "version": "", "build": args.pynfs}, qemu_of(args.qemu)]
-    want = {"config": digest_of(config.read_bytes()), "shape": shape_of(args.shape)}
-    entries: list[Json] = []
-    # A tree with changes not committed is another tree on each run.
-    if record.is_file() and not name.endswith(DIRTY):
-        filed: Json = json.loads(record.read_bytes())
-        if filed["subject"] == {**subject, "test": args.find}:
-            entries = filed["entries"]
-    found = [
-        (invocation, entry)
-        for entry in entries
-        if {name: entry.get(name) for name in want} == want
-        and len(entry["tools"]) == len(tools)
-        and all(map(same_tool, entry["tools"], tools))
-        for invocation in entry["invocations"]
-    ]
-    if not found:
-        sys.stdout.write("found=no\n")
-        return
-    invocation, entry = max(found, key=lambda one: one[0]["started"])
-    facts = {"found": "yes", "record": record, "run": invocation["run"]}
-    facts |= {"started": invocation["started"], "status": entry["status"]}
-    facts |= {"tests": entry["tests"]}
-    sys.stdout.write("".join(f"{name}={value}\n" for name, value in facts.items()))
+    say_found(args, f"pynfs/{args.find}.json", tools)
 
 
 def turned_in(args: argparse.Namespace) -> None:
     """Print each test of --turned that the records say the series turned."""
     need(args.config, "--turned takes --config")
-    config: Path = args.config
-    need(config.is_file(), f"{config} does not exist")
-    commit = whole("HEAD")
-    need(commit, "the working directory is no Git work tree")
-    _, name = placed(None, commit, args.project)
-    project = args.records / args.project
-    directory = commit_under(project, name)
-    base = base_under(project, directory)
-    need(base, f"{directory} holds no series.json that names a base")
-    if base is None:
-        return
-    digest = digest_of(config.read_bytes())
-    facts: set[str] = set()
-    for filed in (directory / "pynfs" / args.turned).glob("*.json"):
-        against = base / filed.relative_to(directory)
-        if not against.is_file():
-            continue
-        based = [timed_of(one) for one in json.loads(against.read_bytes())["entries"]]
-        for entry in json.loads(filed.read_bytes())["entries"]:
-            if entry.get("config") != digest:
-                continue
-            then = stand_in(timed_of(entry), based)
-            if then and (turn := turn_of(entry, then)):
-                facts.add(f"{turn}{filed.stem}\n")
-    sys.stdout.write("".join(sorted(facts)))
+    version: str = args.turned
+    say_turned(
+        args,
+        lambda directory: (directory / "pynfs" / version).glob("*.json"),
+        lambda filed: filed.stem,
+    )
 
 
 FIND_TAKES = "--find takes --config, --shape, --pynfs and --qemu"

@@ -138,7 +138,7 @@ DESCRIBED = re.compile(r"-g([0-9a-f]{7,40})(?:-dirty)?$")
 # The suites whose records are tests a machine ran, not a checker's report:
 # a test's output may differ each run, as a process ID does. The record of
 # a whole run of one lies right under it: blktests/GROUP.json.
-TESTS = frozenset({"blktests", "pynfs"})
+TESTS = frozenset({"blktests", "fstests", "pynfs"})
 GROUP_DEPTH = 2
 # The directory, under a commit's on the site, of the page of its entries
 # that name no build. A configuration's name starts with a letter or a

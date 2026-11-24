@@ -129,6 +129,11 @@
           "reads": "build"
         },
         {
+          "command": "check -s SECTION -g GROUP",
+          "record": "fstests/*.json",
+          "reads": "build"
+        },
+        {
           "command": "check TEST",
           "record": "blktests/*/**.json",
           "reads": "build"
