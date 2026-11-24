@@ -139,6 +139,11 @@
           "reads": "build"
         },
         {
+          "command": "testserver.py TEST",
+          "record": "pynfs/*/**.json",
+          "reads": "build"
+        },
+        {
           "command": "fio JOB",
           "record": "fio/*/**.json",
           "reads": "build"

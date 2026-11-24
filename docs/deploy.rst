@@ -278,6 +278,28 @@ all match, and its group ran to the end. Without one it prints
 ``found=no``. A single run reused says nothing of a test that passes and
 fails by turns: running the base again adds the runs that show it.
 
+``krecord pynfs`` files the results of `pynfs`_ runs, one record for
+each test. Run it in the tree of the kernel under test, with the
+directory the run copied its results to: ``machine/`` as above, and for
+each minor version it tested, as ``4.1``, the file ``testserver.py``
+wrote with ``--json``, what it printed, and what the service manager
+shows of the unit that ran it:
+
+.. code-block:: console
+
+   $ krecord pynfs --results results --config build/.config \
+       --configuration-file build/.config.name --producer kdevops-ng \
+       --producer-version v0.1
+
+A test's verdict is the word ``testserver.py`` printed of it between its
+two rows of stars: ``PASS`` is a pass, ``FAILURE`` a fail,
+``UNSUPPORTED`` a skip, and ``WARNING`` a pass that keeps the warning as
+its output. The JSON alone tells a failure from the rest. pynfs dates
+no test and exits for the whole run, so each record has the time its run
+started and the exit status of ``testserver.py``, as the manager
+stamped them, with the test's own seconds. A test that did not run
+leaves no record, nor does a version whose run did not end.
+
 ``krecord find`` says whether the records hold a run of any command that
 a run on the tree's ``HEAD`` would repeat, and files nothing. Run it at
 the top of the tree, with the record's path under the commit, the
@@ -555,6 +577,7 @@ lines need root:
    $ echo 'fs.inotify.max_user_instances=1024' |
        sudo tee /etc/sysctl.d/90-inotify.conf
 
+.. _pynfs: https://github.com/linux-nfs/pynfs
 .. _blktests: https://github.com/linux-blktests/blktests
 .. _fio: https://github.com/axboe/fio
 .. _Git: https://git-scm.com
