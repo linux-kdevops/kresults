@@ -679,6 +679,19 @@ class Badges(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(self.badges(skipped(expected=expected), None), [shown])
 
+    def test_a_check_that_did_not_run(self) -> None:
+        """A skip of a check reads as a test's, with its command's exit status."""
+        reason = "make[2]: *** No rule to make target 'headercheck'.  Stop.\n"
+        key = "headercheck/block/blk.h"
+        skip = render.parse_record(record("skip", reason, file="block/blk.h", exit=2))
+        found = render.compare_entry(skip, skip)
+        self.assertEqual(found.change, Change.SKIPS_ON_BOTH)
+        self.assertEqual(self.badges(skip, found), [("none", "skip")])
+        page = render.Page(tree({key: skip}), None, None, {})
+        shown = render.entry_html(page, key, anchor="r", base_ids={}, tools=False)
+        self.assertIn(", exit 2</p>", shown)
+        self.assertIn(f"<pre>{render.escape(reason.rstrip())}</pre>", shown)
+
     def test_exit_status_in_the_entry(self) -> None:
         self.assertIn(", exit 1</p>", render.invocation_html(parsed("fail")))
         bare = render.Record(render.Status.FAILED, exit=2, output="", command="make")

@@ -170,8 +170,8 @@ entry.
 - `pass`: the command exited 0, or the test passed.
 - `fail`: the code failed: the command exited non-zero, the test failed,
   or the machine under test crashed or hung during the test.
-- `skip`: the test did not run, with the reason as its output. A test
-  run only to check its requirements leaves no record.
+- `skip`: the test or the check did not run, with the reason as its
+  output. A test run only to check its requirements leaves no record.
 - `error`: the tool did not finish for a cause outside the code under
   test, such as the machine that ran the tool or the tool itself
   failing. A comparison counts it neither introduced nor fixed.
@@ -181,7 +181,10 @@ else 0: a suite reports a verdict for a test and no exit status, so the
 site shows a test's verdict alone. A `pass` has an exit status of 0. A `fail` may have one too, for
 a tool that exits 0 whatever it finds, where the producer reads the
 verdict from what the tool printed. A `skip` always has its reason as
-`output`. blktests writes no reason to a test's result, only to its
+`output`. A check that did not run is a `skip` whatever its exit status:
+its producer gives the line the tool prints where it did none of its
+work, as make's of a target the tree lacks, and that line alone is the
+output. blktests writes no reason to a test's result, only to its
 standard output: a test that it did not run is a `skip` when the run
 kept what `check` printed, and leaves no record otherwise. A group that
 it did not run is one `skip`, of the group: its command is `check

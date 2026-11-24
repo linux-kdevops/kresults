@@ -14,9 +14,9 @@ from.
     systemd-run --user --unit=NAME --wait -p StandardError=append:FILE \
         -p ExecStopPost='krecord --output-file FILE ...' make
 
---unless REGEX leaves no record of a run whose output holds a line the
-expression matches: the line a tool prints where it did none of its work
-and still exits 0.
+--skip REGEX files a run whose output holds a line the expression matches
+as a skip, with the first such line alone as its output: the line a tool
+prints where it did none of its work, whatever its exit status.
 
 Print each file written, or why the run leaves no record. Exit 0 either way:
 a failing ExecStopPost= would change the unit's result.
@@ -1050,9 +1050,6 @@ def file_run(args: argparse.Namespace) -> None:
     config: Path | None = args.config
     need(config is None or config.is_file(), f"{config} does not exist")
     need(environ.get("EXIT_CODE") == "exited", "the command was stopped")
-    for pattern in args.unless:
-        said = next((line for line in printed if re.search(pattern, line)), None)
-        need(said is None, f"the command did not do its work: {said}")
     configuration = configuration_of(args)
     checked = range_of(args)
     worked = file_of(args)
@@ -1074,7 +1071,13 @@ def file_run(args: argparse.Namespace) -> None:
         entry["config"] = digest_of(settings)
     status = int(environ.get("EXIT_STATUS", "0"))
     entry |= {"status": "fail" if status else "pass", "exit": status}
-    if any(printed):
+    # The line that says the tool did none of its work is a skip's reason.
+    reason = next(
+        (line for line in printed if any(re.search(p, line) for p in args.skip)), None
+    )
+    if reason is not None:
+        entry |= {"status": "skip", "output": output_of([reason], top)}
+    elif any(printed):
         entry["output"] = output_of(printed, top)
     entry["invocations"] = [invocation(who, started, top)]
     # Without a name given, commands.json names the record of the command.
@@ -1185,7 +1188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--output-file", type=Path, action="append", default=[], metavar="FILE"
     )
-    parser.add_argument("--unless", action="append", default=[], metavar="REGEX")
+    parser.add_argument("--skip", action="append", default=[], metavar="REGEX")
     args = parser.parse_args(argv)
     if args.config and not (args.configuration or args.configuration_file):
         parser.error("--config needs --configuration or --configuration-file")

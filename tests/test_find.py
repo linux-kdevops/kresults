@@ -141,9 +141,11 @@ class FindTest(unittest.TestCase):
         ):
             with self.subTest(options=options):
                 self.assertEqual(self.find(*options)[1], "found=no\n")
-        # A run that did not finish stands for none.
-        self.filed(self.entry | {"status": "error"})
-        self.assertEqual(self.find()[1], "found=no\n")
+        # A run that did not finish stands for none, nor one that did not run.
+        for status in ("error", "skip"):
+            with self.subTest(status=status):
+                self.filed(self.entry | {"status": status})
+                self.assertEqual(self.find()[1], "found=no\n")
 
     def test_a_tree_with_changes_has_none(self) -> None:
         self.filed(self.entry)
@@ -187,6 +189,9 @@ class FindTest(unittest.TestCase):
         entry: Json = self.entry | {"tools": tools, "env": {}}
         self.filed(entry | {"command": "make C=2 init/main.o"})
         self.assertEqual(self.as_run(*build)[1].partition("\n")[0], "found=yes")
+        # An option of the run that the search has no use for changes nothing.
+        skip = ("--skip=C=2 specified", "--skip=No rule to make target")
+        self.assertEqual(self.as_run(*build, *skip), self.as_run(*build))
         # A variable commands.json lists for make, set, is another run's.
         with mock.patch.dict(os.environ, {"LLVM": "1"}):
             self.assertEqual(self.as_run(*build)[1], "found=no\n")

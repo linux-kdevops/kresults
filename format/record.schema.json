@@ -188,7 +188,7 @@
           "minimum": 0
         },
         "status": {
-          "description": "pass: the code passed; fail: the code failed; skip: a test that did not run, its reason as output; error: the tool did not finish for a cause outside the code",
+          "description": "pass: the code passed; fail: the code failed; skip: a test or a check that did not run, its reason as output; error: the tool did not finish for a cause outside the code",
           "enum": [
             "pass",
             "fail",

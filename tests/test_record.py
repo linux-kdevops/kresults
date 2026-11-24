@@ -428,12 +428,27 @@ class RecordTest(unittest.TestCase):
         output += "In file included from ~/include/example.h:3:\n"
         self.assertEqual(entry["output"], output)
 
-    def test_a_line_that_says_the_work_was_not_done_leaves_no_record(self) -> None:
+    def test_a_line_that_says_the_work_was_not_done_is_a_skip(self) -> None:
         line = "Makefile:1292: C=2 specified, but sparse is not available"
-        said = self.make(printed(line), "--unless=: C=2 specified, but .* is not")
-        self.assert_no_record(said, f"the command did not do its work: {line}")
-        self.make(printed("init/main.c:1:1: warning: x"), "--unless=: C=2 specified")
-        self.assertEqual(len(self.entries()), 1)
+        rest = printed("init/main.c:1:1: warning: x")
+        said = self.make(rest, printed(line), "--skip=: C=2 specified, but .* is not")
+        self.assertIn(f"record: {self.records / MAKE}\n", said)
+        (entry,) = self.entries()
+        self.assertEqual((entry["status"], entry["exit"]), ("skip", 0))
+        self.assertEqual(entry["output"], f"{line}\n")
+        # A run with no such line is filed whole, as another entry.
+        self.make(rest, "--skip=: C=2 specified")
+        ran = self.entries()[1]
+        self.assertEqual((ran["status"], ran["output"]), ("pass", rest.decode()))
+
+    def test_a_skip_keeps_the_exit_status_of_its_command(self) -> None:
+        line = "make[2]: *** No rule to make target 'headercheck'.  Stop."
+        last = printed("make: *** [Makefile:248: __sub-make] Error 2")
+        skip = ("--skip=C=2 specified", r"--skip=\*\*\* No rule to make target")
+        self.make(printed(line), last, *skip, EXIT_STATUS="2")
+        (entry,) = self.entries()
+        self.assertEqual((entry["status"], entry["exit"]), ("skip", 2))
+        self.assertEqual(entry["output"], f"{line}\n")
 
     def test_a_path_in_the_git_directory_of_a_linked_worktree(self) -> None:
         # A worktree of a bare clone a tool keeps under the home: its git

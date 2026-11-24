@@ -8,7 +8,8 @@ Run in the tree, whose HEAD names the commit. --record is the record's path
 under the commit, as README.md names it. A run is the same when an entry
 there ran under a .config of the same SHA-256, with the tools --tool names
 and no other, each of the same build, and finished with a verdict: an
-error is no run to stand for another. --tool NAME takes the build of the
+error is no run to stand for another, and nor is a skip, which the tool
+asked again may run. --tool NAME takes the build of the
 NAME on PATH, as krecord run does, and NAME=BUILD the build given.
 --command and each --env, given, must match the entry's command and
 environment as well, every variable of it. A tree with changes not
@@ -26,7 +27,7 @@ A task that files its run with krecord run asks with the same options:
 tools are those on PATH and the build's compiler, and the environment the
 variables commands.json lists that are set. A record a range names lies
 under the range's last commit. Neither --record nor --env goes with
---output.
+--output. --skip is taken as there, and changes nothing of the search.
 
 Print found=yes, then record=, run=, started=, status= and exit= of the
 latest such run, or found=no. Exit 1, with why, where it cannot search.
@@ -84,7 +85,8 @@ def same(entry: Json, want: Json, builds: dict[str, str]) -> bool:
     """Return whether an entry ran what a run on the tree would."""
     tools = {one["name"]: one["build"] for one in entry["tools"]}
     named = {name: entry.get(name) for name in want}
-    return entry["status"] != "error" and tools == builds and named == want
+    ran = entry["status"] not in {"error", "skip"}
+    return ran and tools == builds and named == want
 
 
 def asked(args: argparse.Namespace, commit: str) -> tuple[Json, dict[str, str], Path]:
@@ -166,6 +168,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     checked.add_argument("--range", metavar="RANGE")
     checked.add_argument("--range-file", type=Path, metavar="FILE")
     parser.add_argument("--file", metavar="NAME")
+    # An option of the run that the search has no use for.
+    parser.add_argument("--skip", action="append", default=[], metavar="REGEX")
     add_tree(parser)
     args = parser.parse_args(argv)
     if args.output and args.env:
