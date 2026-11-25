@@ -2036,7 +2036,7 @@ class Parse(unittest.TestCase):
             (5, "not a JSON object"),
             ("status unknown", "not a JSON object"),
             (["status"], "not a JSON object"),
-            (record(schema=5), "schema is none of 1, 2, 3, 4"),
+            (record(schema=3), "schema is none of 1, 2"),
             (record(schema=True), "schema is not an integer"),
             (without(record(), "subject"), "no subject"),
             ({**record(), "subject": "s"}, "subject is not a JSON object"),
@@ -2180,7 +2180,7 @@ class Parse(unittest.TestCase):
             (without(series_json(), "trees"), "no trees"),
             (series_json(message_id="../../x"), "message_id is not a Message-ID"),
             (series_json(message_id="a@b/c"), "message_id is not a Message-ID"),
-            (series_json(schema=5), "schema is none of 1, 2, 3, 4"),
+            (series_json(schema=3), "schema is none of 1, 2"),
         ):
             with self.subTest(reason=reason):
                 with self.assertRaises(render.RecordError) as raised:
@@ -2233,7 +2233,7 @@ class CoverLetter(unittest.TestCase):
             ),
             ("patches", "2", "patches is not an integer"),
             ("subject", None, "subject is not a string"),
-            ("schema", 5, "schema is none of 1, 2, 3, 4"),
+            ("schema", 3, "schema is none of 1, 2"),
         ):
             with (
                 self.subTest(field=field),
@@ -5826,6 +5826,115 @@ class Metrics(unittest.TestCase):
         self.assertEqual((same.queue, render.queue_html(same)), ((), ""))
         self.assertNotIn("unlike", render.device_html(base, same))
         self.assertEqual(render.queue_html(None), "")
+
+    def test_every_entry_that_measured(self) -> None:
+        one, other = ("sha256:" + digit * 64 for digit in "12")
+        queue = DEVICE["queue"] | {"max_sectors_kb": "512", "max_segments": "129"}
+        wide = queue | {"max_sectors_kb": "2048", "max_segments": "256"}
+        first, second = (
+            DISK | {"device": DEVICE | {"queue": held, "nvme": {"mdts": mdts}}}
+            for held, mdts in ((queue, 7), (wide, 9))
+        )
+
+        def side(low: float) -> tuple[render.Record, render.Record]:
+            return (
+                on({"iops": low}, {"iops": low}, machine=first, shape=one),
+                on({"iops": low * 2}, machine=second, shape=other, second=30),
+            )
+
+        key = "fio/d/a"
+        mine, theirs = side(200), side(100)
+        base = dataclasses.replace(tree({key: theirs[1]}, "b"), runs={key: theirs})
+        series = dataclasses.replace(tree({key: mine[1]}), runs={key: mine})
+        found = render.compare(series, base)
+        page = render.tree_page(render.Page(series, SERIES, base, found), "")
+        # One record, as the page's counts have it, and an entry for each shape.
+        self.assertEqual(list(found), [key])
+        blocks = page.split("<details id=")[1:]
+        self.assertEqual(
+            [
+                re.sub(r"<[^>]+>", " ", block.partition("</summary>")[0])
+                for block in blocks
+            ],
+            [
+                f'"r-fio-d-a-{digit * 12}">  d/a   {digit * 12}   max_sectors_kb'
+                f" {sectors}   pass  {took} "
+                for digit, sectors, took in (
+                    ("1", "512", "2 runs, 2 s in all"),
+                    ("2", "2048", "1 s"),
+                )
+            ],
+        )
+        self.assertIn('<span id="r-fio-d-a"></span><details id="r-fio-d-a-1', page)
+        # Each is set against the base's entry of its shape, and links it.
+        for block, base_median, digit in zip(blocks, ("100", "200"), "12", strict=True):
+            self.assertIn(f">{base_median} ({base_median}..", block)
+            self.assertIn(f'index.html#r-fio-d-a-{digit * 12}">base page</a>', block)
+        self.assertIn(
+            "Queue unlike another entry's: max_sectors_kb 512, max_segments 129</p>",
+            re.sub(r"</?span[^>]*>", "", blocks[0]),
+        )
+        # The latest alone has the output, which the files beside the page are of.
+        self.assertEqual(["series output" in block for block in blocks], [False, True])
+        # An entry with no numbers that is not the latest is none of them.
+        bare = dataclasses.replace(
+            mine[0], invocations=(), first="2026-01-01T00:00:00Z"
+        )
+        again = dataclasses.replace(series, runs={key: (bare, *mine)})
+        self.assertEqual(render.measured_entries(again, key), mine)
+        self.assertEqual(render.measured_entries(tree({key: mine[0]}), key), ())
+
+    def test_attributes_that_tell_entries_apart(self) -> None:
+        def held(**queue: str) -> render.Record:
+            device = DEVICE | {"queue": {"scheduler": "none", **queue}}
+            return on({"iops": 1}, machine=DISK | {"device": device})
+
+        # b splits the entries as a does, and c another way.
+        entries = [
+            held(a="1", b="2", c="1"),
+            held(a="1", b="2", c="2"),
+            held(a="2", b="4"),
+        ]
+        self.assertEqual(
+            render.told_apart(entries),
+            [
+                ([("a", "1"), ("b", "2"), ("c", "1")], [("a", "1"), ("c", "1")]),
+                ([("a", "1"), ("b", "2"), ("c", "2")], [("a", "1"), ("c", "2")]),
+                ([("a", "2"), ("b", "4"), ("c", "none")], [("a", "2"), ("c", "none")]),
+            ],
+        )
+        self.assertEqual(render.told_apart([sampled({"iops": 1})] * 2), [([], [])] * 2)
+
+    def test_the_time_of_a_benchmarks_runs(self) -> None:
+        def head(entry: render.Record) -> str:
+            return re.sub(r"<[^>]+>", " ", render.entry_head("fio/d/a", entry, None))
+
+        found = entry(command="fio a.fio")
+        metric = {"name": "iops", "value": 1, "unit": "1/s", "better": "higher"}
+        found["invocations"] = [
+            invocation(metrics=[metric], seconds=30, started=f"2026-11-10T10:0{n}:00Z")
+            for n in range(3)
+        ]
+        runs = render.parse_entry(found)
+        # The head counts the runs and their time, and the line gives the latest's.
+        self.assertTrue(head(runs).endswith(" 3 runs, 90 s in all "))
+        self.assertIn(
+            ", the latest of 3, started 2026-11-10T10:02:00Z, 30 s on ",
+            render.invocation_html(runs),
+        )
+        # Both sides' medians follow where they lie apart.
+        del found["invocations"][0]["seconds"]
+        slow = render.parse_entry(found)
+        found["invocations"] = [invocation(metrics=[metric], seconds=90)]
+        comparison = render.compare_entry(slow, render.parse_entry(found))
+        said = re.sub(r"<[^>]+>", " ", render.entry_head("fio/d/a", slow, comparison))
+        self.assertTrue(said.endswith(" 3 runs, 60 s in all  30 s, base 90 s "))
+        # One run is its own time, and a test's runs are no samples.
+        self.assertTrue(head(render.parse_entry(found)).endswith(" pass  90 s "))
+        found["invocations"] = [invocation(seconds=90), invocation(seconds=90)]
+        test = render.parse_entry(found)
+        self.assertTrue(head(test).endswith(" pass  90 s "))
+        self.assertNotIn("latest of", render.invocation_html(test))
 
     def test_what_a_benchmark_took(self) -> None:
         found = entry(command="fio a.fio")

@@ -912,6 +912,17 @@ class Record:
         return tuple(run for run in self.invocations if run.metrics)
 
     @property
+    def repeated(self) -> bool:
+        """Whether it is a benchmark's samples: several runs, with numbers measured."""
+        return self.runs > 1 and bool(self.measured)
+
+    @property
+    def total(self) -> float | None:
+        """The seconds of all its runs that say theirs, or None where none does."""
+        took = [run.seconds for run in self.invocations if run.seconds is not None]
+        return sum(took) if took else None
+
+    @property
     def unexpected(self) -> bool:
         """Whether it is a skip the producer's list of expected skips lacks."""
         return self.status is Status.SKIPPED and self.expected is False
@@ -2535,13 +2546,13 @@ def compare_entry(
     if isinstance(then, Unreadable):
         return Comparison(Change.UNREADABLE_BASE)
     base = runs or (then,)
-    same = [run for run in base if run.ran == now.ran]
     ours = [run for run in mine or (now,) if alike(run, now)]
-    if not same:
+    same = ran_same(now, base)
+    if same is None:
         found = compare_records(now, then, ran_differently=True)
         return unsteady(found, pass_fail(ours), PassFail(), test=now.test is not None)
-    then = max(same, key=lambda run: (run.config == now.config, run.started))
-    theirs = [run for run in same if alike(run, then)]
+    then = same
+    theirs = [run for run in base if alike(run, then)]
     found = dataclasses.replace(
         compare_records(now, then),
         against=samples(then, now.host),
@@ -2555,6 +2566,14 @@ def compare_entry(
         timed(now), list(map(timed, mine or (now,))), list(map(timed, base))
     )
     return dataclasses.replace(found, took=took)
+
+
+def ran_same(now: Record, base: Iterable[Record]) -> Record | None:
+    """The base's entry that ran what now ran: of now's .config, else the latest."""
+    same = [run for run in base if run.ran == now.ran]
+    if not same:
+        return None
+    return max(same, key=lambda run: (run.config == now.config, run.started))
 
 
 def like(entry: Record, host: Host | None) -> list[Invocation]:
@@ -5497,13 +5516,6 @@ def prominent(page: Page, key: str) -> bool:
     return comparison.change in FAILURES
 
 
-def base_href(page: Page, key: str, root: str, ids: Mapping[str, str]) -> str | None:
-    """The base build page's anchor of the record of key, when it has one."""
-    if page.base is None or key not in page.base.records:
-        return None
-    return url(root, *page.base.parts, "index.html") + "#" + ids[key]
-
-
 def whole_output(record: Record) -> bool:
     """Whether a record's whole output goes into a text file beside its page."""
     return len(lines(record.output)) > CUT
@@ -5539,8 +5551,23 @@ def outputs_html(anchor: str, outputs: Sequence[tuple[str, str]], base: str) -> 
     return f'<div>{boxes}<p class="note toggles">{labels}{link}</p>{shown}</div>'
 
 
-def entry_head(key: str, entry: Entry | None, comparison: Comparison | None) -> str:
-    head = [mono(key.partition("/")[2] or key)]
+def runs_text(entry: Record) -> str:
+    """How many runs an entry has and their time together: "10 runs, 300 s in all"."""
+    said = plural(entry.runs, "run")
+    return said if entry.total is None else f"{said}, {lasting(entry.total)} in all"
+
+
+def entry_head(
+    key: str, entry: Entry | None, comparison: Comparison | None, apart: str = ""
+) -> str:
+    """An entry's line: its name, apart where its record shows several, and badges.
+
+    Its time is the latest run's, or both sides' medians where they lie
+    apart. An entry whose runs measured numbers is as many samples, so it
+    gives how many ran and their time together first, and no single run's
+    (designs/site.md).
+    """
+    head = [mono(key.partition("/")[2] or key), apart]
     # The record's badge shows where the comparison's leaves its verdict
     # unsaid; an UNSTABLE record has none of its own (designs/site.md).
     said = comparison is not None and comparison.says_verdict
@@ -5556,12 +5583,16 @@ def entry_head(key: str, entry: Entry | None, comparison: Comparison | None) -> 
     if isinstance(entry, Record):
         said = [f"on {entry.host.label}"] if entry.host else []
         kind, took = "muted", lasting(entry.seconds)
+        if entry.repeated:
+            head.append(f'<span class="muted">{runs_text(entry)}</span>')
+            took = ""
         if comparison is not None and (medians := comparison.medians):
             ours, theirs = map(figure, medians)
             kind, took = pace_of(medians), f"{ours} s, base {theirs} s"
             said.insert(0, f"{kind} than the base")
         title = f' title="{escape(", ".join(said))}"' if said else ""
-        head.append(f'<span class="{kind}"{title}>{took}</span>')
+        if took or not entry.repeated:
+            head.append(f'<span class="{kind}"{title}>{took}</span>')
     return "".join(head)
 
 
@@ -5601,14 +5632,19 @@ def command_html(record: Record) -> str:
 def invocation_html(record: Record) -> str:
     """A record's latest run: its name, lab, start, time and machine, and what it took.
 
-    Its exit status ends the line, and stands alone where no producer names
-    the run. Every figure of its resources follows, on a line of their own.
+    The time is that run's own, and the line says of how many runs it is
+    the latest where they are a benchmark's samples: entry_head() gives
+    their time together. Its exit status ends the line, and stands alone
+    where no producer names the run. Every figure of its resources follows,
+    on a line of their own.
     A machine with a device says whether it is virtual in device_html().
     """
     if record.producer is None:
         return f'<p class="note text-muted-sm">Exit {record.exit}</p>'
-    said = f"Run {mono(record.run)} at {mono(record.origin)}, started "
-    said += escape(record.started)
+    said = f"Run {mono(record.run)} at {mono(record.origin)}, "
+    if record.repeated:
+        said += f"the latest of {record.runs}, "
+    said += f"started {escape(record.started)}"
     if record.seconds is not None:
         said += f", {lasting(record.seconds)}"
     if record.host:
@@ -5938,48 +5974,212 @@ def kmsg_html(page: Page, key: str) -> str:
     )
 
 
-def entry_html(
-    page: Page, key: str, *, anchor: str, base_ids: Mapping[str, str], tools: bool
+def measured_entries(tree: Tree, key: str) -> tuple[Record, ...]:
+    """The entries of a record that a page shows each on its own, or none.
+
+    Those whose runs measured numbers, and the record's latest entry
+    whatever it measured, where they are more than one: the first run of
+    each that started first comes first. A benchmark's record has an entry
+    for each shape of machine its job ran on, and the latest alone left the
+    table of every other off the page (designs/site.md).
+    """
+    latest = tree.records.get(key)
+    found = [
+        entry for entry in tree.runs.get(key, ()) if entry.measured or entry is latest
+    ]
+    if len(found) < 2:  # noqa: PLR2004
+        return ()
+    return tuple(sorted(found, key=lambda entry: (entry.first, entry.started)))
+
+
+def short(shape: str | None) -> str:
+    """A shape as a page names it: the first 12 digits of its hash, or ""."""
+    return (shape or "").rpartition(":")[2][:12]
+
+
+type Unlike = Sequence[tuple[str, str]]
+
+
+def told_apart(entries: Sequence[Record]) -> list[tuple[Unlike, Unlike]]:
+    """Per entry: the queue attributes of its device that tell the entries apart.
+
+    Each attribute that not every entry's latest run gives the same, with
+    this entry's value, by name. Then those of them a head names: the
+    first of each way they split the entries, since attributes one setting
+    moves all say the same of which entry is which.
+    """
+    queues = [
+        dict(entry.host.device.queue) if entry.host and entry.host.device else {}
+        for entry in entries
+    ]
+    held = {
+        name: [queue.get(name) for queue in queues]
+        for name in sorted({name for queue in queues for name in queue})
+    }
+    differ = [name for name, values in held.items() if len(set(values)) > 1]
+    splits: dict[tuple[int, ...], str] = {}
+    for name in differ:
+        splits.setdefault(tuple(map(held[name].index, held[name])), name)
+    first = set(splits.values())
+    return [
+        (
+            [(name, queue.get(name, "none")) for name in differ],
+            [(name, queue.get(name, "none")) for name in differ if name in first],
+        )
+        for queue in queues
+    ]
+
+
+def apart_html(entry: Record, named: Unlike) -> str:
+    """What tells an entry from the others of its record, for its head.
+
+    The short hash of its shape, then the attributes told_apart() names.
+    """
+    said = [short(entry.shape)] if entry.shape else []
+    said += [f"{name} {value}" for name, value in named]
+    return f'<span class="muted">{" ".join(map(mono, said))}</span>' if said else ""
+
+
+def apart_note(unlike: Unlike) -> str:
+    """Every queue attribute an entry's device has unlike another entry's."""
+    if not unlike:
+        return ""
+    said = ", ".join(f"{mono(name)} {mono(value)}" for name, value in unlike)
+    return f'<p class="note text-muted-sm">Queue unlike another entry\'s: {said}</p>'
+
+
+def entries_html(
+    page: Page, key: str, *, anchor: str, base_ids: Mapping[str, str], shared: str
 ) -> str:
-    """An entry of a build's page; tools is whether it names its own."""
+    """A record's entries on a build's page: one, or measured_entries() each.
+
+    shared is the line of tools its section gives once, which an entry of
+    other tools does not go by. Each of several has an id of its own, the
+    record's and its shape's short hash, and the record's id stands before
+    the first.
+    """
+    several = measured_entries(page.tree, key)
+    if not several:
+        return entry_html(page, key, anchor=anchor, base_ids=base_ids, tools=not shared)
+    found = f'<span id="{escape(anchor)}"></span>'
+    for entry, told in zip(several, told_apart(several), strict=True):
+        found += entry_html(
+            page,
+            key,
+            anchor=entry_anchor(anchor, several, entry),
+            base_ids=base_ids,
+            tools=tools_html(entry) != shared,
+            one=entry,
+            apart=told,
+        )
+    return found
+
+
+def entry_anchor(anchor: str, several: Sequence[Record], entry: Record) -> str:
+    """The id of one of a record's several entries: by its shape, else its place."""
+    named = short(entry.shape) or str(several.index(entry) + 1)
+    return f"{anchor}-{named}"
+
+
+def own_comparison(page: Page, key: str, entry: Record) -> Comparison | None:
+    """How one of a record's several entries stands against the base's entry."""
+    if entry is page.tree.records.get(key):
+        return page.comparisons.get(key)
+    if page.series is None:
+        return None
+    base = page.base
+    return compare_entry(
+        entry,
+        base.records.get(key) if base else None,
+        runs=base.runs.get(key, ()) if base else (),
+        mine=page.tree.runs.get(key, ()),
+    )
+
+
+def base_href(
+    page: Page, key: str, root: str, ids: Mapping[str, str], one: Record | None = None
+) -> str | None:
+    """The base build page's anchor of the record of key, when it has one.
+
+    Of one of a record's several entries, the anchor of the base's entry
+    that ran the same, where its page shows that one on its own.
+    """
+    if page.base is None or key not in page.base.records:
+        return None
+    anchor = ids[key]
+    several = measured_entries(page.base, key)
+    if one and (same := ran_same(one, several)):
+        anchor = entry_anchor(anchor, several, same)
+    return url(root, *page.base.parts, "index.html") + "#" + anchor
+
+
+def outputs_of(
+    page: Page, key: str, comparison: Comparison | None, anchor: str, base: str | None
+) -> str:
+    """The output of a record's latest entry, beside its base's with their diff."""
+    entry = page.tree.records[key]
+    if not isinstance(entry, Record):
+        return ""
     root = "../" * len(page.tree.parts)
-    entry = page.tree.records.get(key)
-    comparison = page.comparisons.get(key)
+    whole = url("", *output_file(key))
+    cited = cites(page.tree, page.series)
+    if base is None or page.base is None:
+        return output_html(entry, whole, cited)
+    # With no diff to show, the series' output shows whole instead.
+    alone = comparison is not None and comparison.change is Change.UNREADABLE_BASE
+    base_cited = cites(page.base, page.series)
+    outputs = [("base", base_output_html(page.base, key, root, base_cited))]
+    if not alone:
+        outputs.insert(0, ("series", output_html(entry, whole, cited)))
+    body = outputs_html(anchor, outputs, base)
+    if alone:
+        body += output_html(entry, whole, cited)
+    elif comparison is not None:
+        body += diff_html(comparison.rows, comparison.context, cited, base_cited)
+    return body
+
+
+def entry_html(  # noqa: PLR0913
+    page: Page,
+    key: str,
+    *,
+    anchor: str,
+    base_ids: Mapping[str, str],
+    tools: bool,
+    one: Record | None = None,
+    apart: tuple[Unlike, Unlike] = ((), ()),
+) -> str:
+    """An entry of a build's page; tools is whether it names its own.
+
+    The record's latest entry, or one of its several, with what tells it
+    apart. The output, its diff and the kernel log are the latest entry's
+    alone, as the files beside the page are.
+    """
+    root = "../" * len(page.tree.parts)
+    latest = page.tree.records.get(key)
+    entry = one or latest
+    comparison = own_comparison(page, key, one) if one else page.comparisons.get(key)
     if isinstance(entry, Record):
         body = command_html(entry) + (tools_html(entry) if tools else "")
         body += invocation_html(entry) + device_html(entry, comparison)
-        body += queue_html(comparison)
+        body += apart_note(apart[0]) + queue_html(comparison)
         body += metrics_html(entry, comparison, series=page.series is not None)
-        whole = url("", *output_file(key))
-        base = base_href(page, key, root, base_ids)
-        cited = cites(page.tree, page.series)
-        if base is None or page.base is None:
-            body += output_html(entry, whole, cited)
-        else:
-            # With no diff to show, the series' output shows whole instead.
-            alone = (
-                comparison is not None and comparison.change is Change.UNREADABLE_BASE
-            )
-            base_cited = cites(page.base, page.series)
-            outputs = [("base", base_output_html(page.base, key, root, base_cited))]
-            if not alone:
-                outputs.insert(0, ("series", output_html(entry, whole, cited)))
-            body += outputs_html(anchor, outputs, base)
-            if alone:
-                body += output_html(entry, whole, cited)
-            elif comparison is not None:
-                body += diff_html(
-                    comparison.rows, comparison.context, cited, base_cited
-                )
-        body += kmsg_html(page, key)
+        base = base_href(page, key, root, base_ids, one)
+        if entry is latest:
+            body += outputs_of(page, key, comparison, anchor, base)
+            body += kmsg_html(page, key)
+        elif base:
+            link = f'<a href="{escape(base)}">base page</a>'
+            body += f'<p class="note toggles">{link}</p>'
     elif isinstance(entry, Unreadable):
         body = f'<p class="note">{mono(f"{entry.path}: {entry.reason}")}</p>'
     else:
         body = '<p class="note muted">The base has this record; the series has not.</p>'
-    opened = " open" if prominent(page, key) else ""
+    opened = " open" if prominent(page, key) and entry is latest else ""
+    told = apart_html(one, apart[1]) if one else ""
     return (
         f'<details id="{escape(anchor)}"{opened}>'
-        f"<summary>{entry_head(key, entry, comparison)}</summary>"
+        f"<summary>{entry_head(key, entry, comparison, told)}</summary>"
         f"{body}</details>"
     )
 
@@ -6002,7 +6202,7 @@ def tree_page(page: Page, footer: str) -> str:
         named = [key for key in keys if suite_of(key) == name]
         shared = shared_tools(map(tree.records.get, named))
         entries = "".join(
-            entry_html(page, key, anchor=ids[key], base_ids=base_ids, tools=not shared)
+            entries_html(page, key, anchor=ids[key], base_ids=base_ids, shared=shared)
             for key in named
         )
         sections += f"<section><h2>{escape(name)}</h2>{shared}<div>{entries}</div>"

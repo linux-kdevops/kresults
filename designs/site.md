@@ -364,6 +364,34 @@ About is Octicons', under MIT.
   of the record's latest run, on a line under it. They are no rows of
   the metrics' table: a figure of the cgroup has no better way, and a
   row there is judged.
+- A record with more than one entry whose runs measured numbers shows
+  each on its own, the first to start first: its run, its device and
+  its table, set against the base's entry that ran the same, shape
+  included. With the latest entry alone, a job run on machines of two
+  shapes showed one shape's table, and the other's was on no page. An
+  entry of other tools is shown as well, with its own line of tools,
+  and where the base has no entry that ran the same it says `ran
+  differently` and has no base samples, as a test does: a number
+  measured is not dropped because a later run used a newer fio. The
+  record is still one in the page's counts, and its id stands before
+  the first entry; each entry's id adds the short hash of its shape. A
+  head names that hash, the first 12 digits, and the device's `queue`
+  attributes the entries differ in with this entry's value, as
+  `atomic_write_boundary_bytes 32768`: of the attributes that split the
+  entries the same way, the first by name alone, since one setting of a
+  drive moved nine attributes together and nine in a head hide the
+  verdict. A line under the device gives them all. The output, its diff
+  and the kernel log stay with the latest entry: the text files beside
+  the page are that entry's.
+- The head of an entry whose runs measured numbers gives how many ran
+  and their time together, `10 runs, 300 s in all`, where they are more
+  than one, and the run's line says `the latest of 10` before that
+  run's own start and time. A test's head gives the latest run's time,
+  and counts its runs in the badge only where they decide the verdict;
+  a benchmark's runs are each a sample of its table, and `pass 30 s`
+  read as one run of 30 s where ten had run. The time is in seconds as
+  every other is. Both sides' medians still follow where they lie
+  apart.
 - A whole row is a link. Safari positions no table row, so the link's
   box is each cell and not the row.
 - The series table has a fixed layout with one set of column widths. A
