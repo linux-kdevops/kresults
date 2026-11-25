@@ -3312,40 +3312,97 @@ def version_key(project: str, cover: Cover) -> tuple[str, ...] | None:
     return (project, "subject", subject, address) if subject and address else None
 
 
+@dataclass(frozen=True, slots=True)
+class Member:
+    """A series row, as its versions are grouped and ordered."""
+
+    parts: tuple[str, ...]
+    project: str
+    cover: Cover | Unreadable | None
+    # The message that posted it; "" of a draft, which none did.
+    message_id: str = ""
+    # Of a draft: when the first run of any of its records started, in UTC
+    # as a record gives it, or "" without one.
+    began: str = ""
+
+
+def draft_title(member: Member, cover: Cover) -> str:
+    """What tells a draft from another of its revision: its commit and first run.
+
+    The cover commit's date does not, as an amended cover keeps it.
+    """
+    try:
+        when = datetime.strptime(member.began, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        ran = f", first run {stamp(when)}"
+    except ValueError:
+        ran = ""
+    return f"{cover.subject} (not posted: {member.parts[-1]}{ran})"
+
+
+def version_order(
+    one: tuple[Member, Cover],
+) -> tuple[int, bool, bool, str, tuple[str, ...]]:
+    """A key by revision, drafts first, then by time, one without a time last."""
+    member, cover = one
+    when = member.began
+    if member.message_id:
+        sent = posted(cover)
+        when = sent.astimezone(UTC).isoformat() if sent else ""
+    return cover.revision, bool(member.message_id), not when, when, member.parts
+
+
+def versions_of(group: Sequence[tuple[Member, Cover]]) -> tuple[Version, ...]:
+    """The versions of one series, in order, each with its label and title.
+
+    Two commits one message became are one posting, so neither is a resend
+    of the other, and the commit's name tells them apart.
+    """
+    trees = Counter((cover.revision, member.message_id) for member, cover in group)
+    drafts: Counter[int] = Counter()
+    sent: dict[int, list[str]] = {}
+    versions: list[Version] = []
+    for member, cover in sorted(group, key=version_order):
+        label = version_label(cover.revision, rfc=is_rfc(cover.subject))
+        title = f"{cover.subject} ({cover.date})"
+        several = trees[cover.revision, member.message_id] > 1
+        if not member.message_id:
+            drafts[cover.revision] += 1
+            label += f" draft {drafts[cover.revision]}" if several else " draft"
+            title = draft_title(member, cover)
+        else:
+            messages = sent.setdefault(cover.revision, [])
+            if member.message_id not in messages:
+                messages.append(member.message_id)
+            if member.message_id != messages[0]:
+                label += " resend"
+            if several:
+                title = f"{cover.subject} ({cover.date}: {member.parts[-1]})"
+        versions.append(Version(member.parts, label, title))
+    return tuple(versions)
+
+
 def version_groups(
-    members: Iterable[tuple[tuple[str, ...], str, Cover | Unreadable | None]],
+    members: Iterable[Member],
 ) -> dict[tuple[str, ...], tuple[Version, ...]]:
     """Each series of a group of two or more versions, with its group.
 
-    A group is ordered by version, then by date; a resend of a version is
-    marked as one.
+    A group is ordered by version. The drafts of a version come first, as
+    b4 raises the revision of a branch once it is sent, in the order they
+    first ran, and are numbered where it has several. Those posted follow
+    by date, each after the first marked as a resend.
     """
-    groups: dict[tuple[str, ...], list[tuple[tuple[str, ...], Cover]]] = {}
-    for parts, project, cover in members:
-        if isinstance(cover, Cover) and (key := version_key(project, cover)):
-            groups.setdefault(key, []).append((parts, cover))
+    groups: dict[tuple[str, ...], list[tuple[Member, Cover]]] = {}
+    for member in members:
+        cover = member.cover
+        if isinstance(cover, Cover) and (key := version_key(member.project, cover)):
+            groups.setdefault(key, []).append((member, cover))
     found: dict[tuple[str, ...], tuple[Version, ...]] = {}
     for group in groups.values():
         if len(group) < 2:  # noqa: PLR2004
             continue
-
-        def order(
-            member: tuple[tuple[str, ...], Cover],
-        ) -> tuple[int, tuple[bool, datetime], tuple[str, ...]]:
-            parts, cover = member
-            when = posted(cover)
-            return cover.revision, (when is None, when or EPOCH), parts
-
-        versions: list[Version] = []
-        last = 0
-        for parts, cover in sorted(group, key=order):
-            label = version_label(cover.revision, rfc=is_rfc(cover.subject))
-            if cover.revision == last:
-                label += " resend"
-            last = cover.revision
-            versions.append(Version(parts, label, f"{cover.subject} ({cover.date})"))
+        versions = versions_of(group)
         for version in versions:
-            found[version.parts] = tuple(versions)
+            found[version.parts] = versions
     return found
 
 
@@ -3707,10 +3764,33 @@ class Site:
         return self.prefixes.get(self.project, "") + name
 
     @property
-    def members(self) -> list[tuple[tuple[str, ...], str, Cover | Unreadable | None]]:
-        """Each series row with a cover letter: where, its project, its cover."""
-        found = [(o.parts, o.project, o.cover) for o in self.applied]
-        return found + [(i.parts, i.project, i.cover) for i in self.unapplied]
+    def members(self) -> list[Member]:
+        """Each series row, with what its versions strip needs of it.
+
+        One no commit came from lies under its Message-ID, so was posted.
+        """
+        found = [
+            Member(
+                overview.parts,
+                overview.project,
+                overview.cover,
+                message_id=series.message_id,
+                began=min(
+                    (
+                        when
+                        for page in overview.builds
+                        for when in began(page.tree).values()
+                    ),
+                    default="",
+                ),
+            )
+            for overview in self.overviews
+            if (series := overview.series)
+        ]
+        return found + [
+            Member(item.parts, item.project, item.cover, message_id=item.name)
+            for item in self.unapplied
+        ]
 
     @property
     def lists(self) -> tuple[str, ...]:

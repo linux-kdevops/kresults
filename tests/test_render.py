@@ -4060,6 +4060,86 @@ class Versions(unittest.TestCase):
         page = self.read("linux", "s3", "index.html")
         self.assertEqual(re.findall(badge, page), ["v1", "v2", "v2 resend", "v3"])
 
+    def draft(self, name: str, revision: int, started: str, subject: str = "") -> None:
+        """A commit of a b4 prep branch no message posted, first run at started."""
+        kept = {"subject": subject or "nvme: mam", "author": "A <a@x>"}
+        kept |= {"date": "2026-03-01T10:00:00Z", "change_id": "20260301-mam-0a1b"}
+        kept |= {"revision": revision, "text": ""}
+        tip = applied(self.records, "linux", "", name)
+        put_built(tip, "make/all.json", record(started=started))
+        put(tip / "series.json", series_json(commit(name), ref="b4/mam", cover=kept))
+
+    def sent(self, name: str, subject: str, date: str) -> None:
+        add_series(
+            self.records, name, letter(subject, date, change="20260301-mam-0a1b")
+        )
+
+    def pills(self, name: str) -> list[tuple[str, str]]:
+        """Each pill of a commit's page: its title and its label."""
+        badge = r'class="lineage-badge(?: current)?"[^>]*title="([^"]*)">([^<]+)<'
+        return re.findall(badge, self.read("linux", name, "index.html"))
+
+    def test_drafts(self) -> None:
+        # By name the three of revision 2 sort c, a, b; they first ran a, b, c.
+        self.draft("v1-1-gd", 1, "2026-11-01T08:00:00Z")
+        self.draft("v1-3-gc", 2, "2026-11-12T08:00:00Z")
+        self.draft("v1-2-ga", 2, "2026-11-10T08:00:00Z")
+        self.draft("v1-2-gb", 2, "2026-11-11T09:30:00Z")
+        self.render()
+        pills = self.pills("v1-2-gb")
+        self.assertEqual(
+            [label for _, label in pills],
+            ["v1 draft", "v2 draft 1", "v2 draft 2", "v2 draft 3"],
+        )
+        self.assertEqual(
+            [title for title, _ in pills],
+            [
+                "nvme: mam (not posted: v1-1-gd, first run 2026-11-01 08:00)",
+                "nvme: mam (not posted: v1-2-ga, first run 2026-11-10 08:00)",
+                "nvme: mam (not posted: v1-2-gb, first run 2026-11-11 09:30)",
+                "nvme: mam (not posted: v1-3-gc, first run 2026-11-12 08:00)",
+            ],
+        )
+        self.assertNotIn("resend", self.read("index.html"))
+
+    def test_resend_of_posted(self) -> None:
+        self.sent("s2", "[PATCH v2 0/2] nvme: mam", "Mon, 9 Mar 2026 10:00:00 +0000")
+        self.sent("s2b", "[PATCH v2 0/2] nvme: mam", "Tue, 10 Mar 2026 10:00:00 +0000")
+        self.render()
+        self.assertEqual([label for _, label in self.pills("s2")], ["v2", "v2 resend"])
+
+    def test_two_commits_of_one_message(self) -> None:
+        self.sent("s1", "[PATCH 0/2] nvme: mam", "Mon, 2 Mar 2026 10:00:00 +0000")
+        self.sent("s2", "[PATCH v2 0/2] nvme: mam", "Mon, 9 Mar 2026 10:00:00 +0000")
+        again = applied(self.records, "linux", "s2@x", "again")
+        put_built(again, "make/all.json", record())
+        put(again / "series.json", series_json(commit("again"), message_id="s2@x"))
+        self.render()
+        when = "Mon, 09 Mar 2026 10:00:00 +0000"
+        self.assertEqual(
+            self.pills("s2")[1:],
+            [
+                (f"[PATCH v2 0/2] nvme: mam ({when}: again)", "v2"),
+                (f"[PATCH v2 0/2] nvme: mam ({when}: s2)", "v2"),
+            ],
+        )
+
+    def test_drafts_and_posted(self) -> None:
+        self.sent("s1", "[PATCH RFC 0/2] nvme: mam", "Mon, 2 Mar 2026 10:00:00 +0000")
+        self.sent("s2", "[PATCH v2 0/2] nvme: mam", "Mon, 9 Mar 2026 10:00:00 +0000")
+        self.sent("s2b", "[PATCH v2 0/2] nvme: mam", "Tue, 10 Mar 2026 10:00:00 +0000")
+        self.draft("v1-2-ga", 2, "2026-11-10T08:00:00Z")
+        self.draft("v1-2-gb", 3, "2026-11-11T08:00:00Z", "[PATCH RFC] nvme: mam")
+        self.render()
+        pills = self.pills("v1-2-ga")
+        self.assertEqual(
+            [label for _, label in pills],
+            ["RFC", "v2 draft", "v2", "v2 resend", "RFC v3 draft"],
+        )
+        self.assertEqual(
+            pills[2][0], "[PATCH v2 0/2] nvme: mam (Mon, 09 Mar 2026 10:00:00 +0000)"
+        )
+
 
 class ListFilter(unittest.TestCase):
     def setUp(self) -> None:

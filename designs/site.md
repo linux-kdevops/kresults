@@ -192,6 +192,27 @@ About is Octicons', under MIT.
   yet sent. Without a letter there, the page shows what the series' own
   `series.json`, under its Message-ID, says of the message it was posted
   as, and its text. A date is shown in UTC, as both files keep it.
+- The versions of a series are those that share b4's change-id, or
+  without one the subject and the author, shown as pills in the order of
+  their revisions. A series with no Message-ID was not posted: it is a
+  draft of its revision, a state of a `b4 prep` branch that a producer
+  ran, and its pill says so, `v2 draft`. Only a series posted at the
+  revision of another message posted before it is a resend. Three states
+  of one branch, none sent, read as `v2`, `v2 resend`, `v2 resend`, and
+  two commits that one message became as `v6`, `v6 resend`. Those keep
+  one label, and their titles name the commits.
+- The drafts of a revision come before what was posted at it, since b4
+  raises a branch's revision once it sends it: a state at revision 2 is
+  work towards v2 and never a change made after it. Several are numbered,
+  `v2 draft 1`, in the order their first runs started, and a pill's title
+  names the commit and that time. The cover's date tells none apart: it
+  is the cover commit's, which every state of the branch keeps. A new
+  state runs last, so it takes the next number and the others keep
+  theirs.
+- A draft is an RFC only where its cover's subject has the prefix. b4
+  keeps a branch's prefixes in its tracking block and not in the
+  subject, and `series.json` holds none of them, so the draft of an RFC
+  reads as `v1 draft`.
 - A series' page keeps its address, `<project>/<message-id>/`, and a
   commit's `<project>/<describe>/`, whatever directories the records
   keep them in. The day, the release and the series a commit lies in
