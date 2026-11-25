@@ -151,7 +151,7 @@ class SeriesTest(unittest.TestCase):
         second = {"commit": self.second, "subject": "init: change a file"}
         second["link"] = "https://example.org/r/2"
         wanted = {
-            "schema": 3,
+            "schema": 4,
             "commit": self.second,
             "message_id": "",
             "ref": self.second,
@@ -266,10 +266,32 @@ class SeriesTest(unittest.TestCase):
             "change_id": "20260101-topic-0123456789ab",
             "revision": 2,
             "text": "First <line>.\n\nTo: l@example.org",
+            "prefixes": ["RFC"],
         }
         self.assertEqual(written["cover"], wanted)
         self.assertEqual([one["commit"] for one in written["commits"]], [patch])
         self.assertEqual((written["base"], written["commit"]), (self.base, patch))
+
+    def test_the_prefixes_of_a_cover_letter_of_b4(self) -> None:
+        # b4 sends what its tracking block keeps, then the subject's own.
+        for tracked, subject, prefixes in (
+            ({"prefixes": list[str]()}, "A topic", None),
+            ({}, "A topic", None),
+            ({"prefixes": ["RFC", "net-next"]}, "A topic", ["RFC", "net-next"]),
+            ({"prefixes": ["PATCH", "rfc", "v3", "0/2"]}, "A topic", ["rfc"]),
+            ({"prefixes": ["RFC"]}, "[rfc] [PATCH RESEND] A topic", ["RFC", "RESEND"]),
+            ({"prefixes": "RFC"}, "[RFC] A topic", ["RFC"]),
+            ({"prefixes": [1, "a b", "RFC"]}, "A topic", ["RFC"]),
+        ):
+            with self.subTest(tracked=tracked, subject=subject):
+                self.git("switch", "--quiet", "--force-create", "b4/topic", "v1.2")
+                block = json.dumps({"series": {"revision": 1} | tracked})
+                self.empty(f"{subject}\n\nText.\n\n{series.TRACKING}\n{block}\n")
+                patch = self.commit("init: change a file", {"kept.c": "int;\n"})
+                self.write("--range=v1.2..")
+                cover = self.read(f"v1.2-2-g{patch[:12]}")["cover"]
+                self.assertEqual(cover.get("prefixes"), prefixes)
+                shutil.rmtree(self.records / "linux")
 
     def test_a_cover_letter_alone_is_no_series(self) -> None:
         self.git("switch", "--quiet", "--create", "b4/topic", "v1.2")
@@ -506,6 +528,19 @@ class SeriesTest(unittest.TestCase):
         cover = self.posted("[RFC] [PATCH 0/2] A topic v2")["cover"]
         self.assertEqual((cover["subject"], cover["revision"]), ("A topic v2", 1))
 
+    def test_a_letter_of_an_mbox_keeps_its_prefixes(self) -> None:
+        for prefix, prefixes in (
+            ("[PATCH v3 0/2]", None),
+            ("[PATCH RFC v2 0/2]", ["RFC"]),
+            ("[RFC] [PATCH 0/2]", ["RFC"]),
+            ("[RFC PATCH net-next RESEND 0/2]", ["RFC", "net-next", "RESEND"]),
+            ("[PATCHv2 RFC 0/2]", ["RFC"]),
+        ):
+            with self.subTest(prefix=prefix):
+                cover = self.posted(f"{prefix} A topic")["cover"]
+                self.assertEqual(cover.get("prefixes"), prefixes)
+                self.assertEqual(cover["subject"], "A topic")
+
     def test_a_date_is_set_in_utc(self) -> None:
         dates = {
             "Mon, 31 Aug 2026 23:30:00 -0700": "2026-09-01T06:30:00Z",
@@ -596,7 +631,7 @@ class SeriesTest(unittest.TestCase):
         self.assertEqual(said, f"series: {filed / 'series.json'}\n")
         public = [{"remote": "public", "url": URL}]
         wanted = {
-            "schema": 3,
+            "schema": 4,
             "commit": self.base,
             "message_id": "",
             "ref": "",

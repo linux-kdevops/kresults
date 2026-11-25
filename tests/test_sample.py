@@ -229,6 +229,42 @@ class SampleTest(unittest.TestCase):
         self.assertEqual([tool["name"] for tool in entry["tools"]], ["fio", "qemu"])
         self.assertTrue(entry["invocations"][0]["machine"]["virtual"])
 
+    def test_what_the_run_took(self) -> None:
+        copied = self.home / "cgroup"
+        copied.mkdir()
+        files = {
+            "cpu.stat": "usage_usec 2500000\nuser_usec 500000\nsystem_usec 2000000\n",
+            "io.pressure": "some avg10=0.00 total=1500000\nfull avg10=0.00 total=9\n",
+            "memory.peak": "4096\n",
+            "io.stat": "259:0 rbytes=512 wbytes=8192 rios=1 wios=2\n",
+            "pids.peak": "9\n",
+        }
+        for name, text in files.items():
+            (copied / name).write_text(text)
+        options = (f"--metrics={self.home / 'metrics'}", f"--resources={copied}")
+        self.file(*options)
+        io_ = {"stalled_seconds": 1.5, "read_bytes": 512, "write_bytes": 8192}
+        took = {
+            "cpu": {"seconds": 2.5, "user_seconds": 0.5, "system_seconds": 2.0},
+            "memory": {"peak": 4096},
+            "io": io_ | {"read_operations": 1, "write_operations": 2},
+            "tasks": {"peak": 9},
+        }
+        (entry,) = self.read()["entries"]
+        self.assertEqual(entry["invocations"][0]["resources"], took)
+        # What a run took makes it no other entry, and a directory with none
+        # of the files, or that is not there, gives none.
+        (copied / "cpu.stat").write_text("usage_usec 9000000\n")
+        self.file(*options, started="2026-11-18T12:05:00Z")
+        for number, held in enumerate((self.home, self.home / "none"), 2):
+            self.file(f"--resources={held}", started=f"2026-11-18T12:{number}0:00Z")
+        (entry,) = self.read()["entries"]
+        runs = entry["invocations"]
+        self.assertEqual(runs[1]["resources"]["cpu"], {"seconds": 9.0})
+        self.assertEqual(
+            ["resources" in run for run in runs], [True, True, False, False]
+        )
+
     def device(self, held: object) -> str:
         """Return why a device's file leaves no record, less the file's name."""
         file = self.home / "device.json"

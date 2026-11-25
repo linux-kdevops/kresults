@@ -413,6 +413,7 @@ reads of its unit given by options. One run of `fio`_ on a guest:
        --qemu ~/.local/bin/qemu-system-x86_64 --shape HEX \
        --device results/device.json \
        --metrics results/atomic-merge.metrics --job atomic-merge.fio \
+       --resources results/atomic-merge.cgroup \
        --output-file results/atomic-merge.stderr \
        --config build/.config --configuration defconfig \
        --producer NAME --producer-version 1 --run 1042
@@ -439,6 +440,14 @@ value improves, with a tab between them. A count has an empty unit:
    iops	12000	1/s	higher
    write_merges	3		higher
    clat_p99	850000	ns	lower
+
+``--resources`` names a directory with a copy of the files of the cgroup
+the command's unit ran in, made on the machine under test as the unit
+ended: ``cpu.stat``, ``cpu.pressure``, ``memory.peak``,
+``memory.swap.peak``, ``memory.pressure``, ``memory.events``,
+``memory.stat``, ``io.pressure``, ``io.stat`` and ``pids.peak``. The
+invocation keeps what they count as its ``resources``, and a file the
+copy lacks leaves its figures out.
 
 ``--job`` names the job file the command ran, which the entry names by
 its hash. Each further run is one more invocation of the same entry, and

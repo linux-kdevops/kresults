@@ -113,8 +113,8 @@ COMPILERS = frozenset({"clang", "gcc"})
 REPORTED = frozenset({"status", "exit", "output", "invocations"})
 # The version of the format a file follows, which krecord writes, and those a
 # reader takes: each version adds to the one before (CHANGES.md).
-SCHEMA = 3
-VERSIONS = frozenset({1, 2, 3})
+SCHEMA = 4
+VERSIONS = frozenset({1, 2, 3, 4})
 # What ends the name of a file being written, which starts with a dot.
 TEMPORARY = ".tmp"
 # What git describe --dirty adds to the name of a tree with changes.

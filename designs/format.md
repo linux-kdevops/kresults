@@ -116,6 +116,19 @@ public, a change raises the version (`format/CHANGES.md`).
   holds the letter of a series not yet sent, and its page would say
   none was recorded. The commit is no patch, so `commits` leaves it
   out. One with b4's tracking line that changes a file stays a commit.
+- A cover keeps its series' prefixes other than `PATCH`, the revision
+  and the count, as `prefixes`. Its subject has none: `b4 prep` keeps a
+  branch's in the tracking block, as `--set-prefixes` writes them, and
+  the letter of a message is kept without its brackets, so a page could
+  not tell an RFC. Those of a cover commit are the tracking block's,
+  then the subject's own, since `b4 send` posts both
+  (`get_prep_branch_as_patches()`). `b4 shazam` and `git am` drop a
+  message's from every commit they make, so those of a series applied
+  from a list come from the subject of the thread's first message.
+  `X-B4-Tracking` holds the block too, but only of a series b4 sent.
+  `PATCH`, `v2` and `0/3` are left out: `revision` holds the second, and
+  the others say nothing of a series. The series' own `series.json`
+  keeps its subject whole, and gains nothing.
 - A series applied from a mailing list keeps its cover letter in
   `series.json` as well, read from the mail its producer fetched. A
   producer that applies the series itself records nothing under its
@@ -200,6 +213,14 @@ public, a change raises the version (`format/CHANGES.md`).
   samples, and nothing stores their spread: a figure kept beside them
   could disagree with them. The producer extracts the numbers, since a
   format that read fio's output would follow each tool's own.
+- A benchmark's `resources` are those of its unit on the machine under
+  test, which `krecord sample` reads from a copy of the unit's cgroup
+  files, as `krecord blktests` reads a test's. `krecord sample` runs
+  after the machine is gone, and on another: its own cgroup counts
+  nothing of the benchmark. A file the copy lacks leaves its figures
+  out, and a directory that is not there leaves them all out: a host
+  that delegates no io controller writes no `io.stat`, and the run is
+  filed all the same.
 - A benchmark's verdict is whether it ran to the end. A threshold on a
   number is a choice of whoever reads it, and differs by machine.
 - An entry names its job file by hash, as `job`, the way it names its

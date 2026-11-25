@@ -27,6 +27,7 @@ from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import getaddresses
 from pathlib import Path
+from typing import cast
 
 from record import (
     MESSAGE,
@@ -57,6 +58,10 @@ PREFIXES = re.compile(r"(?:\s*\[[^\]]*\])*")
 LETTER = re.compile(r"(?<![\w/])0+/\d+")
 COUNTER = re.compile(r"(?<![\w/])(\d+)/(\d+)")
 REVISION = re.compile(r"\bv(\d+)\b")
+# A word of a subject's prefixes, and the words a cover's prefixes leave out:
+# PATCH, the revision and the count.
+WORD = re.compile(r"[^\[\]\s,;]+")
+PLAIN = re.compile(r"PATCH(v\d+)?|v\d+|\d+/\d+", re.IGNORECASE)
 # Where a letter's text ends: the --- line above b4's trailers, or the signature.
 END = re.compile(r"^---\n(?:base-commit|change-id):|^-- +$", re.MULTILINE)
 CHANGE_ID = re.compile(r"^change-id: *(\S+)[ \t]*$", re.MULTILINE)
@@ -90,6 +95,18 @@ def changed(base: str, tip: str, *options: str) -> list[str]:
     return sorted(run("git", "diff", "--name-only", *options, base, tip).splitlines())
 
 
+def extra_of(words: Sequence[object]) -> Json:
+    """Return what a cover keeps of some prefixes' words, as its prefixes.
+
+    Each once, as first spelled, and none where nothing is left.
+    """
+    extra: dict[str, str] = {}
+    for word in words:
+        if isinstance(word, str) and WORD.fullmatch(word) and not PLAIN.fullmatch(word):
+            extra.setdefault(word.lower(), word)
+    return {"prefixes": list(extra.values())} if extra else {}
+
+
 def cover_of(commit: str) -> Json | None:
     """Return the cover letter b4 prep keeps in a commit, or None of another.
 
@@ -111,12 +128,17 @@ def cover_of(commit: str) -> Json | None:
     except (ValueError, KeyError, TypeError):
         tracked = {}
     revision = tracked.get("revision")
+    # b4 sends a branch with the prefixes it tracks, then those of the
+    # cover's own subject.
+    kept: object = tracked.get("prefixes")
+    words = cast("list[object]", kept)[:] if isinstance(kept, list) else []
+    words += WORD.findall(parts_of(rows[0])[0])
     when = datetime.fromtimestamp(int(at), UTC)
     cover: Json = {"subject": rows[0], "author": author}
     cover |= {"date": when.strftime(DATE)}
     cover |= {"change_id": str(tracked.get("change-id") or "")}
     cover |= {"revision": revision if type(revision) is int and revision > 0 else 1}
-    return cover | {"text": text.strip("\n")}
+    return cover | {"text": text.strip("\n")} | extra_of(words)
 
 
 def letter_of(message: EmailMessage) -> Json | None:
@@ -129,7 +151,7 @@ def letter_of(message: EmailMessage) -> Json | None:
     subject = given[prefixes.end() :].strip() if prefixes else ""
     if not (prefixes and subject and LETTER.search(prefixes[0])):
         return None
-    return told_by(message, subject, prefixes[0])
+    return told_by(message, subject, prefixes[0]) | extra_of(WORD.findall(prefixes[0]))
 
 
 def sent_of(message: EmailMessage) -> str:

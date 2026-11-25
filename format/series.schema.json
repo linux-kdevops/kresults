@@ -25,7 +25,8 @@
       "enum": [
         1,
         2,
-        3
+        3,
+        4
       ]
     },
     "commit": {
@@ -162,6 +163,16 @@
         "text": {
           "description": "The commit's message after its subject, up to b4's tracking block, without the lines that start with #; or the message's body up to the --- line above its base-commit: or change-id: line, else up to its signature. Without the blank lines at either end",
           "type": "string"
+        },
+        "prefixes": {
+          "description": "The prefixes of the series' subject other than PATCH, its revision and its count, as RFC: those b4's tracking block keeps and those of the cover commit's subject, or those of the message's subject. Absent where it has none",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\[\\]\\s,;]+$"
+          }
         }
       }
     },

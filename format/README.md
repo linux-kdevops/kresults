@@ -2,7 +2,7 @@
 
 # The records
 
-This is version 3 of the format of the records ([CHANGES.md]), which
+This is version 4 of the format of the records ([CHANGES.md]), which
 this repository keeps on its `records` branch. Any producer may write
 them: a CI system, or a developer's own scripts.
 [record.schema.json], [series.schema.json], [posted.schema.json] and
@@ -39,7 +39,7 @@ sparse, built two ways:
 
 ```json
 {
-  "schema": 3,
+  "schema": 4,
   "subject": {"project": "linux", "commit": "1da4e6e1d71d…",
               "file": "init/main.o"},
   "entries": [
@@ -332,9 +332,18 @@ out:
   controller is delegated to the user's service manager;
 - `tasks`: the `peak` number of processes and threads.
 
+`krecord` reads them as the command exits, from `cpu.stat`, the three
+`pressure` files, `memory.peak`, `memory.swap.peak`, `memory.events`,
+`memory.stat`, `pids.peak` and `io.stat`. Its own run is in the figures,
+some tens of milliseconds. They take no part in whether two runs are
+equal.
+
 A blktests test's are those of the scope `check` ran it in, whose files
 `check` keeps beside the test's result, and a group's are its tests'
-totals and the greatest of their peaks.
+totals and the greatest of their peaks. A benchmark's are those of the
+unit that ran it on the machine under test, from a copy of its cgroup's
+files, those named above, that the producer made as the unit ended and
+gives `krecord sample` as `--resources`.
 
 An invocation of a test whose kernel log the producer read, as blktests'
 from the console of the machine under test, carries `fingerprint`: the
@@ -380,12 +389,6 @@ more invocation of its entry and the entry holds the samples. Nothing
 else keeps how they spread: a reader computes what it shows from them,
 and sets samples against each other only where they are of like machines
 (above).
-
-`krecord` reads them as the command exits, from `cpu.stat`, the three
-`pressure` files, `memory.peak`, `memory.swap.peak`, `memory.events`,
-`memory.stat`, `pids.peak` and `io.stat`. Its own run is in the figures,
-some tens of milliseconds. They take no part in whether two runs are
-equal.
 
 Invocations are kept oldest first.
 
@@ -611,7 +614,12 @@ no message has one as well, with an empty `message_id`:
   posted as, when its subject counts it as patch 0, `[PATCH v2 0/5]`:
   the subject without its prefixes, the `From` and the `Date`, the
   `revision` of the prefix, and the body up to the `---` line above
-  b4's `base-commit:` and `change-id:` lines, or up to the signature;
+  b4's `base-commit:` and `change-id:` lines, or up to the signature.
+  It may hold `prefixes`, the prefixes the series is posted with other
+  than `PATCH`, its revision and its count, as `["RFC"]`, each once: of
+  a cover commit, those of the tracking block's `prefixes`, then those
+  in brackets before its subject, as `b4 send` joins them; of a
+  message, those of its subject. A letter with none has no `prefixes`;
 - `sources`, `docs` and `added`: the C files and headers the commits
   change, the directories of Documentation with an `index.rst` they
   change, and the files they add.

@@ -7,6 +7,17 @@ including a change of meaning that leaves the fields as they are, raises
 the version by one and adds its entry here: what was added, changed and
 removed, and what a reader of the version before must do.
 
+## 4
+
+Added: `prefixes` in a commit's `cover`, the prefixes its series is
+posted with other than `PATCH`, the revision and the count, as `RFC`. A
+cover's subject is kept without them, and b4 keeps those of a branch in
+its tracking block, so nothing in version 3 said that a series is an RFC.
+
+A file of version 3 has none, and is a file of version 4 as it stands: a
+reader of version 4 reads both. A reader of version 3 refuses a file of
+version 4.
+
 ## 3
 
 Added: `shape` on a benchmark's entry, which a run of a group of tests

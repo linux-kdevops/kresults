@@ -30,9 +30,15 @@ prints it: the invocation keeps the line that ran from it.
 
 --metrics names a file of the numbers the run measured, one a line: its
 name, its value, its unit and higher or lower, the way it improves, with
-a tab between them. --job names the job file the command ran. Print each
-file written, or why the run leaves no record. Exit 0 either way, as
-krecord run does.
+a tab between them. --job names the job file the command ran.
+
+--resources names a directory with a copy of the files of the cgroup the
+command's unit ran in, read once the unit ended: those RESOURCES of
+record.py names. The invocation keeps what they count as its resources,
+and a file that is not there leaves its figures out.
+
+Print each file written, or why the run leaves no record. Exit 0 either
+way, as krecord run does.
 """
 
 import argparse
@@ -70,6 +76,7 @@ from record import (
     printed_in,
     qemu_of,
     recorded,
+    resources_in,
     touch,
     write,
     write_base,
@@ -187,6 +194,7 @@ def file_sample(args: argparse.Namespace) -> None:
     invocation = {**who, "started": args.started, "seconds": args.seconds}
     if args.line and args.line.is_file() and (line := line_of(args.line.read_text())):
         invocation["line"] = line
+    invocation |= resources_in(args.resources) if args.resources else {}
     invocation |= {"metrics": metrics} if metrics else {}
     entry["invocations"] = [invocation | {"machine": machine}]
     filed = directory / args.output
@@ -221,5 +229,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--job", type=Path, metavar="FILE")
     parser.add_argument("--shape", metavar="HEX")
     parser.add_argument("--device", type=Path, metavar="FILE")
+    parser.add_argument("--resources", type=Path, metavar="DIR")
     args = parser.parse_args(argv)
     return exit_of(lambda: file_sample(args), fails=False)

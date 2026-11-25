@@ -83,6 +83,8 @@ class Record(TypedDict):
 
 
 class Series(TypedDict):
+    schema: int
+    cover: NotRequired[dict[str, object]]
     commit: str
     message_id: str
     base: str
@@ -115,6 +117,8 @@ INVOKED = {"fingerprint": 2, "kmsg": 2}
 MACHINE = {"virtual": 3, "device": 3}
 # The version that added a benchmark's shape.
 SAMPLED = 3
+# The version that added a cover letter's prefixes.
+PREFIXED = 4
 # How an invocation names its kernel log: by the SHA-256 of what it holds.
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 # The fields of a suite's whole run, as blktests/GROUP.json,
@@ -484,6 +488,8 @@ def check_record(place: Place, record: Record) -> Iterator[str]:
 
 def check_series(place: Place, series: Series) -> Iterator[str]:
     yield from check_commit(place, series["commit"])
+    if series["schema"] < PREFIXED and "prefixes" in series.get("cover", {}):
+        yield f"cover has prefixes, which version {PREFIXED} added"
     commits = series["commits"]
     last = commits[-1]["commit"] if commits else series["base"]
     if series["commit"] != last:

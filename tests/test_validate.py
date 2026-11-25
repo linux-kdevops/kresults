@@ -948,6 +948,23 @@ class Validate(unittest.TestCase):
         at(files, BASE_SERIES)["commit"] = TIP
         self.assert_problem(files, BASE_SERIES, "neither its last one nor")
 
+    def test_a_cover_with_prefixes(self) -> None:
+        cover = {"subject": "A topic", "author": "A <a@example.org>"}
+        cover |= {"date": "2026-01-02T03:04:05Z", "change_id": "", "revision": 1}
+        files = good()
+        at(files, SERIES)["cover"] = cover | {"text": "", "prefixes": ["RFC"]}
+        added = "cover has prefixes, which version 4 added"
+        for version in (1, 2, 3):
+            at(files, SERIES)["schema"] = version
+            self.assertEqual(problems(files), [(SERIES, added)])
+        at(files, SERIES)["schema"] = 4
+        self.assertEqual(problems(files), [])
+        # PATCH and the revision are no prefix of a cover's, and nor is none.
+        for prefixes in (["[RFC]"], ["RFC", "RFC"], ["RFC net"], list[str]()):
+            with self.subTest(prefixes=prefixes):
+                at(files, SERIES)["cover"]["prefixes"] = prefixes
+                self.assert_problem(files, SERIES, "cover/prefixes")
+
     def test_series_without_lists(self) -> None:
         files = good()
         del at(files, SERIES)["lists"]
@@ -1130,8 +1147,8 @@ class Validate(unittest.TestCase):
 
     def test_unknown_version(self) -> None:
         files = good()
-        at(files, SPARSE)["schema"] = 4
-        self.assert_problem(files, SPARSE, "schema 4 is not a version")
+        at(files, SPARSE)["schema"] = 5
+        self.assert_problem(files, SPARSE, "schema 5 is not a version")
 
     def test_no_version(self) -> None:
         files = good()
