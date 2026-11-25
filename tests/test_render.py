@@ -5550,7 +5550,7 @@ class Metrics(unittest.TestCase):
             [
                 ["-50.0% (-50.0% to -50.0%)", better],
                 # A base's median of 0 has no percent, and its row is judged.
-                ["n/a", worse],
+                ["+2592220 (+2592220 to +2592220)", worse],
                 ["+0.0% (+0.0% to +0.0%)", same],
             ],
         )
@@ -5570,6 +5570,7 @@ class Metrics(unittest.TestCase):
         comparison = render.compare_entry(series, base)
         table = render.metrics_html(series, comparison, series=True)
         self.assertIn("95% confidence interval", table)
+        self.assertIn("with no % as a difference in the metric's unit", table)
         self.assertTrue(
             table.endswith(
                 "A row says better or worse only where that interval excludes"
@@ -5593,12 +5594,26 @@ class Metrics(unittest.TestCase):
         )
         self.assertEqual(first, again)
 
-    def test_a_base_of_zero_has_no_percent(self) -> None:
+    def test_a_base_of_zero_has_the_difference(self) -> None:
         base = sampled(*({"iops": 0, "errors": 4},) * 3)
         series = sampled(*({"iops": 3, "errors": 0},) * 3)
         found = self.rows(series, base)
-        self.assertEqual(found[0][1:4], ["0 (0..0, 3)", "3 (3..3, 3)", "n/a"])
+        self.assertEqual(found[0][1:4], ["0 (0..0, 3)", "3 (3..3, 3)", "+3"])
         self.assertEqual(found[1][3], "-100.0%")
+        # The interval is of the same differences, in the metric's unit.
+        base = sampled(*({"write_merges": 0, "clat_mean": 0},) * 5)
+        merges = (2430036, 2469600, 2565612, 2440000, 2500000)
+        latency = (-1.5, -0.25, 0, 0.125, 2)
+        series = sampled(
+            *(
+                {"write_merges": count, "clat_mean": mean}
+                for count, mean in zip(merges, latency, strict=True)
+            )
+        )
+        found = self.rows(series, base)
+        self.assertEqual(found[0][3], "+2469600 (+2430036 to +2565612)")
+        self.assertEqual(found[1][3], "+0 (-1.5 to +2)")
+        self.assertIn("no difference", found[1][4])
 
     def test_change_figure(self) -> None:
         for base, own, text in (
@@ -5609,8 +5624,11 @@ class Metrics(unittest.TestCase):
             (3000, 2999, "+0.0%"),
             (1, 369, "+36800.0%"),
             (-2, -1, "+50.0%"),
-            (0, 5, "n/a"),
-            (0, 0, "n/a"),
+            (0, 5, "+5"),
+            (0, -5, "-5"),
+            (0, 0.25, "+0.25"),
+            (0, 1234567.5, "+1.23457e+06"),
+            (0, 0, "+0"),
         ):
             with self.subTest(base=base, own=own):
                 self.assertEqual(render.change_figure(base, own), text)
@@ -6324,12 +6342,12 @@ class RunTime(unittest.TestCase):
                     self.rows(key, *small),
                     [[name, "369 (368..370, 3)", "1 (1..1, 3)", "-99.7%", faster]],
                 )
-                # A base that took 0 s has no percent.
+                # A base that took 0 s has no percent, and has the difference.
                 mine = ran(took("pass", 6, 6, 7, **fields))
                 theirs = ran(took("pass", 0, 0, 0, **fields))
                 self.assertEqual(
                     self.rows(key, mine, theirs),
-                    [[name, "0 (0..0, 3)", "6 (6..7, 3)", "n/a", slower]],
+                    [[name, "0 (0..0, 3)", "6 (6..7, 3)", "+6", slower]],
                 )
                 comparison = self.compare(key, slow, fast)
                 now = render.representative(slow)

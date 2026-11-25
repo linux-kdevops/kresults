@@ -305,9 +305,8 @@ About is Octicons', under MIT.
   median, their range and their count, and how far the series' median
   lies from the base's, in percent of the base's with its sign and one
   decimal: `+8.9%`, `-50.0%`. A ratio, `0.500` or `1.50`, left the
-  reader to subtract. A base's median of 0 has no percent, and the cell
-  says `n/a` beside the two medians. After the percent comes the 95%
-  confidence interval of the shift between the two sides, as
+  reader to subtract. After the percent comes the 95% confidence
+  interval of the shift between the two sides, as
   `+8.9% (+6.1% to +11.4%)`. Its ends are two of the differences of each
   sample of the series from each of the base, sorted: as far in from
   either end as the Mann-Whitney statistic's distribution allows where
@@ -319,14 +318,20 @@ About is Octicons', under MIT.
   rounded down. The ends are differences and not ratios: a ratio has no
   value where a base's sample is 0, as a count of merges is. They are
   given in percent of the base's median, which takes that median as
-  known. No bootstrap draws the interval, since a page rendered twice is
-  the same bytes. A metric's row says `better` or `worse` only where the
+  known. A base's median of 0 has no percent, and the cell gives the
+  difference of the medians and the interval's ends as they are, in the
+  metric's unit and with the sign, as
+  `+2469600 (+2430036 to +2565612)`. The cell said `n/a` there, and hid
+  by how much a count that is 0 on every run of the base rose. The note
+  under the table says a cell without `%` is such a difference. No
+  bootstrap draws the interval, since a page rendered twice is the same
+  bytes. A metric's row says `better` or `worse` only where the
   interval excludes zero, and else `no difference`: ranges that do not
   overlap said nothing of how large a change is or how sure, and three
   samples a side that lie apart do so by chance one time in ten. A
   metric the same in every run of each side has an interval of no
   width, which is a change where the two differ. With a base's median
-  of 0 the row is judged and has no percent. With fewer than five
+  of 0 the row is judged as any other is. With fewer than five
   samples on either side the row says `too few samples` and has no
   interval: with four a side the only interval that sure spans every
   difference, which is the rule of the ranges again. Both are badges in

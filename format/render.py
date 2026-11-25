@@ -5766,7 +5766,8 @@ INTERVAL = (
     "Change: the series' median against the base's, then the 95% confidence"
     " interval of the shift between the two sides' runs, taken from the ranks"
     " of their differences (Hodges-Lehmann, Mann-Whitney) and given in percent"
-    " of the base's median. A row says better or worse only where that"
+    " of the base's median, or with no % as a difference in the metric's unit"
+    " where that median is 0. A row says better or worse only where that"
     f" interval excludes zero and each side has {JUDGED} runs or more."
 )
 
@@ -5862,15 +5863,19 @@ def pace(comparison: Comparison) -> str:
 def change_figure(base: float, own: float) -> str:
     """How far a series' median lies from its base's, in percent: -50.0%, +8.9%.
 
-    A base of 0 has none.
+    A base of 0 has no percent, and has the difference: +3.
     """
-    return percent(own - base, base)
+    return distance(own - base, base)
 
 
-def percent(gap: float, base: float) -> str:
-    """A distance from a base's median in percent of it, signed; n/a of a base of 0."""
+def distance(gap: float, base: float) -> str:
+    """A distance from a base's median, signed: in percent of it, or as it is.
+
+    A median of 0 has no percent, and a metric that is 0 on every run of the
+    base, as a count of merges is, still has a difference in its own unit.
+    """
     if not base:
-        return "n/a"
+        return f"{'+' if gap >= 0 else ''}{figure(gap)}"
     # Adding 0.0 makes a -0.0 a 0.0, which reads +0.0%.
     return f"{round(gap / abs(base) * 100, 1) + 0.0:+.1f}%"
 
@@ -5884,15 +5889,15 @@ def compared_row(
 ) -> list[str]:
     """A row of a series' metrics: each side, how far the medians lie, and mark.
 
-    Ends, shift()'s interval, follows in percent of the base's median as
-    the change is, where that is not 0.
+    Ends, shift()'s interval, follows as the change is given: in percent of
+    the base's median, or in the metric's unit where that is 0.
     """
     change = ""
     if base:
         middle = median(base)
         change = change_figure(middle, median(own))
-        if ends and middle:
-            change += f" ({percent(ends[0], middle)} to {percent(ends[1], middle)})"
+        if ends:
+            change += f" ({distance(ends[0], middle)} to {distance(ends[1], middle)})"
     return [escape(name), spread(base), spread(own), change, mark]
 
 
