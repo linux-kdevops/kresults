@@ -14,9 +14,7 @@
       "description": "The format version the file follows (format/CHANGES.md)",
       "enum": [
         1,
-        2,
-        3,
-        4
+        2
       ]
     },
     "subject": {

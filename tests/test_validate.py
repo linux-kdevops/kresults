@@ -470,21 +470,16 @@ class Validate(unittest.TestCase):
         }
         ran["invocations"][0]["machine"] |= {"virtual": True, "device": device}
         files = good()
-        files[sampled] = record({"commit": TIP}, ran) | {"schema": 3}
+        files[sampled] = record({"commit": TIP}, ran) | {"schema": 2}
         self.assertEqual(problems(files), [])
-        # Neither version before had any of them.
-        for version in (1, 2):
-            at(files, sampled)["schema"] = version
-            found = [problem for _, problem in problems(files)]
-            added = "which version 3 added"
-            wanted = [
-                f"entry 1 has a benchmark's shape, {added}",
-                f"entry 1 has virtual, {added}",
-                f"entry 1 has device, {added}",
-            ]
-            first = ["entry 1 has shape, which version 2 added"] * (version == 1)
-            self.assertEqual(found, first + wanted)
-        at(files, sampled)["schema"] = 3
+        # Version 1 had none of them.
+        at(files, sampled)["schema"] = 1
+        found = [problem for _, problem in problems(files)]
+        added = "which version 2 added"
+        fields = ("shape", "virtual", "device")
+        wanted = [f"entry 1 has {name}, {added}" for name in fields]
+        self.assertEqual(found, wanted)
+        at(files, sampled)["schema"] = 2
         # A benchmark's run is no group's.
         first_entry(files, sampled)["tests"] = 1
         self.assert_problem(
@@ -517,14 +512,14 @@ class Validate(unittest.TestCase):
         ):
             with self.subTest(held=held):
                 files = good()
-                at(files, TEST)["schema"] = 3
+                at(files, TEST)["schema"] = 2
                 first_entry(files, TEST)["invocations"][0]["machine"]["device"] = held
                 if problem is None:
                     self.assertEqual(problems(files), [])
                 else:
                     self.assert_problem(files, TEST, problem)
         files = good()
-        at(files, TEST)["schema"] = 3
+        at(files, TEST)["schema"] = 2
         first_entry(files, TEST)["invocations"][0]["machine"]["virtual"] = "yes"
         self.assert_problem(files, TEST, "is not of type 'boolean'")
 
@@ -953,11 +948,10 @@ class Validate(unittest.TestCase):
         cover |= {"date": "2026-01-02T03:04:05Z", "change_id": "", "revision": 1}
         files = good()
         at(files, SERIES)["cover"] = cover | {"text": "", "prefixes": ["RFC"]}
-        added = "cover has prefixes, which version 4 added"
-        for version in (1, 2, 3):
-            at(files, SERIES)["schema"] = version
-            self.assertEqual(problems(files), [(SERIES, added)])
-        at(files, SERIES)["schema"] = 4
+        added = "cover has prefixes, which version 2 added"
+        at(files, SERIES)["schema"] = 1
+        self.assertEqual(problems(files), [(SERIES, added)])
+        at(files, SERIES)["schema"] = 2
         self.assertEqual(problems(files), [])
         # PATCH and the revision are no prefix of a cover's, and nor is none.
         for prefixes in (["[RFC]"], ["RFC", "RFC"], ["RFC net"], list[str]()):
@@ -1147,8 +1141,8 @@ class Validate(unittest.TestCase):
 
     def test_unknown_version(self) -> None:
         files = good()
-        at(files, SPARSE)["schema"] = 5
-        self.assert_problem(files, SPARSE, "schema 5 is not a version")
+        at(files, SPARSE)["schema"] = 3
+        self.assert_problem(files, SPARSE, "schema 3 is not a version")
 
     def test_no_version(self) -> None:
         files = good()

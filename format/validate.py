@@ -114,11 +114,9 @@ HOME = re.compile(r"(?<![\w.~])(?:-\w+)?/(?:home|Users)/[^/\s]")
 ADDED = {"shape": 2, "tests": 2}
 INVOKED = {"fingerprint": 2, "kmsg": 2}
 # The same of an invocation's machine.
-MACHINE = {"virtual": 3, "device": 3}
-# The version that added a benchmark's shape.
-SAMPLED = 3
+MACHINE = {"virtual": 2, "device": 2}
 # The version that added a cover letter's prefixes.
-PREFIXED = 4
+PREFIXED = 2
 # How an invocation names its kernel log: by the SHA-256 of what it holds.
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 # The fields of a suite's whole run, as blktests/GROUP.json,
@@ -427,9 +425,6 @@ def check_added(place: Place, record: Record) -> Iterator[str]:
         for name, version in ADDED.items():
             if record["schema"] < version and name in fields:
                 yield f"entry {number} has {name}, which version {version} added"
-        if benchmark and record["schema"] < SAMPLED and "shape" in fields:
-            added = f"which version {SAMPLED} added"
-            yield f"entry {number} has a benchmark's shape, {added}"
         for name, version in INVOKED.items():
             invoked = any(name in one for one in entry["invocations"])
             if record["schema"] < version and invoked:

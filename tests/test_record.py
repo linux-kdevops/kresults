@@ -707,7 +707,7 @@ class RecordTest(unittest.TestCase):
         self.assertIn(f"record: {series / 'b4' / 'mbox.json'}\n", said)
         self.assertIn(f"series: {series / 'series.json'}\n", said)
         posted = {
-            "schema": 4,
+            "schema": 2,
             "message_id": "topic@example.org",
             "subject": "[PATCH v2 0/3] A topic",
             "author": "A Developer <dev@example.org>",

@@ -2,10 +2,12 @@
 
 # The format: decisions
 
-`format/README.md` is the format as it stands. No records of version 1
-are published yet, so a decision changes it in place, as the days and
-releases and the thread left out of the records did. Once a tree is
-public, a change raises the version (`format/CHANGES.md`).
+`format/README.md` is the format as it stands. A change to it raises the
+version (`format/CHANGES.md`) once a version is released. Until then a
+decision changes the newest version in place, as the days and releases
+and the thread left out of the records did: a version tells a reader of
+published records what to expect, and with none published it tells
+nobody anything.
 
 ## Decided
 

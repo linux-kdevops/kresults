@@ -46,7 +46,7 @@ SENT = "Tue, 17 Nov 2026 19:00:00 +0100"
 # The day in UTC the series were posted, which they lie under.
 DAY = ("linux", "2026", "11", "17")
 POSTED: Json = {
-    "schema": 4,
+    "schema": 2,
     "message_id": COVER,
     "subject": "[PATCH v3 0/2] nvme: a series",
     "author": "A Developer <dev@example.org>",
