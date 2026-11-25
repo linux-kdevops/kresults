@@ -35,7 +35,14 @@ import tempfile
 import textwrap
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Hashable,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from difflib import SequenceMatcher
@@ -309,6 +316,8 @@ td.num, th.num { text-align: right; }
    on a light card, where --status-inreview reads at 3.0:1. */
 .slower { color: var(--warn-text); } .faster { color: var(--status-reviewed); }
 .error { color: var(--status-error); }
+/* A queue attribute a series' kernel made otherwise than its base's. */
+tr.unlike td { color: var(--warn-text); font-weight: 600; }
 .suite { white-space: nowrap; margin-right: 8px; }
 .nowrap { white-space: nowrap; }
 dl { display: grid; grid-template-columns: 120px 1fr; gap: 4px 8px; margin: 0; }
@@ -653,16 +662,11 @@ class Device:
 
     @property
     def text(self) -> str:
-        """It on one line: "QEMU NVMe Ctrl, firmware 1, pcie, 1.0 GiB; queue a 1"."""
+        """What it reports of itself: "QEMU NVMe Ctrl, firmware 1, pcie, 1.0 GiB"."""
         said = [self.model]
         said += [f"firmware {self.firmware}"] if self.firmware else []
         said += [self.transport] if self.transport else []
-        groups = [", ".join([*said, bytes_text(self.size)])]
-        for group, held in (("queue", self.queue), ("nvme", self.nvme)):
-            if held:
-                pairs = ", ".join(f"{name} {value}" for name, value in held)
-                groups.append(f"{group} {pairs}")
-        return "; ".join(groups)
+        return ", ".join([*said, bytes_text(self.size)])
 
 
 @dataclass(frozen=True, slots=True)
@@ -1020,6 +1024,8 @@ class Cover:
     text: str = ""
     # How many patches the series was posted with; 0 of a commit's letter.
     patches: int = 0
+    # A commit's letter's prefixes other than PATCH and the version, as RFC.
+    prefixes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1571,6 +1577,7 @@ def cover_from(fields: Mapping[str, object]) -> Cover:
         revision=want(fields, "revision", int, "an integer"),
         text=want(fields, "text", str, "a string"),
         patches=want(fields, "patches", int, "an integer") if posted else 0,
+        prefixes=strings(fields, "prefixes") if "prefixes" in fields else (),
     )
 
 
@@ -2232,6 +2239,8 @@ class Comparison:
     # entries differ in: its name, the base's value and the series', None
     # where a side has none.
     queue: tuple[tuple[str, str | None, str | None], ...] = ()
+    # The device of the base's entry, as its latest run names it, or None.
+    device: Device | None = None
     # Of an UNSTABLE one: how the runs compare_entry() counts passed and
     # failed, the series', then the base's.
     sides: tuple[PassFail, PassFail] = (PassFail(), PassFail())
@@ -2539,6 +2548,7 @@ def compare_entry(
         against=samples(then, now.host),
         unlike=len(then.measured) - len(like(then, now.host)),
         queue=requeued(now.host, then.host),
+        device=then.host.device if then.host else None,
     )
     counted = now.test is not None
     found = unsteady(found, pass_fail(ours), pass_fail(theirs), test=counted)
@@ -3290,10 +3300,14 @@ class Marks:
     versions: tuple[Version, ...] = ()
 
 
-def is_rfc(subject: str) -> bool:
-    """Whether a subject's prefix marks an RFC."""
+def is_rfc(subject: str, prefixes: Sequence[str] = ()) -> bool:
+    """Whether a subject's prefix marks an RFC, or one of a cover's prefixes.
+
+    A commit's letter keeps its subject without the prefixes, and b4 keeps
+    those of a branch in its tracking block.
+    """
     prefix = PREFIX.match(subject)
-    return prefix is not None and RFC.search(prefix[0]) is not None
+    return any(RFC.search(one) for one in (*prefixes, prefix[0] if prefix else ""))
 
 
 def version_label(number: int, *, rfc: bool) -> str:
@@ -3362,7 +3376,7 @@ def versions_of(group: Sequence[tuple[Member, Cover]]) -> tuple[Version, ...]:
     sent: dict[int, list[str]] = {}
     versions: list[Version] = []
     for member, cover in sorted(group, key=version_order):
-        label = version_label(cover.revision, rfc=is_rfc(cover.subject))
+        label = version_label(cover.revision, rfc=is_rfc(cover.subject, cover.prefixes))
         title = f"{cover.subject} ({cover.date})"
         several = trees[cover.revision, member.message_id] > 1
         if not member.message_id:
@@ -5590,6 +5604,7 @@ def invocation_html(record: Record) -> str:
 
     Its exit status ends the line, and stands alone where no producer names
     the run. Every figure of its resources follows, on a line of their own.
+    A machine with a device says whether it is virtual in device_html().
     """
     if record.producer is None:
         return f'<p class="note text-muted-sm">Exit {record.exit}</p>'
@@ -5599,18 +5614,76 @@ def invocation_html(record: Record) -> str:
         said += f", {lasting(record.seconds)}"
     if record.host:
         said += f" on {escape(record.host.label)}"
-        if record.host.virtual is not None:
-            said += ", virtual" if record.host.virtual else ", not virtual"
+        if not record.host.device:
+            said += virtual_text(record.host)
     if record.test is None:
         said += f", exit {record.exit}"
     if record.crash:
         said += "<br>The test left no result. The console of the machine shows "
         said += f"{mono(record.crash)}, and the output is from that console."
-    if record.host and record.host.device:
-        said += f"<br>Device {escape(record.host.device.text)}"
     if record.resources:
         said += f"<br>{escape(resources_text(record.resources))}"
     return f'<p class="note text-muted-sm">{said}</p>'
+
+
+def virtual_text(host: Host) -> str:
+    """Whether a machine is a guest, as what ends a line, where its record says."""
+    if host.virtual is None:
+        return ""
+    return ", virtual" if host.virtual else ", not virtual"
+
+
+def pairs_table(
+    head: Sequence[str], rows: Iterable[Sequence[object]], unlike: Collection[str] = ()
+) -> str:
+    """A table of names and their values, a row whose name is in unlike marked."""
+    body = "".join(
+        f"<tr{' class="unlike"' if name in unlike else ''}><td>{mono(str(name))}</td>"
+        + "".join(
+            f"<td>{muted('none') if value is None else mono(str(value))}</td>"
+            for value in values
+        )
+        + "</tr>"
+        for name, *values in rows
+    )
+    return (
+        f'<div class="scroll"><table><thead><tr>{stats_cells("th", head, len(head))}'
+        f"</tr></thead><tbody>{body}</tbody></table></div>"
+    )
+
+
+def device_html(record: Record, comparison: Comparison | None) -> str:
+    """The device of a record's latest run: what it reports, then its tables, closed.
+
+    Its queue is set beside that of the base's device where the entry has
+    one, each attribute the two differ in marked, as queue_html() lists them.
+    """
+    if not (record.host and (device := record.host.device)):
+        return ""
+    said = f"Device {escape(device.text)}{virtual_text(record.host)}"
+    if not (device.queue or device.nvme):
+        return f'<p class="note text-muted-sm">{said}</p>'
+    tables = ""
+    if device.queue:
+        ours = dict(device.queue)
+        rows: list[Sequence[object]] = [*device.queue]
+        head, against = ["Attribute", "Value"], ""
+        if comparison and (base := comparison.device):
+            theirs = dict(base.queue)
+            names = dict.fromkeys([*ours, *theirs])
+            rows = [(name, theirs.get(name), ours.get(name)) for name in names]
+            head = ["Attribute", "Base", "Series"]
+            against = ", the series' beside its base's"
+        unlike = {name for name, *_ in comparison.queue} if comparison else ()
+        tables += f'<p class="note text-muted-sm">Its queue in sysfs{against}</p>'
+        tables += pairs_table(head, rows, unlike)
+    if device.nvme:
+        tables += '<p class="note text-muted-sm">Its NVMe Identify fields</p>'
+        tables += pairs_table(["Field", "Value"], device.nvme)
+    return (
+        f'<details class="device"><summary class="text-muted-sm">{said}</summary>'
+        f"{tables}</details>"
+    )
 
 
 def queue_html(comparison: Comparison | None) -> str:
@@ -5649,13 +5722,13 @@ def spread(values: Sequence[float]) -> str:
 def moved(base: Sequence[float], series: Sequence[float], *, higher: bool) -> str:
     """Whether a series' samples lie apart from its base's, and which way.
 
-    Nothing with fewer than ENOUGH samples a side: two ranges of one sample
+    Neither with fewer than ENOUGH samples a side: two ranges of one sample
     each are apart by chance (designs/site.md).
     """
     if min(len(base), len(series)) < ENOUGH:
-        return ""
+        return badge("none", "too few samples")
     if (up := above(base, series)) is None:
-        return muted("within noise")
+        return badge("none", "within noise")
     return badge("pass", "better") if up == higher else badge("fail", "worse")
 
 
@@ -5677,29 +5750,23 @@ def pace(comparison: Comparison) -> str:
     return badge(PACE[word], word)
 
 
-def ratio_figure(value: float) -> str:
-    """A ratio to three significant digits, every whole one kept: 0.00271, 369.
+def change_figure(base: float, own: float) -> str:
+    """How far a series' median lies from its base's, in percent: -50.0%, +8.9%.
 
-    Two decimal places would round 1 s against 369 s to 0.00.
+    A base of 0 has none.
     """
-    if not value:
-        return "0"
-    places = max(0, 2 - math.floor(math.log10(abs(value))))
-    return f"{value:.{places}f}"
+    if not base:
+        return "n/a"
+    # Adding 0.0 makes a -0.0 a 0.0, which reads +0.0%.
+    return f"{round((own - base) / abs(base) * 100, 1) + 0.0:+.1f}%"
 
 
 def compared_row(
     name: str, base: Sequence[float], own: Sequence[float], mark: str
 ) -> list[str]:
-    """A row of a series' metrics: each side, the ratio of medians, and mark."""
-    ratio = median(own) / median(base) if base and median(base) else None
-    return [
-        escape(name),
-        spread(base),
-        spread(own),
-        "" if ratio is None else ratio_figure(ratio),
-        mark,
-    ]
+    """A row of a series' metrics: each side, how far the medians lie, and mark."""
+    change = change_figure(median(base), median(own)) if base else ""
+    return [escape(name), spread(base), spread(own), change, mark]
 
 
 def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) -> str:
@@ -5730,7 +5797,7 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     if not rows:
         return ""
     sides = ["Base", "Series"] if series else ["Samples"]
-    head = ["Metric", *sides, "Series / base", ""] if series else ["Metric", *sides]
+    head = ["Metric", *sides, "Change", ""] if series else ["Metric", *sides]
     note = f"{' and '.join(sides)}: {SPREAD}."
     # Samples of two types of machine are not one spread (designs/site.md).
     unlike = len(entry.measured) - len(like(entry, entry.host))
@@ -5785,7 +5852,8 @@ def entry_html(
     comparison = page.comparisons.get(key)
     if isinstance(entry, Record):
         body = command_html(entry) + (tools_html(entry) if tools else "")
-        body += invocation_html(entry) + queue_html(comparison)
+        body += invocation_html(entry) + device_html(entry, comparison)
+        body += queue_html(comparison)
         body += metrics_html(entry, comparison, series=page.series is not None)
         whole = url("", *output_file(key))
         base = base_href(page, key, root, base_ids)

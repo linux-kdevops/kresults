@@ -16,7 +16,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from email import policy
 from email.parser import BytesParser
@@ -2034,7 +2034,7 @@ class Parse(unittest.TestCase):
             (5, "not a JSON object"),
             ("status unknown", "not a JSON object"),
             (["status"], "not a JSON object"),
-            (record(schema=4), "schema is none of 1, 2, 3"),
+            (record(schema=5), "schema is none of 1, 2, 3, 4"),
             (record(schema=True), "schema is not an integer"),
             (without(record(), "subject"), "no subject"),
             ({**record(), "subject": "s"}, "subject is not a JSON object"),
@@ -2178,7 +2178,7 @@ class Parse(unittest.TestCase):
             (without(series_json(), "trees"), "no trees"),
             (series_json(message_id="../../x"), "message_id is not a Message-ID"),
             (series_json(message_id="a@b/c"), "message_id is not a Message-ID"),
-            (series_json(schema=4), "schema is none of 1, 2, 3"),
+            (series_json(schema=5), "schema is none of 1, 2, 3, 4"),
         ):
             with self.subTest(reason=reason):
                 with self.assertRaises(render.RecordError) as raised:
@@ -2231,7 +2231,7 @@ class CoverLetter(unittest.TestCase):
             ),
             ("patches", "2", "patches is not an integer"),
             ("subject", None, "subject is not a string"),
-            ("schema", 4, "schema is none of 1, 2, 3"),
+            ("schema", 5, "schema is none of 1, 2, 3, 4"),
         ):
             with (
                 self.subTest(field=field),
@@ -3945,6 +3945,8 @@ class Versions(unittest.TestCase):
         self.assertTrue(render.is_rfc("[PATCH RFC v2] x"))
         self.assertTrue(render.is_rfc("[RFC PATCH] x"))
         self.assertFalse(render.is_rfc("x RFC y"))
+        self.assertTrue(render.is_rfc("x", ("net-next", "rfc")))
+        self.assertFalse(render.is_rfc("x", ("net-next", "RESEND")))
         self.assertEqual(render.version_label(1, rfc=True), "RFC")
         self.assertEqual(render.version_label(2, rfc=True), "RFC v2")
 
@@ -4060,11 +4062,20 @@ class Versions(unittest.TestCase):
         page = self.read("linux", "s3", "index.html")
         self.assertEqual(re.findall(badge, page), ["v1", "v2", "v2 resend", "v3"])
 
-    def draft(self, name: str, revision: int, started: str, subject: str = "") -> None:
+    def draft(
+        self,
+        name: str,
+        revision: int,
+        started: str,
+        subject: str = "",
+        prefixes: Sequence[str] = (),
+    ) -> None:
         """A commit of a b4 prep branch no message posted, first run at started."""
-        kept = {"subject": subject or "nvme: mam", "author": "A <a@x>"}
+        kept: dict[str, object] = {"subject": subject or "nvme: mam"}
+        kept |= {"author": "A <a@x>"}
         kept |= {"date": "2026-03-01T10:00:00Z", "change_id": "20260301-mam-0a1b"}
         kept |= {"revision": revision, "text": ""}
+        kept |= {"prefixes": list(prefixes)} if prefixes else {}
         tip = applied(self.records, "linux", "", name)
         put_built(tip, "make/all.json", record(started=started))
         put(tip / "series.json", series_json(commit(name), ref="b4/mam", cover=kept))
@@ -4101,6 +4112,33 @@ class Versions(unittest.TestCase):
             ],
         )
         self.assertNotIn("resend", self.read("index.html"))
+
+    def test_drafts_of_an_rfc(self) -> None:
+        # b4 keeps a branch's prefixes in its tracking block, not its subject.
+        self.draft("v1-1-gd", 1, "2026-11-01T08:00:00Z", prefixes=["RFC"])
+        self.draft("v1-2-ga", 2, "2026-11-10T08:00:00Z", prefixes=["net", "rfc"])
+        self.draft("v1-2-gb", 2, "2026-11-11T08:00:00Z", prefixes=["RFC"])
+        self.draft("v1-3-gc", 3, "2026-11-12T08:00:00Z", prefixes=["RESEND"])
+        self.render()
+        self.assertEqual(
+            [label for _, label in self.pills("v1-2-gb")],
+            ["RFC draft", "RFC v2 draft 1", "RFC v2 draft 2", "v3 draft"],
+        )
+
+    def test_an_rfc_applied_from_a_list(self) -> None:
+        # Its letter's subject is kept without the prefixes.
+        self.sent("s1", "[PATCH 0/2] nvme: mam", "Mon, 2 Mar 2026 10:00:00 +0000")
+        kept = {"subject": "nvme: mam", "author": "A <a@x>", "revision": 2}
+        kept |= {"date": "2026-03-09T10:00:00Z", "change_id": "20260301-mam-0a1b"}
+        tip = applied(self.records, "linux", "s2@x", "s2")
+        put_built(tip, "make/all.json", record())
+        cover = kept | {"text": "", "prefixes": ["RFC"]}
+        put(
+            tip / "series.json",
+            series_json(commit("s2"), message_id="s2@x", cover=cover),
+        )
+        self.render()
+        self.assertEqual([label for _, label in self.pills("s2")], ["v1", "RFC v2"])
 
     def test_resend_of_posted(self) -> None:
         self.sent("s2", "[PATCH v2 0/2] nvme: mam", "Mon, 9 Mar 2026 10:00:00 +0000")
@@ -5362,8 +5400,14 @@ class Metrics(unittest.TestCase):
     def test_ranges_that_overlap_are_within_noise(self) -> None:
         base = sampled({"iops": 100}, {"iops": 120}, {"iops": 110.5})
         series = sampled({"iops": 130}, {"iops": 115}, {"iops": 125})
-        noise = '<span class="muted">within noise</span>'
-        row = ["iops (1/s)", "110.5 (100..120, 3)", "125 (115..130, 3)", "1.13", noise]
+        noise = '<span class="badge none">within noise</span>'
+        row = [
+            "iops (1/s)",
+            "110.5 (100..120, 3)",
+            "125 (115..130, 3)",
+            "+13.1%",
+            noise,
+        ]
         self.assertEqual(self.rows(series, base), [row])
 
     def test_ranges_apart_are_better_or_worse(self) -> None:
@@ -5378,28 +5422,53 @@ class Metrics(unittest.TestCase):
                     "iops (1/s)",
                     "110 (100..120, 3)",
                     "130 (121..140, 3)",
-                    "1.18",
+                    "+18.2%",
                     better,
                 ],
-                ["errors", "110 (100..120, 3)", "130 (121..140, 3)", "1.18", worse],
+                ["errors", "110 (100..120, 3)", "130 (121..140, 3)", "+18.2%", worse],
             ],
         )
         # The other way round, each mark is the other.
-        marks = [row[-1] for row in self.rows(base, series)]
-        self.assertEqual(marks, [worse, better])
+        found = self.rows(base, series)
+        self.assertEqual([row[-1] for row in found], [worse, better])
+        self.assertEqual([row[-2] for row in found], ["-15.4%", "-15.4%"])
 
-    def test_two_samples_a_side_have_no_mark(self) -> None:
+    def test_two_samples_a_side_are_too_few(self) -> None:
         base = sampled({"iops": 100}, {"iops": 110}, {"iops": 120})
         series = sampled({"iops": 200}, {"iops": 210})
-        row = ["iops (1/s)", "110 (100..120, 3)", "205 (200..210, 2)", "1.86", ""]
+        few = '<span class="badge none">too few samples</span>'
+        row = ["iops (1/s)", "110 (100..120, 3)", "205 (200..210, 2)", "+86.4%", few]
         self.assertEqual(self.rows(series, base), [row])
+
+    def test_a_base_of_zero_has_no_percent(self) -> None:
+        base = sampled(*({"iops": 0, "errors": 4},) * 3)
+        series = sampled(*({"iops": 3, "errors": 0},) * 3)
+        found = self.rows(series, base)
+        self.assertEqual(found[0][1:4], ["0 (0..0, 3)", "3 (3..3, 3)", "n/a"])
+        self.assertEqual(found[1][3], "-100.0%")
+
+    def test_change_figure(self) -> None:
+        for base, own, text in (
+            (2, 1, "-50.0%"),
+            (2, 3, "+50.0%"),
+            (4000, 4356, "+8.9%"),
+            (100, 100, "+0.0%"),
+            (3000, 2999, "+0.0%"),
+            (1, 369, "+36800.0%"),
+            (-2, -1, "+50.0%"),
+            (0, 5, "n/a"),
+            (0, 0, "n/a"),
+        ):
+            with self.subTest(base=base, own=own):
+                self.assertEqual(render.change_figure(base, own), text)
 
     def test_a_base_without_the_numbers(self) -> None:
         series = sampled({"iops": 200}, {"<b>": 0})
         none = '<span class="muted">none</span>'
+        few = '<span class="badge none">too few samples</span>'
         expected = [
-            ["iops (1/s)", none, "200 (200..200, 1)", "", ""],
-            ["&lt;b&gt;", none, "0 (0..0, 1)", "", ""],
+            ["iops (1/s)", none, "200 (200..200, 1)", "", few],
+            ["&lt;b&gt;", none, "0 (0..0, 1)", "", few],
         ]
         self.assertEqual(self.rows(series, None), expected)
         # A base that ran another job measured something else.
@@ -5507,24 +5576,56 @@ class Metrics(unittest.TestCase):
         self.assertNotIn("left out", alone)
 
     def test_the_device_of_the_run(self) -> None:
-        shown = render.invocation_html(
-            on({"iops": 1}, machine=DISK | {"virtual": True})
-        )
+        run = on({"iops": 1}, machine=DISK | {"virtual": True})
+        # The device's line says whether the machine is a guest.
         self.assertIn(
-            " on AMD Ryzen 9, 2 CPUs, 2 GiB, virtual, exit 0<br>Device"
-            " QEMU NVMe &lt;Ctrl&gt;, firmware 11.1.3, pcie, 1.0 GiB;"
-            " queue logical_block_size 4096, atomic_write_max_bytes 65536,"
-            " scheduler [none] mq-deadline; nvme nsfeat 118, sn ascii</p>",
-            shown,
+            " on AMD Ryzen 9, 2 CPUs, 2 GiB, exit 0</p>", render.invocation_html(run)
         )
+        shown = render.device_html(run, None)
+        self.assertTrue(
+            shown.startswith(
+                '<details class="device"><summary class="text-muted-sm">Device'
+                " QEMU NVMe &lt;Ctrl&gt;, firmware 11.1.3, pcie, 1.0 GiB, virtual"
+                "</summary>"
+            )
+        )
+        self.assertNotIn(" open", shown)
+        queue, nvme = (
+            [
+                [
+                    re.sub(r"<[^>]+>", "", cell)
+                    for cell in re.findall(r"<t[hd]>(.*?)</t[hd]>", row)
+                ]
+                for row in table.split("</tr>")[:-1]
+            ]
+            for table in shown.split("<table>")[1:]
+        )
+        self.assertEqual(
+            queue,
+            [
+                ["Attribute", "Value"],
+                ["logical_block_size", "4096"],
+                ["atomic_write_max_bytes", "65536"],
+                ["scheduler", "[none] mq-deadline"],
+            ],
+        )
+        self.assertEqual(nvme, [["Field", "Value"], ["nsfeat", "118"], ["sn", "ascii"]])
+        self.assertNotIn("unlike", shown)
         bare = {"model": "Disk", "size": 512}
-        shown = render.invocation_html(
-            on({"iops": 1}, machine=DISK | {"virtual": False, "device": bare})
+        run = on({"iops": 1}, machine=DISK | {"virtual": False, "device": bare})
+        self.assertEqual(
+            render.device_html(run, None),
+            '<p class="note text-muted-sm">Device Disk, 512 B, not virtual</p>',
         )
-        self.assertIn(", not virtual, exit 0<br>Device Disk, 512 B</p>", shown)
-        # A run that names neither says neither.
-        shown = render.invocation_html(sampled({"iops": 1}))
-        self.assertIn(" on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 0</p>", shown)
+        # A run that names neither says neither, and one with no device says
+        # of its machine whether it is a guest.
+        run = sampled({"iops": 1})
+        self.assertIn(
+            " on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 0</p>", render.invocation_html(run)
+        )
+        self.assertEqual(render.device_html(run, None), "")
+        run = on({"iops": 1}, machine=MACHINE | {"virtual": True})
+        self.assertIn(" 128 GiB, virtual, exit 0</p>", render.invocation_html(run))
 
     def test_the_queue_a_series_made_otherwise(self) -> None:
         queue = {"atomic_write_max_bytes": "0", "scheduler": "[none] mq-deadline"}
@@ -5545,9 +5646,47 @@ class Metrics(unittest.TestCase):
             "Queue unlike the base's: logical_block_size 4096, base none;"
             " atomic_write_max_bytes 65536, base 0; gone none, base 1",
         )
+        # The table sets every attribute beside the base's, those unlike marked.
+        series = on({"iops": 2}, machine=DISK)
+        table = render.device_html(series, comparison).partition("</table>")[0]
+        rows = [
+            (
+                'class="unlike"' in row,
+                [
+                    re.sub(r"<[^>]+>", "", cell)
+                    for cell in re.findall(r"<t[hd]>(.*?)</t[hd]>", row)
+                ],
+            )
+            for row in table.split("</tr>")[:-1]
+        ]
+        self.assertEqual(
+            rows,
+            [
+                (False, ["Attribute", "Base", "Series"]),
+                (True, ["logical_block_size", "none", "4096"]),
+                (True, ["atomic_write_max_bytes", "0", "65536"]),
+                (False, ["scheduler", "[none] mq-deadline", "[none] mq-deadline"]),
+                (True, ["gone", "1", "none"]),
+            ],
+        )
         same = render.compare_entry(base, base)
         self.assertEqual((same.queue, render.queue_html(same)), ((), ""))
+        self.assertNotIn("unlike", render.device_html(base, same))
         self.assertEqual(render.queue_html(None), "")
+
+    def test_what_a_benchmark_took(self) -> None:
+        found = entry(command="fio a.fio")
+        metric = {"name": "iops", "value": 1, "unit": "1/s", "better": "higher"}
+        found["invocations"] = [
+            invocation(metrics=[metric], resources=RESOURCES),
+            invocation(metrics=[metric], started="2026-11-10T10:00:00Z"),
+        ]
+        # As a test's: those of the latest run that the record shows.
+        shown = render.invocation_html(render.parse_entry(found))
+        self.assertNotIn("CPU time", shown)
+        found["invocations"][0]["started"] = "2026-11-10T11:00:00Z"
+        shown = render.invocation_html(render.parse_entry(found))
+        self.assertIn(f", exit 0<br>{TOOK}</p>", shown)
 
     def test_a_machine_that_is_none(self) -> None:
         cases: tuple[tuple[str, object], ...] = (
@@ -5909,11 +6048,11 @@ class RunTime(unittest.TestCase):
                 fast = ran(took("pass", 10, 12, 11, **fields))
                 self.assertEqual(
                     self.rows(key, slow, fast),
-                    [[name, "11 (10..12, 3)", "21 (20..22, 3)", "1.91", slower]],
+                    [[name, "11 (10..12, 3)", "21 (20..22, 3)", "+90.9%", slower]],
                 )
                 self.assertEqual(
                     self.rows(key, fast, slow),
-                    [[name, "21 (20..22, 3)", "11 (10..12, 3)", "0.524", faster]],
+                    [[name, "21 (20..22, 3)", "11 (10..12, 3)", "-47.6%", faster]],
                 )
                 small = (
                     ran(took("pass", 1, 1, 1, **fields)),
@@ -5921,14 +6060,14 @@ class RunTime(unittest.TestCase):
                 )
                 self.assertEqual(
                     self.rows(key, *small),
-                    [[name, "369 (368..370, 3)", "1 (1..1, 3)", "0.00271", faster]],
+                    [[name, "369 (368..370, 3)", "1 (1..1, 3)", "-99.7%", faster]],
                 )
-                # A base that took 0 s has no ratio.
+                # A base that took 0 s has no percent.
                 mine = ran(took("pass", 6, 6, 7, **fields))
                 theirs = ran(took("pass", 0, 0, 0, **fields))
                 self.assertEqual(
                     self.rows(key, mine, theirs),
-                    [[name, "0 (0..0, 3)", "6 (6..7, 3)", "", slower]],
+                    [[name, "0 (0..0, 3)", "6 (6..7, 3)", "n/a", slower]],
                 )
                 comparison = self.compare(key, slow, fast)
                 now = render.representative(slow)
@@ -5938,20 +6077,6 @@ class RunTime(unittest.TestCase):
                         " of the runs (lowest..highest, number of runs).</p>"
                     )
                 )
-
-    def test_ratio_figure(self) -> None:
-        for value, text in (
-            (1 / 369, "0.00271"),
-            (141 / 81, "1.74"),
-            (0.99563, "0.996"),
-            (3.0, "3.00"),
-            (369.0, "369"),
-            (1534.0, "1534"),
-            (-0.5, "-0.500"),
-            (0.0, "0"),
-        ):
-            with self.subTest(value=value):
-                self.assertEqual(render.ratio_figure(value), text)
 
     def test_after_the_metrics(self) -> None:
         iops = [{"name": "iops", "value": 1, "unit": "", "better": "higher"}]

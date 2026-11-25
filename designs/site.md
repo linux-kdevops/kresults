@@ -209,10 +209,12 @@ About is Octicons', under MIT.
   is the cover commit's, which every state of the branch keeps. A new
   state runs last, so it takes the next number and the others keep
   theirs.
-- A draft is an RFC only where its cover's subject has the prefix. b4
-  keeps a branch's prefixes in its tracking block and not in the
-  subject, and `series.json` holds none of them, so the draft of an RFC
-  reads as `v1 draft`.
+- A series is an RFC where its cover's `prefixes` hold `RFC`, or its
+  subject's brackets do. b4 keeps a branch's prefixes in its tracking
+  block and a letter's subject is kept without them, so by the subject
+  alone the draft of an RFC read as `v1 draft`; it reads `RFC draft`,
+  and `RFC v2 draft 1` among several. A series' own `series.json` keeps
+  the subject whole, and one posted reads by it.
 - A series' page keeps its address, `<project>/<message-id>/`, and a
   commit's `<project>/<describe>/`, whatever directories the records
   keep them in. The day, the release and the series a commit lies in
@@ -300,32 +302,49 @@ About is Octicons', under MIT.
   built.
 - An entry whose runs measured numbers has a table under its run, a row
   for each metric: the base's samples and the series', each as their
-  median, their range and their count, and the ratio of the medians. A
-  metric's row says `better` or `worse` only where the two ranges do not
-  overlap and each side has three samples or more. Where they overlap it
-  says within noise, and with fewer samples nothing: two runs of one
-  kernel differ, and one sample a side would call that a change. The
-  base's samples are those of its entry that ran the same job on a
-  machine of the same `shape`, or of none where the series' has none.
-  Both sides' samples are of machines like the one of the series' latest
-  run, as run times are, and here like is narrower: the same arch, CPU,
-  CPU count, memory to a GiB, `virtual`, and device by its model,
-  firmware, transport, size and `nvme` fields. A base's page takes the
-  machine of its own latest run. Runs on any other machine are left out,
-  and the note counts them: an NVMe drive and a guest's emulated one are
-  not one spread. Memory is to a GiB since two kernels leave a guest
-  different totals. The device's `queue` takes no part, since the kernel
-  under test makes it and a series may change it. No
-  verdict comes of a number: a record's status says its benchmark ran,
-  and the counts of a page are of statuses. A note under the table says
-  what a cell holds, since `81 (81..81, 1)` names none of its parts.
+  median, their range and their count, and how far the series' median
+  lies from the base's, in percent of the base's with its sign and one
+  decimal: `+8.9%`, `-50.0%`. A ratio, `0.500` or `1.50`, left the
+  reader to subtract. A base's median of 0 has no percent, and the cell
+  says `n/a` beside the two medians. A metric's row says `better` or
+  `worse` only where the two ranges do not overlap and each side has
+  three samples or more. Where they overlap it says `within noise`, and
+  with fewer samples `too few samples`: two runs of one kernel differ,
+  and one sample a side would call that a change. Both are badges in the
+  grey of a record its series left as it was, as every word of that
+  column is a badge: as plain text and as nothing, the two read as rows
+  not yet judged. The base's samples are those of its entry that ran the
+  same job on a machine of the same `shape`, or of none where the
+  series' has none. Both sides' samples are of machines like the one of
+  the series' latest run, as run times are, and here like is narrower:
+  the same arch, CPU, CPU count, memory to a GiB, `virtual`, and device
+  by its model, firmware, transport, size and `nvme` fields. A base's
+  page takes the machine of its own latest run. Runs on any other
+  machine are left out, and the note counts them: an NVMe drive and a
+  guest's emulated one are not one spread. Memory is to a GiB since two
+  kernels leave a guest different totals. The device's `queue` takes no
+  part, since the kernel under test makes it and a series may change it.
+  No verdict comes of a number: a record's status says its benchmark
+  ran, and the counts of a page are of statuses. A note under the table
+  says what a cell holds, since `81 (81..81, 1)` names none of its
+  parts.
 - An entry's run names its machine as virtual or not where the record
-  says, and its device on a line of its own: the model, firmware,
-  transport and size, then the `queue` and `nvme` fields as the record
-  has them. Where the series' latest run and that of the base's entry it
-  is set against differ in a `queue` attribute, a line under the run
-  gives each such attribute with both values: that difference is often
-  what the series is for, and two lists of thirty attributes hide it.
+  says, and its device under the run, closed, as a kernel log is: the
+  line that opens it gives the model, firmware, transport and size, and
+  there whether the machine is virtual. Inside are two tables of name
+  and value, the `queue` attributes and the `nvme` fields. On one line
+  after the size they were about 100 values in a paragraph. A device
+  with neither is the line alone. Where the series' latest run and that
+  of the base's entry it is set against differ in a `queue` attribute, a
+  line under the device gives each such attribute with both values,
+  whether the device is open or not: that difference is often what the
+  series is for, and two lists of thirty attributes hide it. The queue's
+  table then has the base's value beside the series' in every row, and
+  marks the rows that differ.
+- A benchmark's run gives what it took as a test's does: the `resources`
+  of the record's latest run, on a line under it. They are no rows of
+  the metrics' table: a figure of the cgroup has no better way, and a
+  row there is judged.
 - A whole row is a link. Safari positions no table row, so the link's
   box is each cell and not the row.
 - The series table has a fixed layout with one set of column widths. A
