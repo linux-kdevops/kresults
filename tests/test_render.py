@@ -7,6 +7,7 @@ import functools
 import hashlib
 import io
 import json
+import math
 import os
 import random
 import re
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from email import policy
@@ -5397,48 +5399,199 @@ class Metrics(unittest.TestCase):
             re.findall(r"<td[^>]*>(.*?)</td>", row) for row in body.split("</tr>")[:-1]
         ]
 
-    def test_ranges_that_overlap_are_within_noise(self) -> None:
-        base = sampled({"iops": 100}, {"iops": 120}, {"iops": 110.5})
-        series = sampled({"iops": 130}, {"iops": 115}, {"iops": 125})
-        noise = '<span class="badge none">within noise</span>'
+    def test_rank_counts(self) -> None:
+        # 5 samples among 10 rank in C(10, 5) = 252 ways, and one of them puts
+        # all 5 lowest and one all 5 highest: for 1..5 against 6..10 the exact
+        # two-sided Mann-Whitney p is 2/252.
+        counts = render.rank_counts(5, 5)
+        self.assertEqual(sum(counts), math.comb(10, 5))
+        self.assertEqual(len(counts), 26)
+        self.assertEqual((counts[0] + counts[-1], sum(counts)), (2, 252))
+        # By hand: U of 1 is one swap of neighbours, of 2 two ways, of 3 three.
+        self.assertEqual(counts[:4], (1, 1, 2, 3))
+        for ours, theirs in ((5, 5), (5, 9), (7, 6), (20, 20)):
+            with self.subTest(ours=ours, theirs=theirs):
+                counts = render.rank_counts(ours, theirs)
+                self.assertEqual(sum(counts), math.comb(ours + theirs, ours))
+                self.assertEqual(counts, counts[::-1])
+                self.assertEqual(counts, render.rank_counts(theirs, ours))
+
+    def test_depth(self) -> None:
+        # One more than the critical U of the published tables of the
+        # Mann-Whitney test, two-sided at 0.05: 2 for 5 and 5, 3 for 5 and
+        # 6, 5 for 6 and 6, 8 for 7 and 7, 13 for 8 and 8, 23 for 10 and 10,
+        # 64 for 15 and 15, 127 for 20 and 20. For 5 and 5 by hand: P(U <= 2)
+        # is 4/252 = 1.6%, and P(U <= 3) is 7/252 = 2.8%, over 2.5%.
+        for ours, theirs, inward in (
+            (5, 5, 3),
+            (5, 6, 4),
+            (6, 6, 6),
+            (7, 7, 9),
+            (8, 8, 14),
+            (10, 10, 24),
+            (15, 15, 65),
+            (20, 20, 128),
+            # P(U <= 0) is 1/20 for 3 and 3: no interval is 95% sure.
+            (3, 3, 0),
+        ):
+            with self.subTest(ours=ours, theirs=theirs):
+                self.assertEqual(render.depth(ours, theirs), inward)
+                self.assertEqual(render.depth(theirs, ours), inward)
+
+    def test_depth_of_many_samples(self) -> None:
+        # Past EXACT a side: floor(mn/2 - 1.96 * sqrt(mn(m + n + 1)/12)),
+        # which for 51 and 51 is floor(1300.5 - 1.96 * 149.47) = 1007.
+        self.assertEqual(render.depth(render.EXACT + 1, render.EXACT + 1), 1007)
+        # At the largest counted sizes it is the counted depth or one short
+        # of it, which makes the interval no narrower.
+        for ours, theirs in ((50, 50), (5, 50), (30, 50), (20, 20), (5, 5)):
+            with self.subTest(ours=ours, theirs=theirs):
+                counted = render.depth(ours, theirs)
+                with unittest.mock.patch.object(render, "EXACT", 0):
+                    self.assertIn(counted - render.depth(ours, theirs), (0, 1))
+
+    def test_shift(self) -> None:
+        # 1..5 against 6..10: the 25 differences are 1, 2 twice, 3 three
+        # times, up to 5 five times, then down to 8 twice and 9. The third
+        # from each end is 2 and 8.
+        self.assertEqual(render.shift([1, 2, 3, 4, 5], [6, 7, 8, 9, 10]), (2, 8))
+        self.assertEqual(render.shift([6, 7, 8, 9, 10], [1, 2, 3, 4, 5]), (-8, -2))
+        # 1..5 against 3..7: the differences run from -2 to 6, one of -2 and
+        # two of -1, so the third is -1; from the top 6, 5, 5.
+        self.assertEqual(render.shift([1, 2, 3, 4, 5], [3, 4, 5, 6, 7]), (-1, 5))
+        # The order the runs came in takes no part.
+        self.assertEqual(render.shift([5, 1, 4, 2, 3], [7, 3, 6, 4, 5]), (-1, 5))
+        # 6 and 6 samples, depth 6 of 36: differences of 1..6 from 11..16
+        # are 5, 6 twice, 7 three times; the sixth is 7 and from the top 13.
+        self.assertEqual(render.shift(range(1, 7), range(11, 17)), (7, 13))
+
+    def test_shift_of_samples_that_tie(self) -> None:
+        # Every difference is the one value: an interval of no width.
+        self.assertEqual(render.shift([2] * 5, [1] * 5), (-1, -1))
+        self.assertEqual(render.shift([0] * 5, [2592220] * 6), (2592220, 2592220))
+        self.assertEqual(render.shift([7] * 5, [7] * 5), (0, 0))
+        # 1, 1, 1, 2, 2 against 2, 2, 3, 3, 3: the differences are 0 four
+        # times, 1 twelve times and 2 nine times; the third is 0, from the
+        # top 2.
+        self.assertEqual(render.shift([1, 1, 1, 2, 2], [2, 2, 3, 3, 3]), (0, 2))
+
+    def test_shift_of_too_few_samples(self) -> None:
+        self.assertIsNone(render.shift([1, 2, 3, 4], [11, 12, 13, 14, 15]))
+        self.assertIsNone(render.shift([1, 2, 3, 4, 5], [11, 12, 13, 14]))
+        self.assertIsNone(render.shift([], [1, 2, 3, 4, 5]))
+
+    def test_an_interval_about_zero_is_no_difference(self) -> None:
+        # The ranges lie apart at 3 and 4, and the interval, -1 to 5 of a
+        # base's median of 3 as test_shift() derives it, holds zero.
+        base = sampled(*({"iops": n} for n in (1, 2, 3, 4, 5)))
+        series = sampled(*({"iops": n} for n in (3, 4, 5, 6, 7)))
+        same = '<span class="badge none">no difference</span>'
         row = [
             "iops (1/s)",
-            "110.5 (100..120, 3)",
-            "125 (115..130, 3)",
-            "+13.1%",
-            noise,
+            "3 (1..5, 5)",
+            "5 (3..7, 5)",
+            "+66.7% (-33.3% to +166.7%)",
+            same,
         ]
         self.assertEqual(self.rows(series, base), [row])
+        # An end at zero does not exclude it: 0 to 2, as the ties' test has.
+        base = sampled(*({"iops": n} for n in (1, 1, 1, 2, 2)))
+        series = sampled(*({"iops": n} for n in (2, 2, 3, 3, 3)))
+        found = self.rows(series, base)[0]
+        self.assertEqual(found[3:], ["+200.0% (+0.0% to +200.0%)", same])
 
-    def test_ranges_apart_are_better_or_worse(self) -> None:
-        base = sampled(*({"iops": n, "errors": n} for n in (100, 110, 120)))
-        series = sampled(*({"iops": n, "errors": n} for n in (121, 140, 130)))
+    def test_an_interval_off_zero_is_better_or_worse(self) -> None:
+        # 101..105 against 106..110 is test_shift()'s 1..5 against 6..10: an
+        # interval of 2 to 8, of a base's median of 103.
+        base = sampled(*({"iops": n, "errors": n} for n in range(101, 106)))
+        series = sampled(*({"iops": n, "errors": n} for n in range(106, 111)))
         better = '<span class="badge pass">better</span>'
         worse = '<span class="badge fail">worse</span>'
+        change = "+4.9% (+1.9% to +7.8%)"
         self.assertEqual(
             self.rows(series, base),
             [
                 [
                     "iops (1/s)",
-                    "110 (100..120, 3)",
-                    "130 (121..140, 3)",
-                    "+18.2%",
+                    "103 (101..105, 5)",
+                    "108 (106..110, 5)",
+                    change,
                     better,
                 ],
-                ["errors", "110 (100..120, 3)", "130 (121..140, 3)", "+18.2%", worse],
+                ["errors", "103 (101..105, 5)", "108 (106..110, 5)", change, worse],
             ],
         )
         # The other way round, each mark is the other.
         found = self.rows(base, series)
         self.assertEqual([row[-1] for row in found], [worse, better])
-        self.assertEqual([row[-2] for row in found], ["-15.4%", "-15.4%"])
+        self.assertEqual([row[-2] for row in found], ["-4.6% (-7.4% to -1.9%)"] * 2)
 
-    def test_two_samples_a_side_are_too_few(self) -> None:
-        base = sampled({"iops": 100}, {"iops": 110}, {"iops": 120})
-        series = sampled({"iops": 200}, {"iops": 210})
+    def test_ranges_that_meet_may_still_differ(self) -> None:
+        # 6 and 6 samples that share the value 6: of the 36 differences one
+        # is 0, two are 1, and the sixth is 2.
+        base = sampled(*({"iops": n} for n in (1, 2, 3, 4, 5, 6)))
+        series = sampled(*({"iops": n} for n in (6, 7, 8, 9, 10, 11)))
+        found = self.rows(series, base)[0]
+        self.assertEqual(render.shift(range(1, 7), range(6, 12)), (2, 8))
+        self.assertEqual(
+            found[3:],
+            ["+142.9% (+57.1% to +228.6%)", '<span class="badge pass">better</span>'],
+        )
+
+    def test_samples_all_the_same(self) -> None:
+        base = sampled(*({"write_ios": 2, "write_merges": 0, "errors": 7},) * 5)
+        series = sampled(*({"write_ios": 1, "write_merges": 2592220, "errors": 7},) * 5)
+        better = '<span class="badge pass">better</span>'
+        worse = '<span class="badge fail">worse</span>'
+        same = '<span class="badge none">no difference</span>'
+        found = self.rows(series, base)
+        self.assertEqual(
+            [row[3:] for row in found],
+            [
+                ["-50.0% (-50.0% to -50.0%)", better],
+                # A base's median of 0 has no percent, and its row is judged.
+                ["n/a", worse],
+                ["+0.0% (+0.0% to +0.0%)", same],
+            ],
+        )
+
+    def test_four_samples_a_side_are_too_few(self) -> None:
         few = '<span class="badge none">too few samples</span>'
-        row = ["iops (1/s)", "110 (100..120, 3)", "205 (200..210, 2)", "+86.4%", few]
-        self.assertEqual(self.rows(series, base), [row])
+        five = sampled(*({"iops": n} for n in (100, 110, 120, 130, 140)))
+        four = sampled(*({"iops": n} for n in (200, 210, 220, 230)))
+        row = ["iops (1/s)", "120 (100..140, 5)", "215 (200..230, 4)", "+79.2%", few]
+        self.assertEqual(self.rows(four, five), [row])
+        row = ["iops (1/s)", "215 (200..230, 4)", "120 (100..140, 5)", "-44.2%", few]
+        self.assertEqual(self.rows(five, four), [row])
+
+    def test_the_note_says_what_a_change_holds(self) -> None:
+        base = sampled(*({"iops": n} for n in range(100, 105)))
+        series = sampled(*({"iops": n} for n in range(106, 111)))
+        comparison = render.compare_entry(series, base)
+        table = render.metrics_html(series, comparison, series=True)
+        self.assertIn("95% confidence interval", table)
+        self.assertTrue(
+            table.endswith(
+                "A row says better or worse only where that interval excludes"
+                " zero and each side has 5 runs or more.</p>"
+            )
+        )
+        self.assertEqual(table, render.metrics_html(series, comparison, series=True))
+        # A base's page sets nothing against anything.
+        self.assertNotIn("interval", render.metrics_html(base, None, series=False))
+
+    def test_a_table_is_the_same_whatever_order_its_runs_came_in(self) -> None:
+        values = [103.5, 99.25, 101, 100.75, 104, 98.5, 102.125]
+        others = [107, 101.5, 109.75, 104, 103.25, 110.5]
+        first = self.rows(
+            sampled(*({"iops": n} for n in others)),
+            sampled(*({"iops": n} for n in values)),
+        )
+        again = self.rows(
+            sampled(*({"iops": n} for n in reversed(others))),
+            sampled(*({"iops": n} for n in sorted(values))),
+        )
+        self.assertEqual(first, again)
 
     def test_a_base_of_zero_has_no_percent(self) -> None:
         base = sampled(*({"iops": 0, "errors": 4},) * 3)

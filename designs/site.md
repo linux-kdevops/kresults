@@ -306,12 +306,31 @@ About is Octicons', under MIT.
   lies from the base's, in percent of the base's with its sign and one
   decimal: `+8.9%`, `-50.0%`. A ratio, `0.500` or `1.50`, left the
   reader to subtract. A base's median of 0 has no percent, and the cell
-  says `n/a` beside the two medians. A metric's row says `better` or
-  `worse` only where the two ranges do not overlap and each side has
-  three samples or more. Where they overlap it says `within noise`, and
-  with fewer samples `too few samples`: two runs of one kernel differ,
-  and one sample a side would call that a change. Both are badges in the
-  grey of a record its series left as it was, as every word of that
+  says `n/a` beside the two medians. After the percent comes the 95%
+  confidence interval of the shift between the two sides, as
+  `+8.9% (+6.1% to +11.4%)`. Its ends are two of the differences of each
+  sample of the series from each of the base, sorted: as far in from
+  either end as the Mann-Whitney statistic's distribution allows where
+  the sides do not differ, with at most 2.5% beyond each. That is the
+  interval of the ranks about the Hodges-Lehmann estimate, which assumes
+  no normal distribution, and it is closed, which keeps it as sure where
+  samples tie. The rankings are counted, so it is exact, up to 50
+  samples a side; past that the depth is the normal approximation's,
+  rounded down. The ends are differences and not ratios: a ratio has no
+  value where a base's sample is 0, as a count of merges is. They are
+  given in percent of the base's median, which takes that median as
+  known. No bootstrap draws the interval, since a page rendered twice is
+  the same bytes. A metric's row says `better` or `worse` only where the
+  interval excludes zero, and else `no difference`: ranges that do not
+  overlap said nothing of how large a change is or how sure, and three
+  samples a side that lie apart do so by chance one time in ten. A
+  metric the same in every run of each side has an interval of no
+  width, which is a change where the two differ. With a base's median
+  of 0 the row is judged and has no percent. With fewer than five
+  samples on either side the row says `too few samples` and has no
+  interval: with four a side the only interval that sure spans every
+  difference, which is the rule of the ranges again. Both are badges in
+  the grey of a record its series left as it was, as every word of that
   column is a badge: as plain text and as nothing, the two read as rows
   not yet judged. The base's samples are those of its entry that ran the
   same job on a machine of the same `shape`, or of none where the
@@ -327,7 +346,7 @@ About is Octicons', under MIT.
   No verdict comes of a number: a record's status says its benchmark
   ran, and the counts of a page are of statuses. A note under the table
   says what a cell holds, since `81 (81..81, 1)` names none of its
-  parts.
+  parts, and what the interval is and when a row is judged.
 - An entry's run names its machine as virtual or not where the record
   says, and its device under the run, closed, as a kernel log is: the
   line that opens it gives the model, firmware, transport and size, and

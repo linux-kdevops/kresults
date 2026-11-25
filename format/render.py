@@ -52,7 +52,7 @@ from enum import Enum
 from html import escape
 from itertools import groupby, pairwise, takewhile
 from pathlib import Path
-from statistics import median
+from statistics import NormalDist, median
 from typing import TypeIs
 from urllib.parse import quote, unquote, urlsplit
 
@@ -68,7 +68,6 @@ from record import (
     VERSIONS,
     YEAR,
     Timed,
-    above,
     apart,
     is_message,
     label_of,
@@ -5719,17 +5718,92 @@ def spread(values: Sequence[float]) -> str:
     return f"{figure(median(values))} ({low}..{high}, {len(values)})"
 
 
-def moved(base: Sequence[float], series: Sequence[float], *, higher: bool) -> str:
-    """Whether a series' samples lie apart from its base's, and which way.
+# The samples of a metric a side needs before its row is judged. TAIL is the
+# odds, one in so many, that shift()'s interval leaves beyond each of its
+# ends: 2.5%, which keeps 95% between them. EXACT is the largest side whose
+# rankings are counted; a larger one takes the normal approximation
+# (designs/site.md).
+JUDGED = 5
+TAIL = 40
+EXACT = 50
+# What a Change cell holds and when a row is judged, for the note under its table.
+INTERVAL = (
+    "Change: the series' median against the base's, then the 95% confidence"
+    " interval of the shift between the two sides' runs, taken from the ranks"
+    " of their differences (Hodges-Lehmann, Mann-Whitney) and given in percent"
+    " of the base's median. A row says better or worse only where that"
+    f" interval excludes zero and each side has {JUDGED} runs or more."
+)
 
-    Neither with fewer than ENOUGH samples a side: two ranges of one sample
-    each are apart by chance (designs/site.md).
+
+@functools.cache
+def rank_counts(ours: int, theirs: int) -> tuple[int, ...]:
+    """How many rankings of two sides' samples give each U, from 0 to their product.
+
+    U is the Mann-Whitney statistic: the pairs, one sample of each side, where
+    ours is the higher. Where the sides do not differ every ranking is as
+    likely, so the counts over their sum are U's distribution. They are the
+    coefficients of the Gaussian binomial of the two sizes.
     """
-    if min(len(base), len(series)) < ENOUGH:
+    top = ours * theirs
+    counts = [1] + [0] * top
+    for size in range(1, ours + 1):
+        for u in range(top, theirs + size - 1, -1):
+            counts[u] -= counts[u - theirs - size]
+        for u in range(size, top + 1):
+            counts[u] += counts[u - size]
+    return tuple(counts)
+
+
+def depth(ours: int, theirs: int) -> int:
+    """How far in from each end of the sorted differences shift()'s interval ends.
+
+    The most whose odds of a U below it, where the sides do not differ, are
+    one in TAIL or less: 0 where no interval is that sure.
+    """
+    pairs = ours * theirs
+    if max(ours, theirs) > EXACT:
+        spread = math.sqrt(pairs * (ours + theirs + 1) / 12)
+        return max(
+            0, math.floor(pairs / 2 - NormalDist().inv_cdf(1 - 1 / TAIL) * spread)
+        )
+    counts = rank_counts(ours, theirs)
+    total, below = sum(counts), 0
+    for found, count in enumerate(counts):
+        below += count
+        if below * TAIL > total:
+            return found
+    return 0
+
+
+def shift(base: Sequence[float], series: Sequence[float]) -> tuple[float, float] | None:
+    """The 95% confidence interval of how far a series' samples lie from its base's.
+
+    Its ends are two of the differences of each sample of the series from
+    each of the base, sorted, depth() in from either end: the interval of
+    Mann-Whitney's ranks about the Hodges-Lehmann estimate, which assumes no
+    distribution. It is closed, which keeps it as sure where samples tie.
+    None with fewer than JUDGED samples a side.
+    """
+    if min(len(base), len(series)) < JUDGED:
+        return None
+    if not (inward := depth(len(series), len(base))):
+        return None
+    gaps = sorted(own - other for own in series for other in base)
+    return gaps[inward - 1], gaps[-inward]
+
+
+def moved(ends: tuple[float, float] | None, *, higher: bool) -> str:
+    """Whether shift()'s interval says a series' samples changed, and which way.
+
+    Only one that excludes zero says so (designs/site.md).
+    """
+    if ends is None:
         return badge("none", "too few samples")
-    if (up := above(base, series)) is None:
-        return badge("none", "within noise")
-    return badge("pass", "better") if up == higher else badge("fail", "worse")
+    low, high = ends
+    if low <= 0 <= high:
+        return badge("none", "no difference")
+    return badge("pass", "better") if (low > 0) == higher else badge("fail", "worse")
 
 
 # A badge's colour for what pace_of() says.
@@ -5755,17 +5829,35 @@ def change_figure(base: float, own: float) -> str:
 
     A base of 0 has none.
     """
+    return percent(own - base, base)
+
+
+def percent(gap: float, base: float) -> str:
+    """A distance from a base's median in percent of it, signed; n/a of a base of 0."""
     if not base:
         return "n/a"
     # Adding 0.0 makes a -0.0 a 0.0, which reads +0.0%.
-    return f"{round((own - base) / abs(base) * 100, 1) + 0.0:+.1f}%"
+    return f"{round(gap / abs(base) * 100, 1) + 0.0:+.1f}%"
 
 
 def compared_row(
-    name: str, base: Sequence[float], own: Sequence[float], mark: str
+    name: str,
+    base: Sequence[float],
+    own: Sequence[float],
+    mark: str,
+    ends: tuple[float, float] | None = None,
 ) -> list[str]:
-    """A row of a series' metrics: each side, how far the medians lie, and mark."""
-    change = change_figure(median(base), median(own)) if base else ""
+    """A row of a series' metrics: each side, how far the medians lie, and mark.
+
+    Ends, shift()'s interval, follows in percent of the base's median as
+    the change is, where that is not 0.
+    """
+    change = ""
+    if base:
+        middle = median(base)
+        change = change_figure(middle, median(own))
+        if ends and middle:
+            change += f" ({percent(ends[0], middle)} to {percent(ends[1], middle)})"
     return [escape(name), spread(base), spread(own), change, mark]
 
 
@@ -5786,8 +5878,9 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
         if series:
             against = comparison.against if comparison else ()
             base = [metric.value for metric in against if metric.name == name]
-            mark = moved(base, own, higher=last.higher)
-            rows.append(compared_row(label, base, own, mark))
+            ends = shift(base, own)
+            mark = moved(ends, higher=last.higher)
+            rows.append(compared_row(label, base, own, mark, ends))
         else:
             rows.append([escape(label), spread(own)])
     if series and comparison and comparison.sampled and comparison.medians:
@@ -5799,6 +5892,8 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     sides = ["Base", "Series"] if series else ["Samples"]
     head = ["Metric", *sides, "Change", ""] if series else ["Metric", *sides]
     note = f"{' and '.join(sides)}: {SPREAD}."
+    if series and found:
+        note += f" {INTERVAL}"
     # Samples of two types of machine are not one spread (designs/site.md).
     unlike = len(entry.measured) - len(like(entry, entry.host))
     theirs_unlike = comparison.unlike if series and comparison else 0
