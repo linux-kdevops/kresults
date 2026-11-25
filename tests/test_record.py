@@ -201,10 +201,10 @@ class Write(unittest.TestCase):
                 mock.patch.object(Path, "replace", seen),
                 contextlib.redirect_stderr(io.StringIO()),
             ):
-                record.write(file, {"schema": 2})
+                record.write(file, {"schema": 1})
             (name,) = replaced
             self.assertTrue(name.startswith(".a.o.json.") and name.endswith(".tmp"))
-            self.assertEqual(json.loads(file.read_text()), {"schema": 2})
+            self.assertEqual(json.loads(file.read_text()), {"schema": 1})
             self.assertEqual([one.name for one in file.parent.iterdir()], ["a.o.json"])
 
     def test_a_write_that_fails_leaves_nothing(self) -> None:
@@ -707,7 +707,7 @@ class RecordTest(unittest.TestCase):
         self.assertIn(f"record: {series / 'b4' / 'mbox.json'}\n", said)
         self.assertIn(f"series: {series / 'series.json'}\n", said)
         posted = {
-            "schema": 2,
+            "schema": 1,
             "message_id": "topic@example.org",
             "subject": "[PATCH v2 0/3] A topic",
             "author": "A Developer <dev@example.org>",

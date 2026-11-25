@@ -99,7 +99,7 @@ class FindTest(unittest.TestCase):
 
     def filed(self, *entries: Json) -> None:
         subject = {"project": "linux", "commit": self.commit, "file": "init/main.o"}
-        record = {"schema": 2, "subject": subject, "entries": list(entries)}
+        record = {"schema": 1, "subject": subject, "entries": list(entries)}
         self.file.parent.mkdir(parents=True, exist_ok=True)
         self.file.write_text(json.dumps(record))
 
@@ -216,7 +216,7 @@ class FindTest(unittest.TestCase):
         entry |= {"command": f"git log {self.commit}..{tip}"}
         file.parent.mkdir(parents=True)
         file.write_text(
-            json.dumps({"schema": 2, "subject": subject, "entries": [entry]})
+            json.dumps({"schema": 1, "subject": subject, "entries": [entry]})
         )
         with (
             contextlib.chdir(self.tree),

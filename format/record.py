@@ -111,10 +111,9 @@ ARCHES = frozenset(
 COMPILERS = frozenset({"clang", "gcc"})
 # What an entry says a run reported, which its other fields do not decide.
 REPORTED = frozenset({"status", "exit", "output", "invocations"})
-# The version of the format a file follows, which krecord writes, and those a
-# reader takes: each version adds to the one before (CHANGES.md).
-SCHEMA = 2
-VERSIONS = frozenset({1, 2})
+# The version of the format a file follows: the one krecord writes and a
+# reader takes (CHANGES.md).
+SCHEMA = 1
 # What ends the name of a file being written, which starts with a dot.
 TEMPORARY = ".tmp"
 # What git describe --dirty adds to the name of a tree with changes.

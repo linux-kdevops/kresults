@@ -131,7 +131,7 @@ class ObjectsTest(unittest.TestCase):
         self.assertEqual(self.facts, wanted + "unbuilt=block/unbuilt.c\nobjects=2\n")
         self.assertEqual(list(validate.check(self.records)), [])
         wanted = {
-            "schema": 2,
+            "schema": 1,
             "commit": self.head,
             "config": f"sha256:{digest}",
             "objects": ["block/built.o", "block/includer.o"],

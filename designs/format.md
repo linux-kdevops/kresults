@@ -3,11 +3,12 @@
 # The format: decisions
 
 `format/README.md` is the format as it stands. A change to it raises the
-version (`format/CHANGES.md`) once a version is released. Until then a
-decision changes the newest version in place, as the days and releases
-and the thread left out of the records did: a version tells a reader of
-published records what to expect, and with none published it tells
-nobody anything.
+version (`format/CHANGES.md`) once a version is released. Until then the
+format has one version, 1, and a decision changes it in place, as the
+days and releases and the thread left out of the records did: a version
+tells a reader of published records what to expect, and with none
+published it tells nobody anything. No field is refused by the version
+of its file, and a reader refuses a file of any other number.
 
 ## Decided
 

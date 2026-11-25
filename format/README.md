@@ -2,7 +2,7 @@
 
 # The records
 
-This is version 2 of the format of the records ([CHANGES.md]), which
+This is version 1 of the format of the records ([CHANGES.md]), which
 this repository keeps on its `records` branch. Any producer may write
 them: a CI system, or a developer's own scripts.
 [record.schema.json], [series.schema.json], [posted.schema.json] and
@@ -39,7 +39,7 @@ sparse, built two ways:
 
 ```json
 {
-  "schema": 2,
+  "schema": 1,
   "subject": {"project": "linux", "commit": "1da4e6e1d71d…",
               "file": "init/main.o"},
   "entries": [

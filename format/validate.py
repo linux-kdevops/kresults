@@ -31,8 +31,8 @@ from record import (
     JOIN,
     KMSG,
     OBJECTS,
+    SCHEMA,
     UNTAGGED,
-    VERSIONS,
     YEAR,
     is_commit_in,
     is_message,
@@ -101,22 +101,12 @@ class Objects(TypedDict):
     config: str
 
 
-# The versions this validator knows. A file of any other is refused, so a
-# reader learns a version before a producer writes it (CHANGES.md).
-KNOWN = VERSIONS
 # The abbreviated hash in the name git describe gives a commit that no tag
 # names: all of the name, or what follows a tag and a count.
 HASH = re.compile(r"(?:.+-\d+-g)?([0-9a-f]{12,})")
 # A home directory where a path starts, or right after an option as in
 # -I/home/x. Inside a longer path, home is a directory of the tree.
 HOME = re.compile(r"(?<![\w.~])(?:-\w+)?/(?:home|Users)/[^/\s]")
-# The fields of an entry each version after the first added, and the version.
-ADDED = {"shape": 2, "tests": 2}
-INVOKED = {"fingerprint": 2, "kmsg": 2}
-# The same of an invocation's machine.
-MACHINE = {"virtual": 2, "device": 2}
-# The version that added a cover letter's prefixes.
-PREFIXED = 2
 # How an invocation names its kernel log: by the SHA-256 of what it holds.
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 # The fields of a suite's whole run, as blktests/GROUP.json,
@@ -408,11 +398,10 @@ def check_entry(entry: Entry, *, built: bool | None) -> Iterator[str]:
         yield f"is a {entry['status']}, and only a skip is expected or not"
 
 
-def check_added(place: Place, record: Record) -> Iterator[str]:
-    """Yield what a record holds of the fields a version added after its own.
+def check_whole(place: Place, record: Record) -> Iterator[str]:
+    """Yield the fields of a suite's whole run that another record holds.
 
-    And of a whole run's fields, on a record that is none of a suite's: a
-    benchmark's may name the shape, and no other record either.
+    A benchmark's record may name the shape, and no other record either.
     """
     group = len(place.below) == GROUP_DEPTH and place.below[0] in SUITES
     benchmark = bool(BENCHMARKS.intersection(place.below[:1]))
@@ -422,20 +411,6 @@ def check_added(place: Place, record: Record) -> Iterator[str]:
         held = sorted(fields.keys() & alone)
         if held and not group:
             yield f"entry {number} has {', '.join(held)}, of a suite's whole run alone"
-        for name, version in ADDED.items():
-            if record["schema"] < version and name in fields:
-                yield f"entry {number} has {name}, which version {version} added"
-        for name, version in INVOKED.items():
-            invoked = any(name in one for one in entry["invocations"])
-            if record["schema"] < version and invoked:
-                yield f"entry {number} has {name}, which version {version} added"
-        machines = [
-            cast("dict[str, object]", one["machine"]) for one in entry["invocations"]
-        ]
-        for name, version in MACHINE.items():
-            invoked = any(name in machine for machine in machines)
-            if record["schema"] < version and invoked:
-                yield f"entry {number} has {name}, which version {version} added"
 
 
 def check_logs(file: Path, place: Place, record: Record) -> Iterator[str]:
@@ -478,13 +453,11 @@ def check_record(place: Place, record: Record) -> Iterator[str]:
     elif place.name != subject["message_id"]:
         yield f"lies under {place.name}/, not {subject['message_id']}/"
     yield from check_entries(place, record["entries"])
-    yield from check_added(place, record)
+    yield from check_whole(place, record)
 
 
 def check_series(place: Place, series: Series) -> Iterator[str]:
     yield from check_commit(place, series["commit"])
-    if series["schema"] < PREFIXED and "prefixes" in series.get("cover", {}):
-        yield f"cover has prefixes, which version {PREFIXED} added"
     commits = series["commits"]
     last = commits[-1]["commit"] if commits else series["base"]
     if series["commit"] != last:
@@ -559,7 +532,7 @@ def check_json(file: Path, place: Place) -> Iterator[str]:
     if not isinstance(version, int):
         yield "has no integer schema"
         return
-    if version not in KNOWN:
+    if version != SCHEMA:
         yield f"schema {version} is not a version this validator knows"
         return
     kind = kind_of(place)

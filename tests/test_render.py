@@ -2036,7 +2036,7 @@ class Parse(unittest.TestCase):
             (5, "not a JSON object"),
             ("status unknown", "not a JSON object"),
             (["status"], "not a JSON object"),
-            (record(schema=3), "schema is none of 1, 2"),
+            (record(schema=2), "schema is not 1"),
             (record(schema=True), "schema is not an integer"),
             (without(record(), "subject"), "no subject"),
             ({**record(), "subject": "s"}, "subject is not a JSON object"),
@@ -2180,7 +2180,7 @@ class Parse(unittest.TestCase):
             (without(series_json(), "trees"), "no trees"),
             (series_json(message_id="../../x"), "message_id is not a Message-ID"),
             (series_json(message_id="a@b/c"), "message_id is not a Message-ID"),
-            (series_json(schema=3), "schema is none of 1, 2"),
+            (series_json(schema=2), "schema is not 1"),
         ):
             with self.subTest(reason=reason):
                 with self.assertRaises(render.RecordError) as raised:
@@ -2233,7 +2233,7 @@ class CoverLetter(unittest.TestCase):
             ),
             ("patches", "2", "patches is not an integer"),
             ("subject", None, "subject is not a string"),
-            ("schema", 3, "schema is none of 1, 2"),
+            ("schema", 2, "schema is not 1"),
         ):
             with (
                 self.subTest(field=field),

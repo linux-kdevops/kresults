@@ -65,7 +65,7 @@ from record import (
     JOIN,
     KMSG,
     OBJECTS,
-    VERSIONS,
+    SCHEMA,
     YEAR,
     Timed,
     apart,
@@ -1216,9 +1216,8 @@ def strings(data: Mapping[str, object], name: str) -> tuple[str, ...]:
 
 def schema(data: object) -> Mapping[str, object]:
     fields = json_object(data, "not a JSON object")
-    if want(fields, "schema", int, "an integer") not in VERSIONS:
-        known = ", ".join(map(str, sorted(VERSIONS)))
-        raise RecordError(f"schema is none of {known}")
+    if want(fields, "schema", int, "an integer") != SCHEMA:
+        raise RecordError(f"schema is not {SCHEMA}")
     return fields
 
 
