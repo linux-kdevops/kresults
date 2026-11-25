@@ -7,6 +7,19 @@ including a change of meaning that leaves the fields as they are, raises
 the version by one and adds its entry here: what was added, changed and
 removed, and what a reader of the version before must do.
 
+## 3
+
+Added: `shape` on a benchmark's entry, which a run of a group of tests
+alone had; `virtual` in an invocation's `machine`, whether it is a guest;
+and `device` there, the device a benchmark ran on. Changed: a benchmark's
+record is named for the model of its device, `fio/MODEL/JOB.json`, one
+directory where version 2 allowed a path.
+
+A file of version 2 holds none of the three, and is a file of version 3
+as it stands: a reader of version 3 reads both. A benchmark's record of
+version 2 that lies under more than one directory is moved under its
+device's model. A reader of version 2 refuses a file of version 3.
+
 ## 2
 
 Added: an entry's `shape`, the machine under test as its producer hashes

@@ -456,6 +456,78 @@ class Validate(unittest.TestCase):
             files, test, "entry 1 has shape, tests, of a suite's whole run alone"
         )
 
+    def test_a_benchmark_names_its_shape_and_its_device(self) -> None:
+        sampled = f"{COMMIT}/fio/qemu-nvme-ctrl/atomic-merge.json"
+        ran = built(TINY, entry("fio atomic-merge.fio", config=CONFIG))
+        ran["shape"] = f"sha256:{HEX}"
+        device: Json = {
+            "model": "QEMU NVMe Ctrl",
+            "firmware": "11.1.3",
+            "transport": "pcie",
+            "size": 2**30,
+            "queue": {"logical_block_size": "4096", "scheduler": "[none]"},
+            "nvme": {"nsfeat": 118, "sn_format": "ascii"},
+        }
+        ran["invocations"][0]["machine"] |= {"virtual": True, "device": device}
+        files = good()
+        files[sampled] = record({"commit": TIP}, ran) | {"schema": 3}
+        self.assertEqual(problems(files), [])
+        # Neither version before had any of them.
+        for version in (1, 2):
+            at(files, sampled)["schema"] = version
+            found = [problem for _, problem in problems(files)]
+            added = "which version 3 added"
+            wanted = [
+                f"entry 1 has a benchmark's shape, {added}",
+                f"entry 1 has virtual, {added}",
+                f"entry 1 has device, {added}",
+            ]
+            first = ["entry 1 has shape, which version 2 added"] * (version == 1)
+            self.assertEqual(found, first + wanted)
+        at(files, sampled)["schema"] = 3
+        # A benchmark's run is no group's.
+        first_entry(files, sampled)["tests"] = 1
+        self.assert_problem(
+            files, sampled, "entry 1 has tests, of a suite's whole run alone"
+        )
+        del first_entry(files, sampled)["tests"]
+        # A record without them is one still.
+        del first_entry(files, sampled)["shape"]
+        first_entry(files, sampled)["invocations"] = [invocation()]
+        self.assertEqual(problems(files), [])
+        # One directory names the device.
+        files[f"{COMMIT}/fio/dev/disk/by-id/x/atomic-merge.json"] = files.pop(sampled)
+        self.assertEqual([problem for _, problem in problems(files)], [UNKNOWN])
+
+    def test_a_device(self) -> None:
+        device: Json = {"model": "QEMU NVMe Ctrl", "size": 2**30}
+        for held, problem in (
+            (device, None),
+            (device | {"serial": "1234"}, "Additional properties are not allowed"),
+            (device | {"wwid": "eui.1"}, "Additional properties are not allowed"),
+            ({"model": "QEMU NVMe Ctrl"}, "'size' is a required property"),
+            ({"size": 1}, "'model' is a required property"),
+            (device | {"model": ""}, "should be non-empty"),
+            (device | {"size": 0}, "less than the minimum"),
+            (device | {"firmware": 11}, "is not of type 'string'"),
+            (device | {"queue": {"nr_requests": 2}}, "is not of type 'string'"),
+            (device | {"queue": {"Scheduler": "none"}}, "does not match"),
+            (device | {"nvme": {"mdts": 7.5}}, "is not of type 'integer', 'string'"),
+            (device | {"nvme": {"MDTS": 7}}, "does not match"),
+        ):
+            with self.subTest(held=held):
+                files = good()
+                at(files, TEST)["schema"] = 3
+                first_entry(files, TEST)["invocations"][0]["machine"]["device"] = held
+                if problem is None:
+                    self.assertEqual(problems(files), [])
+                else:
+                    self.assert_problem(files, TEST, problem)
+        files = good()
+        at(files, TEST)["schema"] = 3
+        first_entry(files, TEST)["invocations"][0]["machine"]["virtual"] = "yes"
+        self.assert_problem(files, TEST, "is not of type 'boolean'")
+
     def test_a_run_names_the_kernel_log_its_commit_keeps(self) -> None:
         log = "[    1.000000] WARNING: at block/blk-core.c:1\n"
         digest = hashlib.sha256(log.encode()).hexdigest()
@@ -1058,8 +1130,8 @@ class Validate(unittest.TestCase):
 
     def test_unknown_version(self) -> None:
         files = good()
-        at(files, SPARSE)["schema"] = 3
-        self.assert_problem(files, SPARSE, "schema 3 is not a version")
+        at(files, SPARSE)["schema"] = 4
+        self.assert_problem(files, SPARSE, "schema 4 is not a version")
 
     def test_no_version(self) -> None:
         files = good()

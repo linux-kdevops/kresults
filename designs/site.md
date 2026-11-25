@@ -284,10 +284,27 @@ About is Octicons', under MIT.
   overlap and each side has three samples or more. Where they overlap it
   says within noise, and with fewer samples nothing: two runs of one
   kernel differ, and one sample a side would call that a change. The
-  base's samples are those of its entry that ran the same job. No
+  base's samples are those of its entry that ran the same job on a
+  machine of the same `shape`, or of none where the series' has none.
+  Both sides' samples are of machines like the one of the series' latest
+  run, as run times are, and here like is narrower: the same arch, CPU,
+  CPU count, memory to a GiB, `virtual`, and device by its model,
+  firmware, transport, size and `nvme` fields. A base's page takes the
+  machine of its own latest run. Runs on any other machine are left out,
+  and the note counts them: an NVMe drive and a guest's emulated one are
+  not one spread. Memory is to a GiB since two kernels leave a guest
+  different totals. The device's `queue` takes no part, since the kernel
+  under test makes it and a series may change it. No
   verdict comes of a number: a record's status says its benchmark ran,
   and the counts of a page are of statuses. A note under the table says
   what a cell holds, since `81 (81..81, 1)` names none of its parts.
+- An entry's run names its machine as virtual or not where the record
+  says, and its device on a line of its own: the model, firmware,
+  transport and size, then the `queue` and `nvme` fields as the record
+  has them. Where the series' latest run and that of the base's entry it
+  is set against differ in a `queue` attribute, a line under the run
+  gives each such attribute with both values: that difference is often
+  what the series is for, and two lists of thirty attributes hide it.
 - A whole row is a link. Safari positions no table row, so the link's
   box is each cell and not the row.
 - The series table has a fixed layout with one set of column widths. A

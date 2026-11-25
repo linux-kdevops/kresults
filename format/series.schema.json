@@ -24,7 +24,8 @@
       "description": "The format version the file follows (format/CHANGES.md)",
       "enum": [
         1,
-        2
+        2,
+        3
       ]
     },
     "commit": {

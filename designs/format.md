@@ -206,6 +206,32 @@ public, a change raises the version (`format/CHANGES.md`).
   `.config`. The file's name is in the command and its content is not:
   the numbers of two jobs under one name must not be read as samples of
   one.
+- A benchmark's entry may name the `shape` of its machine, as a group's
+  whole run does. The facts of a machine do not tell two guests apart
+  that differ in a drop-in of QEMU, and their numbers would be samples
+  of one entry. Real hardware is made of no files and has no shape, so
+  the field stays optional, and an entry without one is set against one
+  without.
+- An invocation's `machine` says whether it is `virtual` and, for a
+  benchmark, names the `device` under test. A number means nothing
+  without the device it was measured on, and a guest may show its host's
+  CPU model, so `cpu` does not say that a machine is a guest. The
+  producer assembles the device, as it extracts the metrics: sysfs and
+  `nvme id-ctrl` are each a tool's output. A device has the fields the
+  schema lists and no other, so that no producer adds a serial number, a
+  wwid, a uuid, an nguid or an eui to a tree that is published. `queue`
+  is the kernel's view of the device, which a series under test changes,
+  so it takes no part in whether two runs were on like machines; what
+  the device reports of itself does. `krecord sample` alone writes
+  `virtual`, from whether it was given a QEMU; the suites' subcommands
+  leave it out.
+- A benchmark's record is named for the model of its device, as a slug.
+  A kernel's name, `nvme0n1`, moves between boots, and a link of
+  `/dev/disk/by-id` holds the serial number and made a path of several
+  directories. The cost is that two devices of one model in one machine
+  share a record, and nothing in it tells their samples apart.
+  `krecord sample` refuses an `--output` whose directory is not the slug
+  of its `--device`; `validate` does not hold a record to it.
 - A record's name may name the compiler, filled from the `.config`.
   `W=1e` keeps the runs of two compilers apart, and a producer that
   named neither would write its line once per compiler.

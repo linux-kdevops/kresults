@@ -155,7 +155,7 @@
         },
         {
           "command": "fio JOB",
-          "record": "fio/*/**.json",
+          "record": "fio/*/*.json",
           "reads": "build"
         },
         {

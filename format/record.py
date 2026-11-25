@@ -113,8 +113,8 @@ COMPILERS = frozenset({"clang", "gcc"})
 REPORTED = frozenset({"status", "exit", "output", "invocations"})
 # The version of the format a file follows, which krecord writes, and those a
 # reader takes: each version adds to the one before (CHANGES.md).
-SCHEMA = 2
-VERSIONS = frozenset({1, 2})
+SCHEMA = 3
+VERSIONS = frozenset({1, 2, 3})
 # What ends the name of a file being written, which starts with a dot.
 TEMPORARY = ".tmp"
 # What git describe --dirty adds to the name of a tree with changes.
@@ -208,7 +208,8 @@ def above(base: Sequence[float], series: Sequence[float]) -> bool | None:
 class Timed:
     """An entry as a comparison of run times reads it."""
 
-    # What it ran: its tools, its command, its environment and its job.
+    # What it ran: its tools, its command, its environment and its job, and
+    # the shape of the machine it ran on.
     ran: Hashable
     config: str | None
     status: str
@@ -233,7 +234,7 @@ def label_of(cpu: str, cpus: int, memory: int) -> str:
 def timed_of(entry: Json) -> Timed:
     """Return an entry of a record file as a comparison of run times reads it."""
     tools = [(one["name"], one["version"], one["build"]) for one in entry["tools"]]
-    ran = (tuple(tools), entry["command"], tuple(sorted(entry["env"].items())))
+    run = (tuple(tools), entry["command"], tuple(sorted(entry["env"].items())))
     invocations = sorted(entry["invocations"], key=lambda one: one["started"])
     runs = tuple(
         (
@@ -243,7 +244,8 @@ def timed_of(entry: Json) -> Timed:
         )
         for one in invocations
     )
-    return Timed((*ran, entry.get("job")), entry.get("config"), entry["status"], runs)
+    ran = (*run, entry.get("job"), entry.get("shape"))
+    return Timed(ran, entry.get("config"), entry["status"], runs)
 
 
 def stand_in(now: Timed, base: Sequence[Timed]) -> Timed | None:

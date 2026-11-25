@@ -163,6 +163,29 @@ class Layout(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "record reads the tree with git")
+class StandIn(unittest.TestCase):
+    def test_a_base_of_the_same_shape_stands_in(self) -> None:
+        def ran(started: str, **shape: str) -> record.Timed:
+            machine = {"arch": "x86_64", "cpu": "Example", "cpus": 2, "memory": 2**31}
+            invocation = {"started": started, "seconds": 1, "machine": machine}
+            entry: Json = {"tools": [], "command": "fio a.fio", "env": {}, **shape}
+            return record.timed_of(
+                entry | {"status": "pass", "invocations": [invocation]}
+            )
+
+        one, other = ("sha256:" + digit * 64 for digit in "12")
+        bare, shaped = ran("2026-01-02T03:04:05Z"), ran(
+            "2026-01-02T03:04:06Z", shape=one
+        )
+        later = ran("2026-01-02T03:04:07Z", shape=other)
+        base = [bare, shaped, later]
+        self.assertIs(
+            record.stand_in(ran("2026-01-03T00:00:00Z", shape=one), base), shaped
+        )
+        self.assertIs(record.stand_in(ran("2026-01-03T00:00:00Z"), base), bare)
+        self.assertIsNone(record.stand_in(shaped, [bare, later]))
+
+
 class Write(unittest.TestCase):
     def test_a_file_is_written_under_a_hidden_name(self) -> None:
         with tempfile.TemporaryDirectory() as top:
@@ -684,7 +707,7 @@ class RecordTest(unittest.TestCase):
         self.assertIn(f"record: {series / 'b4' / 'mbox.json'}\n", said)
         self.assertIn(f"series: {series / 'series.json'}\n", said)
         posted = {
-            "schema": 2,
+            "schema": 3,
             "message_id": "topic@example.org",
             "subject": "[PATCH v2 0/3] A topic",
             "author": "A Developer <dev@example.org>",

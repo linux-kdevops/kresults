@@ -2,7 +2,7 @@
 
 # The records
 
-This is version 2 of the format of the records ([CHANGES.md]), which
+This is version 3 of the format of the records ([CHANGES.md]), which
 this repository keeps on its `records` branch. Any producer may write
 them: a CI system, or a developer's own scripts.
 [record.schema.json], [series.schema.json], [posted.schema.json] and
@@ -39,7 +39,7 @@ sparse, built two ways:
 
 ```json
 {
-  "schema": 2,
+  "schema": 3,
   "subject": {"project": "linux", "commit": "1da4e6e1d71d…",
               "file": "init/main.o"},
   "entries": [
@@ -90,7 +90,8 @@ A producer adds a run to the entry it equals, or adds an entry, and
 writes the file whole. One whose push is refused fetches, adds its runs
 to the records as they now stand, and pushes again. An entry of a series
 is set against the entry of its base with the same build, tools, command
-and environment. A reader says when their `.config` differs.
+and environment, and a benchmark's with the same `job` and `shape` as
+well. A reader says when their `.config` differs.
 
 A run filed can stand for one that would repeat it: on the same commit,
 under a `.config` of the same SHA-256, with the same tools of the same
@@ -164,6 +165,12 @@ made is the `config` of the command that runs next.
 `fio` takes one, absent for a command that takes none. A job changed
 under the same name measures something else, so its runs are another
 entry.
+
+A benchmark's entry may have `shape`, as the run of a whole group has it
+(below): `sha256:` and the SHA-256 of what makes the machine under test.
+Two runs on machines made of different files, as with and without a
+drop-in of QEMU, are two entries, and not samples of one. An entry of a
+run on real hardware, which no files make, has none.
 
 ## Verdicts
 
@@ -274,6 +281,41 @@ Each invocation carries every field:
   gives it, `cpu` as lscpu's Model name, `cpus` as nproc counts them,
   and `memory` in bytes. For a test, the machine under test.
 
+A `machine` may also say whether it is `virtual`, a guest of a
+hypervisor: `true` or `false`, and absent where the producer does not
+say. `krecord sample` writes `true` for a run given the QEMU the machine
+ran on, and `false` for any other.
+
+The `machine` of a benchmark's run may carry `device`, the device under
+test, as the producer read it on the machine:
+
+```json
+{"model": "QEMU NVMe Ctrl", "firmware": "11.1.3", "transport": "pcie",
+ "size": 1073741824,
+ "queue": {"logical_block_size": "4096",
+           "atomic_write_max_bytes": "65536",
+           "scheduler": "[none] mq-deadline"},
+ "nvme": {"nsfeat": 118, "nawun": 15, "awupf": 15, "mdts": 7}}
+```
+
+- `model`: the model the device reports;
+- `size`: its size in bytes;
+- `firmware` and `transport`: its firmware revision, and how it is
+  attached, as `pcie`, each where known;
+- `queue`: the attributes of the device's `queue/` directory in sysfs,
+  each name with the string sysfs prints;
+- `nvme`: fields of the NVMe Identify Controller and Identify Namespace
+  structures that the block layer does not show, each by its name there,
+  with its number or its text.
+
+A name in `queue` or `nvme` is of lowercase letters, digits and `_`. A
+device has no other field. The records are published, so nothing that
+tells one device from another of its model is recorded: no serial
+number, wwid, uuid, nguid or eui. The producer assembles the object, as
+it extracts the metrics. `queue` is what the kernel under test makes of
+the device, so a series may change it, and it takes no part in whether
+two runs were on like machines; every other field of a `machine` does.
+
 An invocation may also carry `resources`, what the run took, as the
 kernel accounts for it in the cgroup of the command. Every figure is a
 total or a peak over the whole run, and one the host cannot give is left
@@ -335,7 +377,9 @@ The producer takes them from what the tool wrote; the format parses no
 tool's output. Like `seconds` and `resources`, they take no part in
 whether two runs are equal, so each further run of a benchmark is one
 more invocation of its entry and the entry holds the samples. Nothing
-else keeps how they spread: a reader computes what it shows from them.
+else keeps how they spread: a reader computes what it shows from them,
+and sets samples against each other only where they are of like machines
+(above).
 
 `krecord` reads them as the command exits, from `cpu.stat`, the three
 `pressure` files, `memory.peak`, `memory.swap.peak`, `memory.events`,
@@ -379,7 +423,7 @@ linux/                                   the project
 │           ├── clang-tidy/init/main.o.json
 │           ├── sparse/init/main.o.json  make C=2 init/main.o
 │           ├── blktests/nvme0n1/block/003.json
-│           ├── fio/nvme0n1/atomic-merge.json
+│           ├── fio/qemu-nvme-ctrl/atomic-merge.json
 │           └── fstests/xfs_bs4k_ss512/generic/001.json
 └── v7.4/                                a release
     └── v7.4-rc2-470-g7e1392a42ea2/      a base, of every series on it
@@ -493,9 +537,13 @@ qemu/                                    another project
     under: `blktests/nvme0n1_tr_loop/nvme/035.json`. A group that did not
     run is named alone, `blktests/nvme0n1/block.json`, and a group's whole
     run is named alone under `blktests/`, `blktests/block.json`;
-  - a benchmark by its tool, then the device it ran on and its job
-    file's name without the suffix: `fio/nvme0n1/atomic-merge.json` for
-    `fio atomic-merge.fio`.
+  - a benchmark by its tool, then the model of the device it ran on and
+    its job file's name without the suffix:
+    `fio/qemu-nvme-ctrl/atomic-merge.json` for `fio atomic-merge.fio` on
+    a QEMU NVMe Ctrl. The model is in lower case, each run of characters
+    other than `a` to `z` and `0` to `9` one `-`, with none at either
+    end. A kernel's name for a device, `nvme0n1`, can change with a boot,
+    and a link of `/dev/disk/by-id` holds the serial number.
 
   The same tool run with other flags is another entry of the same
   record, as `checkpatch.pl` is with and without `--strict`.

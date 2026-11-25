@@ -633,6 +633,39 @@ class RenderError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class Device:
+    """The device a benchmark ran on, as an invocation's machine names it."""
+
+    model: str
+    # In bytes.
+    size: int
+    firmware: str | None = None
+    transport: str | None = None
+    # The attributes of its queue/ in sysfs, which the kernel under test
+    # makes, and the Identify fields it reports, each by name.
+    queue: tuple[tuple[str, str], ...] = ()
+    nvme: tuple[tuple[str, int | str], ...] = ()
+
+    @property
+    def hardware(self) -> tuple[object, ...]:
+        """What it reports of itself, whatever kernel reads it."""
+        return self.model, self.firmware, self.transport, self.size, self.nvme
+
+    @property
+    def text(self) -> str:
+        """It on one line: "QEMU NVMe Ctrl, firmware 1, pcie, 1.0 GiB; queue a 1"."""
+        said = [self.model]
+        said += [f"firmware {self.firmware}"] if self.firmware else []
+        said += [self.transport] if self.transport else []
+        groups = [", ".join([*said, bytes_text(self.size)])]
+        for group, held in (("queue", self.queue), ("nvme", self.nvme)):
+            if held:
+                pairs = ", ".join(f"{name} {value}" for name, value in held)
+                groups.append(f"{group} {pairs}")
+        return "; ".join(groups)
+
+
+@dataclass(frozen=True, slots=True)
 class Host:
     """The machine a command ran on, as an invocation names it.
 
@@ -644,11 +677,23 @@ class Host:
     cpu: str
     cpus: int
     memory: int
+    # Whether it is a guest, or None where its producer does not say.
+    virtual: bool | None = None
+    device: Device | None = None
 
     @property
     def label(self) -> str:
         """Its machine type: the CPU, how many, and the memory to a GiB."""
         return label_of(self.cpu, self.cpus, self.memory)
+
+    @property
+    def kind(self) -> tuple[object, ...]:
+        """What two machines share for their samples to be set against each other.
+
+        The device's queue is no part: a series changes it (designs/site.md).
+        """
+        device = self.device.hardware if self.device else None
+        return self.machine, self.label, self.virtual, device
 
 
 @dataclass(frozen=True, slots=True)
@@ -818,11 +863,11 @@ class Record:
     config: str | None = None
     # The same of the job file a benchmark ran, or None.
     job: str | None = None
+    # The same of what makes the machine under test, or None.
+    shape: str | None = None
     # Of a skip, whether the producer's list of expected skips names it; None
     # where it gave no list.
     expected: bool | None = None
-    # What every invocation measured, the oldest first: a benchmark's samples.
-    metrics: tuple[Metric, ...] = ()
     seconds: float | None = None
     # Of a test that left no result: the console's line that shows the crash.
     crash: str | None = None
@@ -855,7 +900,13 @@ class Record:
     @property
     def ran(self) -> tuple[object, ...]:
         """What it ran, which a base's entry must equal to be set against it."""
-        return self.tools, self.command, tuple(sorted(self.env)), self.job
+        ran = self.tools, self.command, tuple(sorted(self.env))
+        return *ran, self.job, self.shape
+
+    @property
+    def measured(self) -> tuple[Invocation, ...]:
+        """Its runs that measured numbers, the oldest first."""
+        return tuple(run for run in self.invocations if run.metrics)
 
     @property
     def unexpected(self) -> bool:
@@ -1223,6 +1274,47 @@ def parse_metric(data: object) -> Metric:
     return Metric(name, number, unit, better == "higher")
 
 
+def parse_pairs(
+    device: Mapping[str, object], name: str, *, numbers: bool
+) -> list[tuple[str, int | str]]:
+    """A map of a device, each name with its value, in the file's order.
+
+    numbers is whether a value may be an integer, and not text alone.
+    """
+    if name not in device:
+        return []
+    held = json_object(device[name], f"a device's {name} is not a JSON object")
+    kinds = (int, str) if numbers else (str,)
+    found: list[tuple[str, int | str]] = []
+    for key, value in held.items():
+        if isinstance(value, bool) or not isinstance(value, kinds):
+            raise RecordError(f"{key} of a device's {name} is of no kind it holds")
+        found.append((key, value))
+    return found
+
+
+def parse_device(data: object) -> Device:
+    fields = json_object(data, "device is not a JSON object")
+    queue = parse_pairs(fields, "queue", numbers=False)
+    return Device(
+        model=want(fields, "model", str, "a string"),
+        size=want(fields, "size", int, "an integer"),
+        firmware=optional(fields, "firmware", str, "a string"),
+        transport=optional(fields, "transport", str, "a string"),
+        queue=tuple((name, str(value)) for name, value in queue),
+        nvme=tuple(parse_pairs(fields, "nvme", numbers=True)),
+    )
+
+
+def virtual_of(machine: Mapping[str, object]) -> bool | None:
+    """Whether a machine is a guest; None where its producer does not say."""
+    if "virtual" not in machine:
+        return None
+    if not isinstance(virtual := machine["virtual"], bool):
+        raise RecordError("virtual is not a boolean")
+    return virtual
+
+
 def parse_invocation(data: object) -> Invocation:
     fields = json_object(data, "an invocation is not a JSON object")
     producer = json_object(member(fields, "producer"), "producer is not a JSON object")
@@ -1241,6 +1333,8 @@ def parse_invocation(data: object) -> Invocation:
             cpu=want(machine, "cpu", str, "a string"),
             cpus=want(machine, "cpus", int, "an integer"),
             memory=want(machine, "memory", int, "an integer"),
+            virtual=virtual_of(machine),
+            device=parse_device(machine["device"]) if "device" in machine else None,
         ),
         resources=parse_resources(fields["resources"]) if "resources" in fields else (),
         metrics=(
@@ -1358,12 +1452,8 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
         tools=tuple(map(parse_tool, items(fields, "tools", empty=False))),
         config=optional(fields, "config", str, "a string"),
         job=optional(fields, "job", str, "a string"),
+        shape=optional(fields, "shape", str, "a string"),
         expected=expected_of(fields, status),
-        metrics=tuple(
-            metric
-            for invocation in sorted(invoked, key=lambda found: found.started)
-            for metric in invocation.metrics
-        ),
         seconds=last.seconds,
         crash=last.crash,
         line=last.line,
@@ -2133,8 +2223,15 @@ class Comparison:
     # environment the series' did, so it is set against the base's
     # representative instead.
     ran_differently: bool = False
-    # The samples of the base's entry that ran what the series' ran.
+    # The samples of the base's entry that ran what the series' ran, on a
+    # machine like the one of the series' latest run, and how many of its
+    # runs with numbers ran on another.
     against: tuple[Metric, ...] = ()
+    unlike: int = 0
+    # Each attribute of the device's queue that the latest runs of the two
+    # entries differ in: its name, the base's value and the series', None
+    # where a side has none.
+    queue: tuple[tuple[str, str | None, str | None], ...] = ()
     # Of an UNSTABLE one: how the runs compare_entry() counts passed and
     # failed, the series', then the base's.
     sides: tuple[PassFail, PassFail] = (PassFail(), PassFail())
@@ -2437,13 +2534,42 @@ def compare_entry(
         return unsteady(found, pass_fail(ours), PassFail(), test=now.test is not None)
     then = max(same, key=lambda run: (run.config == now.config, run.started))
     theirs = [run for run in same if alike(run, then)]
-    found = dataclasses.replace(compare_records(now, then), against=then.metrics)
+    found = dataclasses.replace(
+        compare_records(now, then),
+        against=samples(then, now.host),
+        unlike=len(then.measured) - len(like(then, now.host)),
+        queue=requeued(now.host, then.host),
+    )
     counted = now.test is not None
     found = unsteady(found, pass_fail(ours), pass_fail(theirs), test=counted)
     took = run_times(
         timed(now), list(map(timed, mine or (now,))), list(map(timed, base))
     )
     return dataclasses.replace(found, took=took)
+
+
+def like(entry: Record, host: Host | None) -> list[Invocation]:
+    """An entry's runs with numbers on a machine like host, the oldest first."""
+    return [run for run in entry.measured if host and run.host.kind == host.kind]
+
+
+def samples(entry: Record, host: Host | None) -> tuple[Metric, ...]:
+    """What an entry's runs measured on a machine like host, the oldest first."""
+    return tuple(metric for run in like(entry, host) for metric in run.metrics)
+
+
+def requeued(
+    now: Host | None, then: Host | None
+) -> tuple[tuple[str, str | None, str | None], ...]:
+    """Each queue attribute two machines' devices differ in: name, then's, now's."""
+    if not (now and then and now.device and then.device):
+        return ()
+    ours, theirs = dict(now.device.queue), dict(then.device.queue)
+    return tuple(
+        (name, theirs.get(name), ours.get(name))
+        for name in dict.fromkeys([*ours, *theirs])
+        if ours.get(name) != theirs.get(name)
+    )
 
 
 def timed(entry: Record) -> Timed:
@@ -5393,14 +5519,29 @@ def invocation_html(record: Record) -> str:
         said += f", {lasting(record.seconds)}"
     if record.host:
         said += f" on {escape(record.host.label)}"
+        if record.host.virtual is not None:
+            said += ", virtual" if record.host.virtual else ", not virtual"
     if record.test is None:
         said += f", exit {record.exit}"
     if record.crash:
         said += "<br>The test left no result. The console of the machine shows "
         said += f"{mono(record.crash)}, and the output is from that console."
+    if record.host and record.host.device:
+        said += f"<br>Device {escape(record.host.device.text)}"
     if record.resources:
         said += f"<br>{escape(resources_text(record.resources))}"
     return f'<p class="note text-muted-sm">{said}</p>'
+
+
+def queue_html(comparison: Comparison | None) -> str:
+    """What of its device's queue a series' kernel made otherwise than its base's."""
+    if comparison is None or not comparison.queue:
+        return ""
+    said = "; ".join(
+        f"{mono(name)} {mono(ours or 'none')}, base {mono(theirs or 'none')}"
+        for name, theirs, ours in comparison.queue
+    )
+    return f'<p class="note text-muted-sm">Queue unlike the base\'s: {said}</p>'
 
 
 def lasting(seconds: float | None) -> str:
@@ -5488,12 +5629,12 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     ran, and the page's counts are of that. A series' run time is a row
     where each side has ENOUGH runs and its head gives the base's.
     """
-    samples: dict[str, list[Metric]] = {}
-    for metric in entry.metrics:
-        samples.setdefault(metric.name, []).append(metric)
+    found: dict[str, list[Metric]] = {}
+    for metric in samples(entry, entry.host):
+        found.setdefault(metric.name, []).append(metric)
     rows: list[list[str]] = []
-    for name, found in samples.items():
-        last, own = found[-1], [metric.value for metric in found]
+    for name, held in found.items():
+        last, own = held[-1], [metric.value for metric in held]
         label = f"{name} ({last.unit})" if last.unit else name
         if series:
             against = comparison.against if comparison else ()
@@ -5511,6 +5652,13 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     sides = ["Base", "Series"] if series else ["Samples"]
     head = ["Metric", *sides, "Series / base", ""] if series else ["Metric", *sides]
     note = f"{' and '.join(sides)}: {SPREAD}."
+    # Samples of two types of machine are not one spread (designs/site.md).
+    unlike = len(entry.measured) - len(like(entry, entry.host))
+    theirs_unlike = comparison.unlike if series and comparison else 0
+    if unlike or theirs_unlike:
+        left = [(unlike, "here"), (theirs_unlike, "on the base")]
+        counts = " and ".join(f"{count} {where}" for count, where in left if count)
+        note += f" Runs on a machine unlike the latest run's are left out: {counts}."
     return stats_table(head, rows) + f'<p class="note text-muted-sm">{note}</p>'
 
 
@@ -5557,7 +5705,7 @@ def entry_html(
     comparison = page.comparisons.get(key)
     if isinstance(entry, Record):
         body = command_html(entry) + (tools_html(entry) if tools else "")
-        body += invocation_html(entry)
+        body += invocation_html(entry) + queue_html(comparison)
         body += metrics_html(entry, comparison, series=page.series is not None)
         whole = url("", *output_file(key))
         base = base_href(page, key, root, base_ids)

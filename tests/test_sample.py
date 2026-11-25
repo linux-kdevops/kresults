@@ -17,6 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
+import record
 import sample
 import validate
 
@@ -30,7 +31,7 @@ CONFIG = (
     "CONFIG_X86_64=y\n"
 )
 COMMIT = "linux/v1.2/v1.2"
-RECORD = "fio/nvme0n1/atomic-merge.json"
+RECORD = "fio/qemu-nvme-ctrl/atomic-merge.json"
 VERSION = "fio-3.41-12-g0123456789ab"
 JOB = "[merge]\nrw=write\nbs=4k\n"
 # The facts of the machine under test, as the run copies them.
@@ -41,6 +42,20 @@ MACHINE = {
     ),
     "meminfo": "MemTotal:        2048 kB\n",
 }
+# The device under test, as the producer read it on the machine.
+DEVICE: Json = {
+    "model": "QEMU NVMe Ctrl",
+    "firmware": "11.1.3",
+    "transport": "pcie",
+    "size": 1073741824,
+    "queue": {
+        "logical_block_size": "4096",
+        "atomic_write_max_bytes": "65536",
+        "scheduler": "[none] mq-deadline",
+    },
+    "nvme": {"nsfeat": 118, "nawun": 15, "awupf": 15, "mdts": 7},
+}
+SHAPE = 64 * "5"
 METRICS = "iops\t12000.5\t1/s\thigher\nwrite_merges\t3\t\thigher\n"
 INVOCATION: Json = {
     "producer": {"name": "example-ci", "version": "1.0"},
@@ -52,7 +67,13 @@ INVOCATION: Json = {
         {"name": "iops", "value": 12000.5, "unit": "1/s", "better": "higher"},
         {"name": "write_merges", "value": 3, "unit": "", "better": "higher"},
     ],
-    "machine": {"arch": "x86_64", "cpu": "Example CPU", "cpus": 2, "memory": 2097152},
+    "machine": {
+        "arch": "x86_64",
+        "cpu": "Example CPU",
+        "cpus": 2,
+        "memory": 2097152,
+        "virtual": False,
+    },
 }
 
 
@@ -174,6 +195,106 @@ class SampleTest(unittest.TestCase):
         held = f"{self.records / COMMIT / RECORD} holds the run already"
         self.assertEqual(said, f"no record: {held}\n")
         self.assertEqual(len(self.read()["entries"][0]["invocations"]), 2)
+
+    def test_a_machine_of_another_shape_is_another_entry(self) -> None:
+        self.file(f"--shape={SHAPE}")
+        self.file(f"--shape={SHAPE}", started="2026-11-18T12:05:00Z")
+        self.file(f"--shape={64 * '6'}", started="2026-11-18T12:10:00Z")
+        # Real hardware has none.
+        self.file(started="2026-11-18T12:15:00Z")
+        entries = self.read()["entries"]
+        shapes = [entry.get("shape") for entry in entries]
+        self.assertEqual(shapes, [f"sha256:{SHAPE}", f"sha256:{64 * '6'}", None])
+        self.assertEqual([len(entry["invocations"]) for entry in entries], [2, 1, 1])
+        said = self.file("--shape=5555", started="2026-11-18T12:20:00Z")
+        why = "--shape 5555 is no SHA-256 in hexadecimal"
+        self.assertEqual(said, f"no record: {why}\n")
+
+    def test_a_machine_on_qemu_is_virtual(self) -> None:
+        # A QEMU of no package, as one built from its tree.
+        fakes = self.root / "bin"
+        fakes.mkdir()
+        printed = "QEMU emulator version 11.0.93 (v11.1.0-rc2-19-gc62733676086)"
+        scripts = {"qemu-system-x86_64": f"echo '{printed}'", "dpkg-query": "exit 1"}
+        for name, script in scripts.items():
+            (fakes / name).write_text(f"#!/bin/sh\n{script}\n")
+            (fakes / name).chmod(0o755)
+        release = self.root / "os-release"
+        release.write_text("ID=debian\n")
+        self.enterContext(mock.patch.object(record, "OS_RELEASE", release))
+        path = f"{fakes}{os.pathsep}{os.environ['PATH']}"
+        self.enterContext(mock.patch.dict(os.environ, {"PATH": path}))
+        self.file(f"--qemu={fakes / 'qemu-system-x86_64'}")
+        (entry,) = self.read()["entries"]
+        self.assertEqual([tool["name"] for tool in entry["tools"]], ["fio", "qemu"])
+        self.assertTrue(entry["invocations"][0]["machine"]["virtual"])
+
+    def device(self, held: object) -> str:
+        """Return why a device's file leaves no record, less the file's name."""
+        file = self.home / "device.json"
+        file.write_text(held if isinstance(held, str) else json.dumps(held))
+        said = self.file(f"--device={file}")
+        self.assertFalse(self.records.exists())
+        return said.removeprefix(f"no record: {file}")
+
+    def test_the_device_the_run_was_on(self) -> None:
+        file = self.home / "device.json"
+        file.write_text(json.dumps(DEVICE))
+        self.file(f"--device={file}")
+        (entry,) = self.read()["entries"]
+        self.assertEqual(entry["invocations"][0]["machine"]["device"], DEVICE)
+        # The model and the size alone are a device.
+        file.write_text(json.dumps({"model": "QEMU NVMe Ctrl", "size": 1}))
+        self.file(f"--device={file}", started="2026-11-18T12:05:00Z")
+        (entry,) = self.read()["entries"]
+        held = entry["invocations"][1]["machine"]["device"]
+        self.assertEqual(held, {"model": "QEMU NVMe Ctrl", "size": 1})
+
+    def test_a_record_is_named_for_the_model_of_its_device(self) -> None:
+        for model, slug in (
+            ("QEMU NVMe Ctrl", "qemu-nvme-ctrl"),
+            (" Samsung SSD 990 PRO 2TB ", "samsung-ssd-990-pro-2tb"),
+            ("WDC_WD40EFAX-68JH4N1", "wdc-wd40efax-68jh4n1"),
+            ("a/../b", "a-b"),
+        ):
+            with self.subTest(model=model):
+                self.assertEqual(sample.device_slug(model), slug)
+        file = self.home / "device.json"
+        file.write_text(json.dumps(DEVICE | {"model": "Other Ctrl"}))
+        said = self.file(f"--device={file}")
+        why = f"--output {RECORD} lies under qemu-nvme-ctrl, and the device is"
+        self.assertEqual(said, f"no record: {why} other-ctrl\n")
+        self.assertFalse(self.records.exists())
+
+    def test_a_device_file_that_does_not_fit_leaves_no_record(self) -> None:
+        cases: tuple[tuple[object, str], ...] = (
+            ("{", " is not JSON\n"),
+            ([DEVICE], " is no JSON object\n"),
+            (
+                DEVICE | {"serial": "1234", "wwid": "eui.1"},
+                " has serial, wwid, which a record holds of no device\n",
+            ),
+            ({"size": 1}, " has no model\n"),
+            ({"model": "QEMU NVMe Ctrl"}, " has no size\n"),
+            (DEVICE | {"model": ""}, ": model is no text\n"),
+            (DEVICE | {"model": "..."}, ": model names no directory\n"),
+            (DEVICE | {"firmware": 11}, ": firmware is no text\n"),
+            (DEVICE | {"transport": ""}, ": transport is no text\n"),
+            (DEVICE | {"size": 0}, ": size is no number of bytes\n"),
+            (DEVICE | {"size": "1G"}, ": size is no number of bytes\n"),
+            (DEVICE | {"size": True}, ": size is no number of bytes\n"),
+            (DEVICE | {"queue": list[str]()}, ": queue is no JSON object\n"),
+            (DEVICE | {"queue": {"Scheduler": "none"}}, ": queue names 'Scheduler'\n"),
+            (DEVICE | {"queue": {"nr_requests": 2}}, ": nr_requests of queue is 2\n"),
+            (DEVICE | {"nvme": {"mdts": 7.5}}, ": mdts of nvme is 7.5\n"),
+            (DEVICE | {"nvme": {"mdts": True}}, ": mdts of nvme is True\n"),
+        )
+        for held, why in cases:
+            with self.subTest(held=held):
+                self.assertEqual(self.device(held), why)
+        none = self.home / "none.json"
+        said = self.file(f"--device={none}")
+        self.assertEqual(said, f"no record: {none} does not exist\n")
 
     def test_another_job_is_another_entry(self) -> None:
         self.file("--job=atomic-merge.fio")

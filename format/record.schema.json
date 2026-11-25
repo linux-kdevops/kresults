@@ -14,7 +14,8 @@
       "description": "The format version the file follows (format/CHANGES.md)",
       "enum": [
         1,
-        2
+        2,
+        3
       ]
     },
     "subject": {
@@ -178,7 +179,7 @@
           "pattern": "^sha256:[0-9a-f]{64}$"
         },
         "shape": {
-          "description": "sha256: and the SHA-256 of what makes the machine under test, as its producer hashes it before it starts the machine; of a run of a group of tests alone",
+          "description": "sha256: and the SHA-256 of what makes the machine under test, as its producer hashes it before it starts the machine; of a run of a group of tests and of a benchmark alone",
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
         },
@@ -481,7 +482,69 @@
               "description": "The machine's memory, in bytes",
               "type": "integer",
               "minimum": 1
+            },
+            "virtual": {
+              "description": "Whether the machine is a guest of a hypervisor; absent where the producer does not say",
+              "type": "boolean"
+            },
+            "device": {
+              "description": "The device a benchmark ran on; absent for a run on none",
+              "$ref": "#/definitions/device"
             }
+          }
+        }
+      }
+    },
+    "device": {
+      "description": "A block device under test, as the producer read it on the machine. Nothing that names one device apart from another of its model is held, as a serial number, a wwid, a uuid, an nguid or an eui",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "size"
+      ],
+      "properties": {
+        "model": {
+          "description": "The model the device reports, such as QEMU NVMe Ctrl",
+          "type": "string",
+          "minLength": 1
+        },
+        "firmware": {
+          "description": "The firmware revision the device reports",
+          "type": "string",
+          "minLength": 1
+        },
+        "transport": {
+          "description": "How the device is attached, such as pcie",
+          "type": "string",
+          "minLength": 1
+        },
+        "size": {
+          "description": "The device's size, in bytes",
+          "type": "integer",
+          "minimum": 1
+        },
+        "queue": {
+          "description": "The attributes of the device's queue/ directory in sysfs, each name with the string sysfs prints: what the kernel under test makes of the device",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "nvme": {
+          "description": "Fields of the NVMe Identify Controller and Identify Namespace structures that the block layer does not show, each by its name there",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
           }
         }
       }

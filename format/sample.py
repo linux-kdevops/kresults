@@ -5,7 +5,7 @@ Run in the tree of the kernel that ran, once the run is over, with what
 krecord run reads of its unit and its host given instead:
 
     krecord sample --command 'fio atomic-merge.fio' \
-        --output fio/nvme0n1/atomic-merge.json --exit 0 \
+        --output fio/qemu-nvme-ctrl/atomic-merge.json --exit 0 \
         --started 2026-11-18T12:00:00Z --seconds 60 \
         --machine DIR --install DIR --config build/.config ...
 
@@ -13,8 +13,16 @@ krecord run reads of its unit and its host given instead:
 meminfo. --install names the directory the install of the command's tool
 left: version, the `git describe` of its source, and url, where that
 source can be read. --qemu names the QEMU the machine ran on, a second
-tool. --env names a variable the command read, as this program's
+tool: the invocation says the machine is virtual with it, and that it is
+not without. --env names a variable the command read, as this program's
 environment sets it.
+
+--shape names the machine under test, by the SHA-256 of what makes it, in
+hexadecimal: runs on machines of two shapes are two entries. --device
+names a file of the device the command ran on, a JSON object as README.md
+gives an invocation's: its model and size, and where known its firmware,
+transport, queue and nvme. --output then names the record's directory for
+the model, as device_slug() spells it.
 
 --line names a file with what the service manager of the machine showed
 of the unit that ran the command, as `systemctl show --property=ExecStart`
@@ -28,12 +36,14 @@ krecord run does.
 """
 
 import argparse
+import json
 import math
 import re
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
+from blktests import shape_of
 from record import (
     Json,
     NoRecordError,
@@ -70,6 +80,13 @@ NUMBER = re.compile(r"-?\d+(\.\d+)?([eE][-+]?\d+)?")
 BETTER = ("higher", "lower")
 # A line of --metrics: a name, a value, a unit and a way.
 FIELDS = 4
+# What a device's file may hold. Nothing that names one device apart from
+# another of its model is among them, as a serial number is: a record is
+# published (README.md).
+TEXTS = ("model", "firmware", "transport")
+MAPS = ("queue", "nvme")
+DEVICE = frozenset({*TEXTS, "size", *MAPS})
+NAME = re.compile(r"[a-z0-9_]+")
 
 
 def metrics_in(file: Path) -> list[Json]:
@@ -89,6 +106,43 @@ def metrics_in(file: Path) -> list[Json]:
         need(better in BETTER, f"{where}: {better!r} is neither higher nor lower")
         metrics[name] = {"name": name, "value": value, "unit": unit, "better": better}
     return list(metrics.values())
+
+
+def device_slug(model: str) -> str:
+    """Return a device's model as a record's directory names it."""
+    return re.sub(r"[^a-z0-9]+", "-", model.lower()).strip("-")
+
+
+def device_in(file: Path) -> Json:
+    """Return the device a file holds, as an invocation's machine names it."""
+    need(file.is_file(), f"{file} does not exist")
+    try:
+        device = json.loads(file.read_bytes())
+    except ValueError:
+        why = f"{file} is not JSON"
+        raise NoRecordError(why) from None
+    need(isinstance(device, dict), f"{file} is no JSON object")
+    other = ", ".join(sorted(device.keys() - DEVICE))
+    need(not other, f"{file} has {other}, which a record holds of no device")
+    for name in ("model", "size"):
+        need(name in device, f"{file} has no {name}")
+    for name in TEXTS:
+        text = device.get(name, "-")
+        need(isinstance(text, str) and text, f"{file}: {name} is no text")
+    size = device["size"]
+    whole = isinstance(size, int) and not isinstance(size, bool)
+    need(whole and size >= 1, f"{file}: size is no number of bytes")
+    need(device_slug(device["model"]), f"{file}: model names no directory")
+    for name in MAPS:
+        held = device.get(name, {})
+        need(isinstance(held, dict), f"{file}: {name} is no JSON object")
+        # sysfs prints text, and an Identify field is a number or text.
+        kinds = (str,) if name == "queue" else (str, int)
+        for key, value in held.items():
+            need(NAME.fullmatch(key), f"{file}: {name} names {key!r}")
+            fits = isinstance(value, kinds) and not isinstance(value, bool)
+            need(fits, f"{file}: {key} of {name} is {value!r}")
+    return device
 
 
 def file_sample(args: argparse.Namespace) -> None:
@@ -118,16 +172,23 @@ def file_sample(args: argparse.Namespace) -> None:
     entry |= {"build": built(config, settings, str(configuration_of(args)))}
     entry |= {"config": digest_of(settings)}
     entry |= {"job": digest_of(job.read_bytes())} if job else {}
+    entry |= {"shape": shape_of(args.shape)} if args.shape else {}
     entry |= {"status": "fail" if args.exit else "pass", "exit": args.exit}
     printed = printed_in(args.output_file)
     if any(printed):
         entry["output"] = output_of(printed, top)
     metrics = metrics_in(args.metrics) if args.metrics else []
+    machine = machine_of(args.machine) | {"virtual": args.qemu is not None}
+    if args.device:
+        machine["device"] = device = device_in(args.device)
+        named, slug = Path(args.output).parent.name, device_slug(device["model"])
+        why = f"--output {args.output} lies under {named}, and the device is {slug}"
+        need(named == slug, why)
     invocation = {**who, "started": args.started, "seconds": args.seconds}
     if args.line and args.line.is_file() and (line := line_of(args.line.read_text())):
         invocation["line"] = line
     invocation |= {"metrics": metrics} if metrics else {}
-    entry["invocations"] = [invocation | {"machine": machine_of(args.machine)}]
+    entry["invocations"] = [invocation | {"machine": machine}]
     filed = directory / args.output
     need(not recorded(filed, subject, entry), f"{filed} holds the run already")
     keep_config(directory, settings)
@@ -158,5 +219,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--line", type=Path, metavar="FILE")
     parser.add_argument("--metrics", type=Path, metavar="FILE")
     parser.add_argument("--job", type=Path, metavar="FILE")
+    parser.add_argument("--shape", metavar="HEX")
+    parser.add_argument("--device", type=Path, metavar="FILE")
     args = parser.parse_args(argv)
     return exit_of(lambda: file_sample(args), fails=False)

@@ -111,12 +111,18 @@ HOME = re.compile(r"(?<![\w.~])(?:-\w+)?/(?:home|Users)/[^/\s]")
 # The fields of an entry each version after the first added, and the version.
 ADDED = {"shape": 2, "tests": 2}
 INVOKED = {"fingerprint": 2, "kmsg": 2}
+# The same of an invocation's machine.
+MACHINE = {"virtual": 3, "device": 3}
+# The version that added a benchmark's shape.
+SAMPLED = 3
 # How an invocation names its kernel log: by the SHA-256 of what it holds.
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 # The fields of a suite's whole run, as blktests/GROUP.json,
 # fstests/SECTION.json and pynfs/nfsVERSION.json, and of no other record.
 GROUP_FIELDS = frozenset({"shape", "tests"})
 SUITES = frozenset({"blktests", "fstests", "pynfs"})
+# The benchmarks, whose entries name the shape of the machine as well.
+BENCHMARKS = frozenset({"fio"})
 GROUP_DEPTH = 2
 # A .config kept under its commit, by the SHA-256 of what it holds.
 KEPT = re.compile(r"([0-9a-f]{64})\.config")
@@ -403,19 +409,32 @@ def check_entry(entry: Entry, *, built: bool | None) -> Iterator[str]:
 def check_added(place: Place, record: Record) -> Iterator[str]:
     """Yield what a record holds of the fields a version added after its own.
 
-    And of a whole run's fields, on a record that is none of a suite's.
+    And of a whole run's fields, on a record that is none of a suite's: a
+    benchmark's may name the shape, and no other record either.
     """
     group = len(place.below) == GROUP_DEPTH and place.below[0] in SUITES
+    benchmark = bool(BENCHMARKS.intersection(place.below[:1]))
     for number, entry in enumerate(record["entries"], 1):
         fields = cast("dict[str, object]", entry)
-        held = sorted(fields.keys() & GROUP_FIELDS)
+        alone = GROUP_FIELDS - ({"shape"} if benchmark else set())
+        held = sorted(fields.keys() & alone)
         if held and not group:
             yield f"entry {number} has {', '.join(held)}, of a suite's whole run alone"
         for name, version in ADDED.items():
             if record["schema"] < version and name in fields:
                 yield f"entry {number} has {name}, which version {version} added"
+        if benchmark and record["schema"] < SAMPLED and "shape" in fields:
+            added = f"which version {SAMPLED} added"
+            yield f"entry {number} has a benchmark's shape, {added}"
         for name, version in INVOKED.items():
             invoked = any(name in one for one in entry["invocations"])
+            if record["schema"] < version and invoked:
+                yield f"entry {number} has {name}, which version {version} added"
+        machines = [
+            cast("dict[str, object]", one["machine"]) for one in entry["invocations"]
+        ]
+        for name, version in MACHINE.items():
+            invoked = any(name in machine for machine in machines)
             if record["schema"] < version and invoked:
                 yield f"entry {number} has {name}, which version {version} added"
 

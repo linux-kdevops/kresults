@@ -26,7 +26,7 @@ from http.client import HTTPConnection
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from itertools import takewhile
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import Any, TypedDict, cast
 from urllib.parse import unquote, urljoin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
@@ -2034,7 +2034,7 @@ class Parse(unittest.TestCase):
             (5, "not a JSON object"),
             ("status unknown", "not a JSON object"),
             (["status"], "not a JSON object"),
-            (record(schema=3), "schema is none of 1, 2"),
+            (record(schema=4), "schema is none of 1, 2, 3"),
             (record(schema=True), "schema is not an integer"),
             (without(record(), "subject"), "no subject"),
             ({**record(), "subject": "s"}, "subject is not a JSON object"),
@@ -2178,7 +2178,7 @@ class Parse(unittest.TestCase):
             (without(series_json(), "trees"), "no trees"),
             (series_json(message_id="../../x"), "message_id is not a Message-ID"),
             (series_json(message_id="a@b/c"), "message_id is not a Message-ID"),
-            (series_json(schema=3), "schema is none of 1, 2"),
+            (series_json(schema=4), "schema is none of 1, 2, 3"),
         ):
             with self.subTest(reason=reason):
                 with self.assertRaises(render.RecordError) as raised:
@@ -2231,7 +2231,7 @@ class CoverLetter(unittest.TestCase):
             ),
             ("patches", "2", "patches is not an integer"),
             ("subject", None, "subject is not a string"),
-            ("schema", 3, "schema is none of 1, 2"),
+            ("schema", 4, "schema is none of 1, 2, 3"),
         ):
             with (
                 self.subTest(field=field),
@@ -5229,6 +5229,44 @@ def sampled(*runs: Mapping[str, float], job: str | None = None) -> render.Record
     return render.parse_entry(found)
 
 
+# The device a benchmark ran on, and a machine with it.
+DEVICE: dict[str, Any] = {
+    "model": "QEMU NVMe <Ctrl>",
+    "firmware": "11.1.3",
+    "transport": "pcie",
+    "size": 2**30,
+    "queue": {
+        "logical_block_size": "4096",
+        "atomic_write_max_bytes": "65536",
+        "scheduler": "[none] mq-deadline",
+    },
+    "nvme": {"nsfeat": 118, "sn": "ascii"},
+}
+DISK: dict[str, Any] = MACHINE | {"cpus": 2, "memory": 2**31, "device": DEVICE}
+
+
+def on(
+    *runs: Mapping[str, float],
+    machine: Mapping[str, object] = MACHINE,
+    shape: str | None = None,
+    second: int = 0,
+) -> render.Record:
+    """A benchmark's entry as sampled() makes it, on a machine, of a shape."""
+    found = entry(command="fio a.fio", **({"shape": shape} if shape else {}))
+    found["invocations"] = [
+        invocation(
+            started=f"2026-11-10T09:12:{second + number:02}Z",
+            machine=machine,
+            metrics=[
+                {"name": name, "value": value, "unit": "1/s", "better": "higher"}
+                for name, value in run.items()
+            ],
+        )
+        for number, run in enumerate(runs)
+    ]
+    return render.parse_entry(found)
+
+
 class Metrics(unittest.TestCase):
     def rows(self, now: render.Record, then: render.Record | None) -> list[list[str]]:
         """The cells of each row of the table of now, a series', set against then."""
@@ -5303,6 +5341,151 @@ class Metrics(unittest.TestCase):
             )
         )
         self.assertEqual(render.metrics_html(parsed(), None, series=False), "")
+
+    def test_a_base_on_a_machine_of_another_shape(self) -> None:
+        one, other = ("sha256:" + digit * 64 for digit in "12")
+        series = on({"iops": 200}, shape=one)
+        base = on({"iops": 100}, shape=one)
+        self.assertEqual(self.rows(series, base)[0][1], "100 (100..100, 1)")
+        for shape in (other, None):
+            with self.subTest(shape=shape):
+                comparison = render.compare_entry(series, on({"iops": 1}, shape=shape))
+                self.assertTrue(comparison.ran_differently)
+                self.assertEqual(comparison.against, ())
+        # Real hardware has no shape, on either side.
+        rows = self.rows(on({"iops": 200}), on({"iops": 100}))
+        self.assertEqual(rows[0][1], "100 (100..100, 1)")
+        # The base's entry of the series' shape stands in, not its latest.
+        later = on({"iops": 1}, shape=other, second=9)
+        theirs = dataclasses.replace(
+            tree({"fio/d/a": later}), runs={"fio/d/a": (base, later)}
+        )
+        comparison = render.compare(tree({"fio/d/a": series}), theirs)["fio/d/a"]
+        self.assertEqual([metric.value for metric in comparison.against], [100])
+
+    def test_samples_are_of_like_machines(self) -> None:
+        guest = DISK | {"virtual": True}
+        series = on({"iops": 200}, {"iops": 210}, machine=guest)
+        for unlike in (
+            DISK,
+            guest | {"virtual": False},
+            guest | {"arch": "aarch64"},
+            guest | {"cpus": 4},
+            guest | {"memory": 2**33},
+            MACHINE | {"virtual": True},
+            guest | {"device": DEVICE | {"model": "Other"}},
+            guest | {"device": DEVICE | {"firmware": "2"}},
+            guest | {"device": DEVICE | {"transport": "tcp"}},
+            guest | {"device": DEVICE | {"size": 2**31}},
+            guest | {"device": DEVICE | {"nvme": {"nsfeat": 0}}},
+        ):
+            with self.subTest(unlike=unlike):
+                base = on({"iops": 100}, machine=unlike)
+                comparison = render.compare_entry(series, base)
+                self.assertFalse(comparison.ran_differently)
+                self.assertEqual((comparison.against, comparison.unlike), ((), 1))
+        # The memory a kernel leaves and what it makes of the queue differ
+        # between a series and its base.
+        queue = DEVICE["queue"] | {"atomic_write_max_bytes": "0"}
+        alike = guest | {"memory": 2**31 - 2**20, "device": DEVICE | {"queue": queue}}
+        base = on({"iops": 100}, machine=alike)
+        self.assertEqual(self.rows(series, base)[0][1], "100 (100..100, 1)")
+
+    def test_runs_on_another_machine_are_left_out(self) -> None:
+        def runs(*machines: Mapping[str, object]) -> render.Record:
+            found = entry(command="fio a.fio")
+            found["invocations"] = [
+                invocation(
+                    started=f"2026-11-10T09:12:{second:02}Z",
+                    machine=machine,
+                    metrics=[
+                        {
+                            "name": "iops",
+                            "value": second,
+                            "unit": "",
+                            "better": "higher",
+                        }
+                    ],
+                )
+                for second, machine in enumerate(machines, 1)
+            ]
+            return render.parse_entry(found)
+
+        other = DISK | {"cpus": 4}
+        series, base = runs(other, DISK, DISK), runs(DISK, other, other)
+        comparison = render.compare_entry(series, base)
+        table = render.metrics_html(series, comparison, series=True)
+        self.assertIn('<td class="num">1 (1..1, 1)</td>', table)
+        self.assertIn('<td class="num">2.5 (2..3, 2)</td>', table)
+        left = " Runs on a machine unlike the latest run's are left out:"
+        self.assertTrue(table.endswith(f"{left} 1 here and 2 on the base.</p>"))
+        # The latest run names the machine, on a base's page too.
+        table = render.metrics_html(base, None, series=False)
+        self.assertIn('<td class="num">2.5 (2..3, 2)</td>', table)
+        self.assertTrue(table.endswith(f"{left} 1 here.</p>"))
+        alone = render.metrics_html(runs(DISK, DISK), None, series=False)
+        self.assertNotIn("left out", alone)
+
+    def test_the_device_of_the_run(self) -> None:
+        shown = render.invocation_html(
+            on({"iops": 1}, machine=DISK | {"virtual": True})
+        )
+        self.assertIn(
+            " on AMD Ryzen 9, 2 CPUs, 2 GiB, virtual, exit 0<br>Device"
+            " QEMU NVMe &lt;Ctrl&gt;, firmware 11.1.3, pcie, 1.0 GiB;"
+            " queue logical_block_size 4096, atomic_write_max_bytes 65536,"
+            " scheduler [none] mq-deadline; nvme nsfeat 118, sn ascii</p>",
+            shown,
+        )
+        bare = {"model": "Disk", "size": 512}
+        shown = render.invocation_html(
+            on({"iops": 1}, machine=DISK | {"virtual": False, "device": bare})
+        )
+        self.assertIn(", not virtual, exit 0<br>Device Disk, 512 B</p>", shown)
+        # A run that names neither says neither.
+        shown = render.invocation_html(sampled({"iops": 1}))
+        self.assertIn(" on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 0</p>", shown)
+
+    def test_the_queue_a_series_made_otherwise(self) -> None:
+        queue = {"atomic_write_max_bytes": "0", "scheduler": "[none] mq-deadline"}
+        queue |= {"gone": "1"}
+        base = on({"iops": 1}, machine=DISK | {"device": DEVICE | {"queue": queue}})
+        comparison = render.compare_entry(on({"iops": 2}, machine=DISK), base)
+        self.assertEqual(
+            comparison.queue,
+            (
+                ("logical_block_size", None, "4096"),
+                ("atomic_write_max_bytes", "0", "65536"),
+                ("gone", "1", None),
+            ),
+        )
+        said = re.sub(r"<[^>]+>", "", render.queue_html(comparison))
+        self.assertEqual(
+            said,
+            "Queue unlike the base's: logical_block_size 4096, base none;"
+            " atomic_write_max_bytes 65536, base 0; gone none, base 1",
+        )
+        same = render.compare_entry(base, base)
+        self.assertEqual((same.queue, render.queue_html(same)), ((), ""))
+        self.assertEqual(render.queue_html(None), "")
+
+    def test_a_machine_that_is_none(self) -> None:
+        cases: tuple[tuple[str, object], ...] = (
+            ("virtual", "yes"),
+            ("virtual", 1),
+            ("device", list[str]()),
+            ("device", {"size": 1}),
+            ("device", DEVICE | {"size": "1G"}),
+            ("device", DEVICE | {"firmware": 11}),
+            ("device", DEVICE | {"queue": list[str]()}),
+            ("device", DEVICE | {"queue": {"nr_requests": 2}}),
+            ("device", DEVICE | {"nvme": {"mdts": 7.5}}),
+            ("device", DEVICE | {"nvme": {"mdts": True}}),
+        )
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                found = entry(machine=MACHINE | {field: value})
+                self.assertRaises(render.RecordError, render.parse_entry, found)
 
     def test_a_metric_that_is_none(self) -> None:
         good = {"name": "iops", "value": 1, "unit": "", "better": "higher"}

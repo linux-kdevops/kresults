@@ -151,7 +151,7 @@ class SeriesTest(unittest.TestCase):
         second = {"commit": self.second, "subject": "init: change a file"}
         second["link"] = "https://example.org/r/2"
         wanted = {
-            "schema": 2,
+            "schema": 3,
             "commit": self.second,
             "message_id": "",
             "ref": self.second,
@@ -596,7 +596,7 @@ class SeriesTest(unittest.TestCase):
         self.assertEqual(said, f"series: {filed / 'series.json'}\n")
         public = [{"remote": "public", "url": URL}]
         wanted = {
-            "schema": 2,
+            "schema": 3,
             "commit": self.base,
             "message_id": "",
             "ref": "",

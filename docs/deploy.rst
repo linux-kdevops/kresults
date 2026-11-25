@@ -407,10 +407,11 @@ reads of its unit given by options. One run of `fio`_ on a guest:
 .. code-block:: console
 
    $ krecord sample --command 'fio atomic-merge.fio' \
-       --output fio/nvme0n1/atomic-merge.json \
+       --output fio/qemu-nvme-ctrl/atomic-merge.json \
        --exit 0 --started 2026-11-18T12:00:00Z --seconds 60 \
        --machine results/machine --install results/machine \
-       --qemu ~/.local/bin/qemu-system-x86_64 \
+       --qemu ~/.local/bin/qemu-system-x86_64 --shape HEX \
+       --device results/device.json \
        --metrics results/atomic-merge.metrics --job atomic-merge.fio \
        --output-file results/atomic-merge.stderr \
        --config build/.config --configuration defconfig \
@@ -421,7 +422,12 @@ test, ``arch``, ``cpuinfo`` and ``meminfo``, and ``--install`` the one
 with the ``version`` and the ``url`` of the command's tool, both as
 ``krecord blktests`` reads them from ``machine/``. ``--started`` is in
 UTC. ``--output``, ``--output-file`` and ``--env`` are ``krecord run``'s,
-and ``--qemu`` is ``krecord blktests``'s.
+and ``--qemu`` and ``--shape`` are ``krecord blktests``'s. The machine is
+recorded as virtual with ``--qemu``, and as not virtual without.
+``--device`` names a JSON file of the device the command ran on, as
+:doc:`format` gives an invocation's ``device``, and ``--output`` then
+names the record's directory for the device's model. A run on real
+hardware takes neither ``--qemu`` nor ``--shape``.
 
 ``--metrics`` names a file of the numbers the run measured, one a line:
 the name, the value, the unit and ``higher`` or ``lower``, the way the
