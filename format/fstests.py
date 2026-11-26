@@ -58,8 +58,9 @@ it cannot search.
 --turned prints introduced=TEST for each test of a section that an entry
 of the series' commit at HEAD, under a .config of the same SHA-256,
 failed where the base's passed, and fixed=TEST for one that passed where
-the base's failed, and files nothing. It exits 1 where HEAD is no commit
-of a series the records hold.
+the base's failed, and files nothing. A line tools_differ= follows where
+the two entries name other tools, as krecord blktests prints it. It exits
+1 where HEAD is no commit of a series the records hold.
 """
 
 import argparse

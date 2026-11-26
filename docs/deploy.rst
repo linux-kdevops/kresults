@@ -244,7 +244,12 @@ of it passed, or crashed the machine where that run did not fail, and
 ``fixed=TEST DEVICE`` one that passed where the base's run failed, on standard
 output. ``DEVICE`` is the directory of the test's record, as
 ``nodev_tr_tcp``: a test may turn one way on one device and the other way
-on another.
+on another. A run is set against the base's run whatever tools each
+named. Where they differ a line ``tools_differ=`` follows, with each tool
+by the base's build and the series' build, as
+``fio (debian:fio 3.39-1 -> debian:fio 3.41-1)``, or with the side that
+alone names it, as ``nvme 2.13 (debian:nvme-cli 2.13-2) in the series
+only``. ``krecord fstests`` and ``krecord pynfs`` print the same line.
 
 ``--turned GROUP`` prints those two facts again from the records, for
 each test of a group that a run on the tree's ``HEAD``, under a

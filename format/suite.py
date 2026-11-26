@@ -12,7 +12,7 @@ import sys
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
-from blktests import base_under, ran_with, shape_of, turn_of
+from blktests import base_under, differing_of, ran_with, shape_of, turn_of
 from record import (
     DIRTY,
     Json,
@@ -76,7 +76,8 @@ def say_turned(
 
     files gives the tests' records under the commit's directory, and named
     what a line calls one. An entry counts under a .config of the SHA-256
-    of --config, against the base's entry stand_in() sets it against.
+    of --config, against the base's entry stand_in() sets it against. A
+    last line, tools_differ=, names the tools the two sides differ in.
     """
     config: Path = args.config
     need(config.is_file(), f"{config} does not exist")
@@ -91,6 +92,7 @@ def say_turned(
         return
     digest = digest_of(config.read_bytes())
     facts: set[str] = set()
+    differ: set[str] = set()
     for filed in files(directory):
         against = base / filed.relative_to(directory)
         if not against.is_file():
@@ -99,7 +101,10 @@ def say_turned(
         for entry in json.loads(filed.read_bytes())["entries"]:
             if entry.get("config") != digest:
                 continue
-            then = stand_in(timed_of(entry), based)
+            now = timed_of(entry)
+            then = stand_in(now, based)
             if then and (turn := turn_of(entry, then)):
                 facts.add(f"{turn}{named(filed)}\n")
-    sys.stdout.write("".join(sorted(facts)))
+            if then:
+                differ.add(differing_of(then, now))
+    sys.stdout.writelines(sorted(facts) + sorted(differ - {""}))

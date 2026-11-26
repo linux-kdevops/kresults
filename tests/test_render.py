@@ -768,7 +768,6 @@ class BaseMatching(unittest.TestCase):
 
     def test_ran_differently(self) -> None:
         for name, changed in (
-            ("tools", {"tools": [{**CLANG, "build": "llvmorg-21.1.8"}]}),
             ("command", {"command": "make -s W=1"}),
             ("env", {"env": {**KBUILD, "KCFLAGS": "-Werror"}}),
         ):
@@ -781,6 +780,73 @@ class BaseMatching(unittest.TestCase):
                 )
         same = ran(entry("pass", env={"LLVM": "1", "ARCH": "x86_64"}))
         self.assertEqual(self.compare(parsed("fail"), same).notes, [])
+
+    def test_a_base_of_other_tools_is_set_beside_the_series(self) -> None:
+        fio = {"name": "fio", "version": "3.42", "build": "/nix/store/x-fio-3.42"}
+        older = {"name": "fio", "version": "3.39", "build": "debian:fio 3.39-1"}
+        rebuilt = {**CLANG, "build": "llvmorg-21.1.8"}
+        now = render.parse_record(record("fail", "w\n", tools=[CLANG, fio]))
+        only = "fio 3.42 (/nix/store/x-fio-3.42) in the series only"
+        for then, said in (
+            ([CLANG], only),
+            (
+                [CLANG, older],
+                "fio 3.39 \u2192 3.42 (debian:fio 3.39-1 \u2192 /nix/store/x-fio-3.42)",
+            ),
+            ([rebuilt, fio], "clang (llvmorg-21.1.8 \u2192 /nix/store/x-clang-21.1.8)"),
+        ):
+            with self.subTest(then=then):
+                found = self.compare(now, ran(entry("pass", tools=then)))
+                self.assertEqual(
+                    (found.change, found.notes, found.ran_differently),
+                    (Change.INTRODUCED, ["tools differ"], False),
+                )
+                note = f"Tools that differ from the base: {said}"
+                note = f'<p class="note text-muted-sm">{note}</p>'
+                self.assertEqual(render.tools_differ_html(found), note)
+                head = render.entry_head("sparse/x", now, found)
+                self.assertIn('<span class="badge warn">tools differ</span>', head)
+                self.assertNotIn("ran differently", head)
+        same = self.compare(now, ran(entry("pass", tools=[CLANG, fio])))
+        self.assertEqual((same.notes, same.tools), ([], ()))
+        self.assertEqual(render.tools_differ_html(same), "")
+        # Of several, the base's entry of the series' tools stands in.
+        runs = ran(
+            entry("pass", tools=[CLANG], started="2026-11-12T00:00:00Z"),
+            entry("fail", "w\n", tools=[CLANG, fio], started="2026-11-08T00:00:00Z"),
+            entry("pass", tools=[CLANG, older], started="2026-11-11T00:00:00Z"),
+        )
+        found = self.compare(now, runs)
+        self.assertEqual((found.change, found.notes), (Change.NOTHING_NEW, []))
+        # Then the one that shares the most tools, before a later one.
+        later = ran(entry("pass", tools=[rebuilt], started="2026-11-12T00:00:00Z"))
+        found = self.compare(now, (*later, runs[2]))
+        self.assertEqual([name for name, _, _ in found.tools], ["fio"])
+        # A base that ran another command is told apart by its tools as well.
+        found = self.compare(now, ran(entry("pass", command="make -s W=1")))
+        self.assertEqual(found.notes, ["ran differently", "tools differ"])
+
+    def test_a_section_names_once_the_tools_that_differ(self) -> None:
+        fio = {"name": "fio", "version": "3.42", "build": "/nix/store/x-fio-3.42"}
+        records: dict[str, render.Entry] = {
+            f"blktests/{test}": render.parse_record(record(tools=[CLANG, fio]))
+            for test in ("a", "b")
+        }
+        base: dict[str, render.Entry] = {
+            key: render.parse_record(record()) for key in records
+        }
+        found = render.compare(tree(records), tree(base, "base"))
+        page = render.tree_page(render.Page(tree(records), SERIES, None, found), "")
+        note = "Tools that differ from the base: fio 3.42"
+        self.assertEqual(page.count(note), 1)
+        self.assertIn(f'</p><p class="note text-muted-sm">{note}', page)
+        self.assertEqual(page.count('<span class="badge warn">tools differ</span>'), 2)
+        # Entries that differ otherwise from the base each say how.
+        base["blktests/b"] = records["blktests/b"]
+        found = render.compare(tree(records), tree(base, "base"))
+        page = render.tree_page(render.Page(tree(records), SERIES, None, found), "")
+        self.assertEqual(page.count(note), 1)
+        self.assertNotIn(f'</h2><p class="note text-muted-sm">{note}', page)
 
     def test_url_alone_runs_the_same(self) -> None:
         runs = ran(entry("pass", tools=[{**CLANG, "url": "https://e.org/clang"}]))
@@ -5186,6 +5252,12 @@ class Report(unittest.TestCase):
         same = mailed("w\n")
         made = f"\nintroduced, +1 -0\n$ ARCH=x86_64 LLVM=1 make -s\n{WITH}\n\nw\n"
         self.assertIn(made, same)
+        # A base of another build of a tool is set beside the series, and
+        # the report names the tool.
+        text = mailed("w\n", tools=[{**CLANG, "build": "llvmorg-21.1.8"}])
+        differ = "Tools that differ from the base: clang (/nix/store/x-clang-21.1.8 ->"
+        self.assertIn("\nintroduced, +1 -0, tools differ\n$ ARCH=x86_64", text)
+        self.assertIn(f"Tools: clang 21.1.8 (llvmorg-21.1.8)\n{differ}", text)
 
     def test_config_fetched_once_per_build(self) -> None:
         outputs = {"sparse/x": "a\n", "sparse/y": "b\n", "sparse/z": "c\n"}

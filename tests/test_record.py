@@ -185,6 +185,44 @@ class StandIn(unittest.TestCase):
         self.assertIs(record.stand_in(ran("2026-01-03T00:00:00Z"), base), bare)
         self.assertIsNone(record.stand_in(shaped, [bare, later]))
 
+    def test_a_base_of_other_tools_stands_in(self) -> None:
+        suite, qemu = ("blktests", "", "v1"), ("qemu", "11.0", "v11.0")
+        fio, older = ("fio", "3.42", "fio-3.42"), ("fio", "3.39", "debian:fio 3.39-1")
+        nvme = ("nvme", "2.13", "debian:nvme-cli 2.13-2")
+
+        def ran(*tools: record.Named, at: int = 0, config: str = "a") -> record.Timed:
+            runs = ((f"2026-01-02T03:04:0{at}Z", "machine", 1.0),)
+            return record.Timed(tools, "check loop/001", config, "pass", runs)
+
+        now = ran(suite, fio, nvme, qemu)
+        old, same = ran(suite, qemu, at=1), ran(suite, fio, nvme, qemu, at=0)
+        near, far = ran(suite, older, nvme, qemu, at=2), ran(suite, older, qemu, at=3)
+        # The same tools first, then the most of them, then the latest.
+        self.assertIs(record.stand_in(now, [old, near, same, far]), same)
+        self.assertIs(record.stand_in(now, [old, far, near]), near)
+        self.assertIs(record.stand_in(now, [old, far]), far)
+        self.assertIs(record.stand_in(now, [old]), old)
+        # The series' .config comes before any tool.
+        other = ran(suite, fio, nvme, qemu, at=4, config="b")
+        self.assertIs(record.stand_in(now, [other, old]), old)
+        only = f"fio 3.42 ({fio[2]}) in the series only"
+        for then, said in (
+            (same, ""),
+            (old, f"{only}; nvme 2.13 ({nvme[2]}) in the series only"),
+            (near, f"fio 3.39 -> 3.42 ({older[2]} -> {fio[2]})"),
+            (
+                ran(suite, ("fio", "3.42", "v3.42"), nvme),
+                f"fio (v3.42 -> {fio[2]}); qemu 11.0 (v11.0) in the series only",
+            ),
+            (
+                ran(suite, fio, nvme, qemu, ("b4", "", "v0.14")),
+                "b4 (v0.14) in the base only",
+            ),
+        ):
+            with self.subTest(said=said):
+                differing = record.tools_apart(then.tools, now.tools)
+                self.assertEqual(record.tools_said(differing), said)
+
 
 class Captured(unittest.TestCase):
     def setUp(self) -> None:

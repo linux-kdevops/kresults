@@ -89,9 +89,21 @@ of its file, and a reader refuses a file of any other number.
   package manager of the machine's distribution. The search for a
   suite's whole run is asked before the machine runs and knows the suite
   and the QEMU alone, so it matches an entry that names both, whatever
-  else the entry names. A base's entry is still set against a series'
-  entry of the same tools, all of them: a base found by the search whose
-  machine captured another build of a tool is compared with nothing.
+  else the entry names.
+- A series' entry is set against the base's entry of the same command,
+  environment, `job` and `shape`, whatever tools each names, and every
+  comparison names the tools the two differ in. Whether a comparison
+  across two binaries holds is for its reader to decide, who knows what
+  the tool that changed does. A base is not run again for a tool that
+  changed, so a base filed before its machine captured any tool stands
+  for a series filed since. Of several entries of the base,
+  `stand_in()` in `format/record.py` takes the one under the series'
+  `.config` first, then the one whose tools are the series' own, then
+  the one that shares the most tools with it by name, version and
+  build, then the latest, and of two that tie the first in the record.
+  Filing is not changed by it: two runs whose tools differ are still
+  two entries, and `krecord find` still matches the tools it is given
+  and no other.
 - A series whose Message-ID holds a `/` is not recorded. No tool that
   sends patches makes one, and an escape would be a rule to write and to
   check for a case not yet met.

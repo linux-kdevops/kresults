@@ -1146,7 +1146,8 @@ class BlktestsTest(unittest.TestCase):
         self.file(f"--console={self.logged(base)}")
         tests = self.records / COMMIT / "blktests" / "nodev" / "loop"
         # The base also failed loop/001 under another .config, and ran
-        # loop/002 with another blktests alone.
+        # loop/002 with another blktests alone: the run is set against it
+        # all the same, and a line names the tool.
         record = json.loads((tests / "001.json").read_text())
         other = record["entries"][0] | {"config": f"sha256:{'0' * 64}"}
         record["entries"].append(other | {"status": "fail", "exit": 1, "output": "x\n"})
@@ -1162,8 +1163,11 @@ class BlktestsTest(unittest.TestCase):
             "loop/005": (FAILED, "2026-11-17 19:04:52", ["loop0: set up"]),
         }
         stdout, _ = self.filed(f"--console={self.logged(mine)}")
-        self.assertEqual(stdout, "introduced=loop/001 nodev\n")
-        for test, kept in (("001", True), ("002", False), ("005", False)):
+        differ = f"tools_differ=blktests (v2026.01.01 -> {VERSION})\n"
+        turned = "introduced=loop/001 nodev\nintroduced=loop/002 nodev\n"
+        self.assertEqual(stdout, turned + differ)
+        self.assertEqual(self.turned("loop"), (0, turned + differ))
+        for test, kept in (("001", True), ("002", True), ("005", False)):
             with self.subTest(test=test):
                 record = json.loads(
                     (directory / f"blktests/nodev/loop/{test}.json").read_text()

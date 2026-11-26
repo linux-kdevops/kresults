@@ -63,7 +63,10 @@ failed where the base's entry it is set against passed, or crashed the
 machine where that entry did not fail, and fixed=TEST DEVICE for each that
 passed where that entry failed. DEVICE is the directory of the record, as
 nodev_tr_tcp: a test may turn one way on one and the other way on another.
-A slower run or a new kind of warning prints none.
+A slower run or a new kind of warning prints none. The base's entry may
+name other tools than the run's: a line tools_differ= then follows, with
+each tool the two differ in, as fio (BUILD -> BUILD), or with the side
+that alone names it.
 
 --shape names the machine under test, by the SHA-256 of what makes it, in
 hexadecimal. With it, each group whose GROUP.done the results hold has
@@ -132,7 +135,9 @@ from record import (
     run_times,
     stand_in,
     timed_of,
+    tools_apart,
     tools_of,
+    tools_said,
     touch,
     whole,
     write,
@@ -160,6 +165,7 @@ UNFILED = "crashed_unfiled="
 # where it failed.
 INTRODUCED = "introduced="
 FIXED = "fixed="
+TOOLS_DIFFER = "tools_differ="
 # The statuses of a test that ran, which blktests marked as it started.
 RAN = frozenset({"pass", "fail"})
 # An entry's verdict, by the status of a result.
@@ -864,13 +870,23 @@ def regressed(entry: Json, mine: Sequence[Json], base: Sequence[Json]) -> bool:
     kinds = [
         invocation["fingerprint"]
         for one, timed in zip(base, based, strict=True)
-        if (timed.ran, timed.config) == (then.ran, then.config)
+        if timed.run == then.run
         for invocation in one["invocations"]
         if "fingerprint" in invocation
     ]
     seen = {kind for found in kinds for kind in found}
     warned = entry["invocations"][0]["fingerprint"]
     return bool(kinds) and bool(set(warned) - seen)
+
+
+def differing_of(then: Timed, now: Timed) -> str:
+    """Return the fact line of the tools a base's entry and a series' differ in.
+
+    Their runs are set against each other all the same, and who reads the
+    turns judges them by it. Nothing for the same tools.
+    """
+    differing = tools_apart(then.tools, now.tools)
+    return f"{TOOLS_DIFFER}{tools_said(differing)}\n" if differing else ""
 
 
 def based_of(filing: Filing, base: Path, filed: Path) -> list[Json]:
@@ -890,12 +906,16 @@ def turns_of(filing: Filing, base: Path | None, runs: Iterable[Run]) -> list[str
     if base is None:
         return []
     facts: set[str] = set()
+    differ: set[str] = set()
     for filed, tested, entry in runs:
         based = [timed_of(one) for one in based_of(filing, base, filed)]
-        then = stand_in(timed_of(entry), based)
+        now = timed_of(entry)
+        then = stand_in(now, based)
         if then and (turn := turn_of(entry, then)):
             facts.add(f"{turn}{tested['test']} {filed.parent.parent.name}\n")
-    return sorted(facts)
+        if then:
+            differ.add(differing_of(then, now))
+    return sorted(facts) + sorted(differ - {""})
 
 
 def keep_logs(
@@ -1152,6 +1172,7 @@ def turned_in(args: argparse.Namespace) -> None:
         return
     digest = digest_of(config.read_bytes())
     facts: set[str] = set()
+    differ: set[str] = set()
     for filed in (directory / "blktests").glob(f"*/{args.turned}/*.json"):
         against = base / filed.relative_to(directory)
         if not against.is_file():
@@ -1160,11 +1181,14 @@ def turned_in(args: argparse.Namespace) -> None:
         for entry in json.loads(filed.read_bytes())["entries"]:
             if entry.get("config") != digest:
                 continue
-            then = stand_in(timed_of(entry), based)
+            now = timed_of(entry)
+            then = stand_in(now, based)
             if then and (turn := turn_of(entry, then)):
                 test = f"{args.turned}/{filed.stem}"
                 facts.add(f"{turn}{test} {filed.parent.parent.name}\n")
-    sys.stdout.writelines(sorted(facts))
+            if then:
+                differ.add(differing_of(then, now))
+    sys.stdout.writelines(sorted(facts) + sorted(differ - {""}))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

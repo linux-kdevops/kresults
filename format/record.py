@@ -210,12 +210,21 @@ def above(base: Sequence[float], series: Sequence[float]) -> bool | None:
     return False if max(series) < min(base) else None
 
 
+# A tool as two entries are told apart by it: its name, version and build.
+type Named = tuple[str, str, str]
+# A tool two entries differ in: its name, then the base's and the series',
+# None where that side names none.
+type Differing = tuple[str, Named | None, Named | None]
+
+
 @dataclass(frozen=True, slots=True)
 class Timed:
     """An entry as a comparison of run times reads it."""
 
-    # What it ran: its tools, its command, its environment and its job, and
-    # the shape of the machine it ran on.
+    tools: tuple[Named, ...]
+    # What it ran with them, which a base's entry must equal to be set
+    # against it: its command, its environment and its job, and the shape
+    # of the machine it ran on.
     ran: Hashable
     config: str | None
     status: str
@@ -226,6 +235,11 @@ class Timed:
     @property
     def started(self) -> str:
         return max(started for started, _, _ in self.runs)
+
+    @property
+    def run(self) -> Hashable:
+        """What the entries of one side that count together share."""
+        return self.tools, self.ran, self.config
 
 
 # What of an invocation's machine names its type, in label_of()'s order.
@@ -239,8 +253,8 @@ def label_of(cpu: str, cpus: int, memory: int) -> str:
 
 def timed_of(entry: Json) -> Timed:
     """Return an entry of a record file as a comparison of run times reads it."""
-    tools = [(one["name"], one["version"], one["build"]) for one in entry["tools"]]
-    run = (tuple(tools), entry["command"], tuple(sorted(entry["env"].items())))
+    tools = tuple((one["name"], one["version"], one["build"]) for one in entry["tools"])
+    run = (entry["command"], tuple(sorted(entry["env"].items())))
     invocations = sorted(entry["invocations"], key=lambda one: one["started"])
     runs = tuple(
         (
@@ -251,18 +265,59 @@ def timed_of(entry: Json) -> Timed:
         for one in invocations
     )
     ran = (*run, entry.get("job"), entry.get("shape"))
-    return Timed(ran, entry.get("config"), entry["status"], runs)
+    return Timed(tools, ran, entry.get("config"), entry["status"], runs)
 
 
 def stand_in(now: Timed, base: Sequence[Timed]) -> Timed | None:
     """Return the base's entry a series' is set against, or None for none.
 
-    It ran what the series' ran, under its .config first, then the latest.
+    It ran what the series' ran, whatever its tools: the reader of a
+    comparison is told which differ, and judges it (designs/format.md).
+    Of several, the one under the series' .config first, then the one of
+    the same tools, then the one that shares the most tools, then the
+    latest.
     """
     same = [one for one in base if one.ran == now.ran]
     if not same:
         return None
-    return max(same, key=lambda one: (one.config == now.config, one.started))
+    mine = set(now.tools)
+    return max(
+        same,
+        key=lambda one: (
+            one.config == now.config,
+            one.tools == now.tools,
+            len(mine.intersection(one.tools)),
+            one.started,
+        ),
+    )
+
+
+def tools_apart(then: Sequence[Named], now: Sequence[Named]) -> tuple[Differing, ...]:
+    """Return each tool a base's entry and a series' differ in, in their order."""
+    theirs, ours = ({tool[0]: tool for tool in side} for side in (then, now))
+    return tuple(
+        (name, theirs.get(name), ours.get(name))
+        for name in dict.fromkeys([*theirs, *ours])
+        if theirs.get(name) != ours.get(name)
+    )
+
+
+def tools_said(differing: Sequence[Differing], arrow: str = "->") -> str:
+    """Return the tools two entries differ in as one line of text.
+
+    A tool of both sides has the base's build, then the series', after
+    both versions where they differ, and a tool of one side says which.
+    """
+    said: list[str] = []
+    for name, then, now in differing:
+        if then and now:
+            versions = f" {then[1]} {arrow} {now[1]}" if then[1] != now[1] else ""
+            said.append(f"{name}{versions} ({then[2]} {arrow} {now[2]})")
+            continue
+        _, version, build = one = then or now or (name, "", "")
+        side = "base" if one is then else "series"
+        said.append(f"{name} {version}".rstrip() + f" ({build}) in the {side} only")
+    return "; ".join(said)
 
 
 def unstable(entries: Iterable[Timed]) -> bool:
@@ -289,8 +344,8 @@ def run_times(
         None not in (now.config, then.config) and now.config != then.config
     ):
         return (), ()
-    ours = [one for one in mine if (one.ran, one.config) == (now.ran, now.config)]
-    theirs = [one for one in base if (one.ran, one.config) == (then.ran, then.config)]
+    ours = [one for one in mine if one.run == now.run]
+    theirs = [one for one in base if one.run == then.run]
     if unstable(ours) or unstable(theirs):
         verdict = "pass"
     elif now.status == then.status:

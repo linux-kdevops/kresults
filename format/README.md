@@ -89,9 +89,12 @@ sparse, built two ways:
 A producer adds a run to the entry it equals, or adds an entry, and
 writes the file whole. One whose push is refused fetches, adds its runs
 to the records as they now stand, and pushes again. An entry of a series
-is set against the entry of its base with the same build, tools, command
-and environment, and a benchmark's entry with the same `job` and `shape`
-as well. A reader says when their `.config` differs.
+is set against the entry of its base with the same build, command and
+environment, and a benchmark's entry with the same `job` and `shape` as
+well. Their tools may differ: of several such entries of the base, the
+one with the series' tools comes first, then the one that shares the
+most of them, then the latest. A reader says when their `.config` or
+their tools differ.
 
 A run filed can stand for one that would repeat it: on the same commit,
 under a `.config` of the same SHA-256, with the same tools of the same
@@ -383,8 +386,8 @@ and of a series' test that regressed against its base, also carries
 `kmsg`, `sha256:` and the SHA-256 of that kernel log, which the commit
 keeps as `kmsg/HEX.log`. The run is set against the entry of the base's
 record of the same test that a page sets the series' entry against: one
-that ran the same tools, command and environment, under the same
-`.config` first. It regressed when it failed where that entry passed,
+that ran the same command and environment, under the same `.config`
+first, then with the same tools. It regressed when it failed where that entry passed,
 when it crashed the machine where that entry did not fail, when the
 series' runs of its verdict are slower than that entry's runs by the
 rule a page shows a run time slower by, on the same type of machine, or

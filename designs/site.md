@@ -163,7 +163,8 @@ About is Octicons', under MIT.
   6 s against 0 s. A comparison that says ran or configured differently
   has no base time, nor has one with no base record or an unreadable
   one. Nor has `make/all`: one series ran it in 225 s, then in 2 or 3 s
-  each time over a tree already built.
+  each time over a tree already built. A comparison whose tools differ
+  keeps its base time.
 - Where a head gives its base's time, both times are yellow where the
   series is slower and green where it is faster, with a title that says
   which. In grey the 4 base times of that page read alike, though the
@@ -225,9 +226,17 @@ About is Octicons', under MIT.
 - An entry names its tools on one line: each by name, the version it
   prints, and its build in parentheses, a link on a page where the tool
   has a `url`. A series' entry alone has the line, as it alone has the
-  command. Without it "ran differently" points at tools no page names. A
-  `url` is no part of what an entry ran, so an entry with one still
-  matches a base's without.
+  command. A `url` is no part of what an entry ran, so an entry with one
+  still matches a base's without.
+- A series' entry set beside a base's entry of other tools has the badge
+  "tools differ" and a line, "Tools that differ from the base:", with
+  each tool by the base's build and the series' build, and by both
+  versions where they differ, or with the side that alone names it. The
+  two are compared in full, times and samples too, and the reader
+  decides whether the comparison holds (`designs/format.md`). "ran
+  differently" is for a base that ran another command or environment
+  alone. A section whose entries all have the same line has it once,
+  under its line of tools, and each entry keeps the badge.
 - A section of a build's page whose records all show the same line of
   tools has it once, under its heading, and none under an entry; a
   section of one record does too. Where two records differ, in a `url`

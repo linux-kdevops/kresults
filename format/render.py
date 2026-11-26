@@ -67,12 +67,17 @@ from record import (
     OBJECTS,
     SCHEMA,
     YEAR,
+    Differing,
+    Named,
     Timed,
     apart,
     is_message,
     label_of,
     names_of,
     run_times,
+    stand_in,
+    tools_apart,
+    tools_said,
     unmoved,
 )
 
@@ -926,8 +931,12 @@ class Record:
     @property
     def ran(self) -> tuple[object, ...]:
         """What it ran, which a base's entry must equal to be set against it."""
-        ran = self.tools, self.command, tuple(sorted(self.env))
-        return *ran, self.job, self.shape
+        return self.command, tuple(sorted(self.env)), self.job, self.shape
+
+    @property
+    def named(self) -> tuple[Named, ...]:
+        """Its tools, each as two entries are told apart by it."""
+        return tuple((tool.name, tool.version, tool.build) for tool in self.tools)
 
     @property
     def measured(self) -> tuple[Invocation, ...]:
@@ -2177,6 +2186,8 @@ FAILURES = frozenset(
 # What a comparison says when the base's run it is set against differs.
 CONFIGURED_DIFFERENTLY = "configured differently"
 RAN_DIFFERENTLY = "ran differently"
+TOOLS_DIFFER = "tools differ"
+TOOLS_THAT_DIFFER = "Tools that differ from the base:"
 
 
 class Own(Enum):
@@ -2258,10 +2269,14 @@ class Comparison:
     # Why the series' record was set against NOTHING, or None.
     own: Own | None = None
     unit: Unit = Unit.LINE
-    # Whether no entry of the base's record ran the tools, command and
-    # environment the series' did, so it is set against the base's
-    # representative instead.
+    # Whether no entry of the base's record ran the command and environment
+    # the series' did, so it is set against the base's representative
+    # instead.
     ran_differently: bool = False
+    # Each tool the base's entry and the series' differ in. They are set
+    # against each other all the same, and the reader judges whether the
+    # comparison holds (designs/format.md).
+    tools: tuple[Differing, ...] = ()
     # The samples of the base's entry that ran what the series' ran, on a
     # machine like the one of the series' latest run, and how many of its
     # runs with numbers ran on another.
@@ -2311,6 +2326,7 @@ class Comparison:
         """How the base's run differs from the series': its .config, or what ran."""
         found = [(CONFIGURED_DIFFERENTLY, self.reconfigured)]
         found.append((RAN_DIFFERENTLY, self.ran_differently))
+        found.append((TOOLS_DIFFER, bool(self.tools)))
         return [note for note, differs in found if differs]
 
     @property
@@ -2574,11 +2590,13 @@ def compare_entry(
     same = ran_same(now, base)
     if same is None:
         found = compare_records(now, then, ran_differently=True)
+        found = dataclasses.replace(found, tools=tools_apart(then.named, now.named))
         return unsteady(found, pass_fail(ours), PassFail(), test=now.test is not None)
     then = same
     theirs = [run for run in base if alike(run, then)]
     found = dataclasses.replace(
         compare_records(now, then),
+        tools=tools_apart(then.named, now.named),
         against=samples(then, now.host),
         unlike=len(then.measured) - len(like(then, now.host)),
         queue=requeued(now.host, then.host),
@@ -2594,11 +2612,13 @@ def compare_entry(
 
 
 def ran_same(now: Record, base: Iterable[Record]) -> Record | None:
-    """The base's entry that ran what now ran: of now's .config, else the latest."""
-    same = [run for run in base if run.ran == now.ran]
-    if not same:
-        return None
-    return max(same, key=lambda run: (run.config == now.config, run.started))
+    """The base's entry stand_in() sets now against, whatever its tools."""
+    runs = list(base)
+    based = list(map(timed, runs))
+    then = stand_in(timed(now), based)
+    return next(
+        (run for run, one in zip(runs, based, strict=True) if one is then), None
+    )
 
 
 def like(entry: Record, host: Host | None) -> list[Invocation]:
@@ -2639,12 +2659,12 @@ def requeued(
 def timed(entry: Record) -> Timed:
     """An entry as record.run_times() reads it."""
     runs = tuple((i.started, i.host.label, i.seconds) for i in entry.invocations)
-    return Timed(entry.ran, entry.config, entry.status.value, runs)
+    return Timed(entry.named, entry.ran, entry.config, entry.status.value, runs)
 
 
 def alike(run: Record, shown: Record) -> bool:
     """Whether run ran what shown ran, on a kernel of the same .config."""
-    return (run.ran, run.config) == (shown.ran, shown.config)
+    return timed(run).run == timed(shown).run
 
 
 # How likely, at most, the two sides' counts of a test whose runs both
@@ -5654,6 +5674,20 @@ def tools_html(record: Record) -> str:
     return f'<p class="note text-muted-sm">Tools: {tools}</p>'
 
 
+def tools_differ_html(comparison: Comparison | None) -> str:
+    """The tools a series' entry and the base's entry beside it differ in."""
+    if comparison is None or not comparison.tools:
+        return ""
+    said = escape(tools_said(comparison.tools, "\N{RIGHTWARDS ARROW}"))
+    return f'<p class="note text-muted-sm">{TOOLS_THAT_DIFFER} {said}</p>'
+
+
+def shared_differing(comparisons: Iterable[Comparison | None]) -> str:
+    """The tools_differ_html() every comparison has, or "" where they differ."""
+    lines = {tools_differ_html(comparison) for comparison in comparisons}
+    return lines.pop() if len(lines) == 1 else ""
+
+
 def shared_tools(entries: Iterable[Entry | None]) -> str:
     """The tools line every record among the entries has, or "" where they differ."""
     lines = {tools_html(entry) for entry in entries if isinstance(entry, Record)}
@@ -6171,19 +6205,33 @@ def apart_note(unlike: Unlike) -> str:
     )
 
 
-def entries_html(
-    page: Page, key: str, *, anchor: str, base_ids: Mapping[str, str], shared: str
+def entries_html(  # noqa: PLR0913
+    page: Page,
+    key: str,
+    *,
+    anchor: str,
+    base_ids: Mapping[str, str],
+    shared: str,
+    differ: str = "",
 ) -> str:
     """A record's entries on a build's page: one, or measured_entries() each.
 
     shared is the line of tools its section gives once, which an entry of
-    other tools does not go by. Each of several has an id of its own, the
+    other tools does not go by, and differ the section's line of the tools
+    that differ from the base. Each of several has an id of its own, the
     record's and its shape's short hash, and the record's id stands before
     the first.
     """
     several = measured_entries(page.tree, key)
     if not several:
-        return entry_html(page, key, anchor=anchor, base_ids=base_ids, tools=not shared)
+        return entry_html(
+            page,
+            key,
+            anchor=anchor,
+            base_ids=base_ids,
+            tools=not shared,
+            differ=differ,
+        )
     found = f'<span id="{escape(anchor)}"></span>'
     for entry, told in zip(several, told_apart(several), strict=True):
         found += entry_html(
@@ -6192,6 +6240,7 @@ def entries_html(
             anchor=entry_anchor(anchor, several, entry),
             base_ids=base_ids,
             tools=tools_html(entry) != shared,
+            differ=differ,
             one=entry,
             apart=told,
         )
@@ -6269,10 +6318,14 @@ def entry_html(  # noqa: PLR0913
     anchor: str,
     base_ids: Mapping[str, str],
     tools: bool,
+    differ: str = "",
     one: Record | None = None,
     apart: tuple[Unlike, Unlike] = ((), ()),
 ) -> str:
     """An entry of a build's page; tools is whether it names its own.
+
+    differ is the line its section gives once of the tools that differ
+    from the base, which an entry with that line does not repeat.
 
     The record's latest entry, or one of its several, with what tells it
     apart. The output, its diff and the kernel log are the latest entry's
@@ -6286,6 +6339,8 @@ def entry_html(  # noqa: PLR0913
         body = command_html(entry) + (tools_html(entry) if tools else "")
         body += invocation_html(entry) + resources_html(entry, comparison)
         body += device_html(entry, comparison)
+        differing = tools_differ_html(comparison)
+        body += differing if differing != differ else ""
         body += apart_note(apart[0]) + queue_html(comparison)
         body += metrics_html(entry, comparison, series=page.series is not None)
         base = base_href(page, key, root, base_ids, one)
@@ -6325,12 +6380,20 @@ def tree_page(page: Page, footer: str) -> str:
     for name in suites(page):
         named = [key for key in keys if suite_of(key) == name]
         shared = shared_tools(map(tree.records.get, named))
+        differ = shared_differing(map(page.comparisons.get, named))
         entries = "".join(
-            entries_html(page, key, anchor=ids[key], base_ids=base_ids, shared=shared)
+            entries_html(
+                page,
+                key,
+                anchor=ids[key],
+                base_ids=base_ids,
+                shared=shared,
+                differ=differ,
+            )
             for key in named
         )
-        sections += f"<section><h2>{escape(name)}</h2>{shared}<div>{entries}</div>"
-        sections += "</section>"
+        sections += f"<section><h2>{escape(name)}</h2>{shared}{differ}"
+        sections += f"<div>{entries}</div></section>"
     body = back_link(root, tree.project, tree.commit, "index.html") + head + sections
     return html_page(title, root, body, footer)
 
@@ -6887,7 +6950,10 @@ def report_head(
         head.append("The task runs:")
     head.append("$ " + verbatim(record.command_line))
     tools = ", ".join(f"{tool.named} ({tool.build})" for tool in record.tools)
-    return [*head, prose(f"Tools: {tools}")]
+    head.append(prose(f"Tools: {tools}"))
+    if comparison.tools:
+        head.append(prose(f"{TOOLS_THAT_DIFFER} {tools_said(comparison.tools)}"))
+    return head
 
 
 def by_suite(page: Page) -> list[str]:

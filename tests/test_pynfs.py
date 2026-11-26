@@ -336,9 +336,14 @@ class Pynfs(unittest.TestCase):
         self.result("4.1.stdout", mine)
         self.result("4.1.done", DONE.replace("1795502301", "1795509999"))
         self.file()
-        self.assertEqual(
-            self.ask("--turned=nfs4.1"), (0, "fixed=EID2\nintroduced=EID1\n")
-        )
+        turned = "fixed=EID2\nintroduced=EID1\n"
+        self.assertEqual(self.ask("--turned=nfs4.1"), (0, turned))
+        # A run whose machine captured a tool the base's did not is set
+        # against the base all the same, and a line names the tool.
+        self.result("machine/tools", "rpcinfo\tdebian:rpcbind 1.2.7-1\t\t\n")
+        self.file()
+        differ = "tools_differ=rpcinfo (debian:rpcbind 1.2.7-1) in the series only\n"
+        self.assertEqual(self.ask("--turned=nfs4.1"), (0, turned + differ))
 
 
 if __name__ == "__main__":
