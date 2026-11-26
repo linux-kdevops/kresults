@@ -103,6 +103,32 @@ handbook and the [KVM x86] handbook:
 
 Why a change was made goes in its commit body, not in a comment.
 
+## Terms, headings and labels
+
+A thing that has a name is called by it. A developer says "command
+line", "resource usage" and "record paths", so a page, a heading and a
+label say the same, and not a clause that describes the thing: "The
+line that ran", "What a run took", "Where records go". A draft model
+writes such clauses when it is kept from its usual words: it describes
+the thing where it should name it. The clause is short and holds no
+refused word, so no pattern catches it. The tests:
+
+- Would a developer type the heading into a search box, or meet it in
+  the manual of another project? "Systemd unit of a task" passes, "The
+  unit a task runs in" does not.
+- A heading or a label is a noun phrase naming its subject ("Record
+  paths", "Device attributes") or, over steps, the task in the
+  imperative ("Run a series against its base"). It does not open with
+  "What", "Where", "When" or "How", hangs no relative clause on its
+  noun ("the series a commit is of"), and takes no article it can do
+  without.
+- A sentence names both sides of a comparison: "the series' queue next
+  to the base's queue", not "the series' beside its base's". A
+  possessive with no noun after it, and "its" at the head of a label,
+  send the reader back to find what is meant.
+- Where a check or a rule refuses a word, take the field's plain term,
+  not a paraphrase of the refused one.
+
 ## Documentation
 
 From the kernel's [doc guide]: keep the markup simple, update the content
