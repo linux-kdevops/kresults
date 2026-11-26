@@ -50,7 +50,7 @@ from email import policy
 from email.utils import format_datetime, parseaddr, parsedate_to_datetime
 from enum import Enum
 from html import escape
-from itertools import groupby, pairwise, takewhile
+from itertools import chain, groupby, pairwise, takewhile
 from pathlib import Path
 from statistics import NormalDist, median
 from typing import TypeIs
@@ -773,6 +773,16 @@ RESOURCES: Mapping[str, tuple[str, Mapping[str, tuple[str, Measure]]]] = {
     "tasks": ("tasks", {"peak": ("peak", Measure.COUNT)}),
 }
 BYTE_UNITS = ("KiB", "MiB", "GiB", "TiB")
+# Every figure by what a page calls it with its group, in the schema's order:
+# "stalled" alone is of three groups.
+FIGURES = tuple(
+    f"{group} {name}"
+    for group, members in RESOURCES.values()
+    for name, _ in members.values()
+)
+# The figures the line that opens a run's resources gives, where the run
+# recorded them, each as that line names it.
+FIRST = {"CPU time": "CPU time", "memory peak": "memory peak", "I/O written": "written"}
 
 
 def bytes_text(count: int) -> str:
@@ -795,13 +805,26 @@ class Figure:
     value: float
 
     @property
+    def label(self) -> str:
+        """Its name with its group's, as FIGURES has it: "memory peak"."""
+        return f"{self.group} {self.name}"
+
+    @property
     def text(self) -> str:
-        """Its name and value: seconds to the millisecond, bytes in a unit."""
-        if self.measure is Measure.SECONDS:
-            return f"{self.name} {self.value:.3f} s"
-        if self.measure is Measure.BYTES:
-            return f"{self.name} {bytes_text(int(self.value))}"
-        return f"{self.name} {int(self.value)}"
+        """Its name and value, as measure_text() gives the value."""
+        return f"{self.name} {measure_text(self.measure, self.value)}"
+
+
+def measure_text(measure: Measure, value: float) -> str:
+    """A figure's value: seconds to the millisecond, bytes in a unit, a count whole.
+
+    The median of an even number of counts may lie half way between two.
+    """
+    if measure is Measure.SECONDS:
+        return f"{value:.3f} s"
+    if measure is Measure.BYTES:
+        return bytes_text(int(value))
+    return figure(value)
 
 
 def resources_text(figures: Sequence[Figure]) -> str:
@@ -2250,6 +2273,8 @@ class Comparison:
     queue: tuple[tuple[str, str | None, str | None], ...] = ()
     # The device of the base's entry, as its latest run names it, or None.
     device: Device | None = None
+    # What the runs of the base's entry took, as taken() gathers them.
+    resources: tuple[tuple[Figure, ...], ...] = ()
     # Of an UNSTABLE one: how the runs compare_entry() counts passed and
     # failed, the series', then the base's.
     sides: tuple[PassFail, PassFail] = (PassFail(), PassFail())
@@ -2558,6 +2583,7 @@ def compare_entry(
         unlike=len(then.measured) - len(like(then, now.host)),
         queue=requeued(now.host, then.host),
         device=then.host.device if then.host else None,
+        resources=taken(then, now.host),
     )
     counted = now.test is not None
     found = unsteady(found, pass_fail(ours), pass_fail(theirs), test=counted)
@@ -2583,6 +2609,17 @@ def like(entry: Record, host: Host | None) -> list[Invocation]:
 def samples(entry: Record, host: Host | None) -> tuple[Metric, ...]:
     """What an entry's runs measured on a machine like host, the oldest first."""
     return tuple(metric for run in like(entry, host) for metric in run.metrics)
+
+
+def taken(entry: Record, host: Host | None) -> tuple[tuple[Figure, ...], ...]:
+    """What each run of an entry took, of the runs that recorded it.
+
+    Of a benchmark's samples, the runs samples() takes; of any other entry,
+    its latest run alone.
+    """
+    if entry.repeated:
+        return tuple(run.resources for run in like(entry, host) if run.resources)
+    return (entry.resources,) if entry.resources else ()
 
 
 def requeued(
@@ -5097,7 +5134,7 @@ def unapplied_page(item: Unapplied, marks: Marks, site: Site) -> str:
     if isinstance(record, Record):
         whole = url("", *output_file(item.key))
         shown = command_html(record) + tools_html(record)
-        shown += invocation_html(record)
+        shown += invocation_html(record) + resources_html(record, None)
         shown += output_html(record, whole)
     else:
         shown = f'<p class="note">{mono(f"{record.path}: {record.reason}")}</p>'
@@ -5634,8 +5671,7 @@ def invocation_html(record: Record) -> str:
     The time is that run's own, and the line says of how many runs it is
     the latest where they are a benchmark's samples: entry_head() gives
     their time together. Its exit status ends the line, and stands alone
-    where no producer names the run. Every figure of its resources follows,
-    on a line of their own.
+    where no producer names the run. resources_html() gives what it took.
     A machine with a device says whether it is virtual in device_html().
     """
     if record.producer is None:
@@ -5655,8 +5691,6 @@ def invocation_html(record: Record) -> str:
     if record.crash:
         said += "<br>The test left no result. The console of the machine shows "
         said += f"{mono(record.crash)}, and the output is from that console."
-    if record.resources:
-        said += f"<br>{escape(resources_text(record.resources))}"
     return f'<p class="note text-muted-sm">{said}</p>'
 
 
@@ -5683,6 +5717,72 @@ def pairs_table(
     return (
         f'<div class="scroll"><table><thead><tr>{stats_cells("th", head, len(head))}'
         f"</tr></thead><tbody>{body}</tbody></table></div>"
+    )
+
+
+def figures_of(
+    runs: Iterable[Sequence[Figure]],
+) -> dict[str, tuple[Measure, list[float]]]:
+    """Each figure runs recorded, by its label: its measure, and each run's value."""
+    found: dict[str, tuple[Measure, list[float]]] = {}
+    for one in chain.from_iterable(runs):
+        found.setdefault(one.label, (one.measure, []))[1].append(one.value)
+    return found
+
+
+def figure_spread(
+    held: tuple[Measure, Sequence[float]] | None, *, several: bool
+) -> str | None:
+    """A figure's values as a cell: their median, and as spread() where several.
+
+    Each end of the range has its unit, since two byte counts may take two.
+    """
+    if held is None:
+        return None
+    measure, values = held
+    middle = measure_text(measure, median(values))
+    if not several:
+        return middle
+    low, high = (measure_text(measure, end) for end in (min(values), max(values)))
+    return f"{middle} ({low}..{high}, {len(values)})"
+
+
+def resources_html(record: Record, comparison: Comparison | None) -> str:
+    """What a record's run took, closed: the figures of FIRST, then a table of all.
+
+    Of a benchmark's samples each cell is the median of the runs taken()
+    gathers. The base's entry stands beside where it recorded any. No row is
+    marked: a figure of the cgroup has no better way (designs/site.md).
+    """
+    if not (ours := figures_of(taken(record, record.host))):
+        return ""
+    base = comparison.resources if comparison else ()
+    theirs = figures_of(base)
+    several = record.repeated or len(base) > 1
+    recorded = [label for label in FIGURES if label in ours]
+    opening = [label for label in FIRST if label in ours] or recorded[: len(FIRST)]
+    said = ", ".join(
+        f"{FIRST.get(label, label)} {figure_spread(ours[label], several=False)}"
+        for label in opening
+    )
+    if record.repeated:
+        runs = max(len(values) for _, values in ours.values())
+        said += f", the median of {plural(runs, 'run')}"
+    sides = ["Base", "Series"] if theirs else ["Value"]
+    rows = [
+        (
+            label,
+            *([figure_spread(theirs.get(label), several=several)] if theirs else []),
+            figure_spread(ours.get(label), several=several),
+        )
+        for label in FIGURES
+        if label in ours or label in theirs
+    ]
+    note = f'<p class="note text-muted-sm">{" and ".join(sides)}: {SPREAD}.</p>'
+    return (
+        f'<details class="resources"><summary class="text-muted-sm">Took {said}'
+        f"</summary>{pairs_table(['Figure', *sides], rows)}"
+        f"{note if several else ''}</details>"
     )
 
 
@@ -6165,7 +6265,8 @@ def entry_html(  # noqa: PLR0913
     comparison = own_comparison(page, key, one) if one else page.comparisons.get(key)
     if isinstance(entry, Record):
         body = command_html(entry) + (tools_html(entry) if tools else "")
-        body += invocation_html(entry) + device_html(entry, comparison)
+        body += invocation_html(entry) + resources_html(entry, comparison)
+        body += device_html(entry, comparison)
         body += apart_note(apart[0]) + queue_html(comparison)
         body += metrics_html(entry, comparison, series=page.series is not None)
         base = base_href(page, key, root, base_ids, one)

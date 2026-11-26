@@ -5279,6 +5279,17 @@ TOOK = (
 )
 
 
+def cells(shown: str) -> list[list[str]]:
+    """The text of each cell of the one table in shown, by row, the head first."""
+    return [
+        [
+            re.sub(r"<[^>]+>", "", cell)
+            for cell in re.findall(r"<t[hd]>(.*?)</t[hd]>", row)
+        ]
+        for row in shown.split("</tr>")[:-1]
+    ]
+
+
 class Resources(unittest.TestCase):
     def test_every_figure(self) -> None:
         took = render.parse_record(record(resources=RESOURCES))
@@ -5287,7 +5298,7 @@ class Resources(unittest.TestCase):
             render.invocation_html(took),
             '<p class="note text-muted-sm">Run <span class="mono">Gn7rQ4G1Nsn</span>'
             ' at <span class="mono">lab-a</span>, started 2026-11-10T09:12:03Z, 1 s'
-            f" on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 0<br>{TOOK}</p>",
+            " on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 0</p>",
         )
 
     def test_only_those_given(self) -> None:
@@ -5301,7 +5312,186 @@ class Resources(unittest.TestCase):
             with self.subTest(none=none):
                 bare = render.parse_record(none)
                 self.assertEqual(bare.resources, ())
-                self.assertNotIn("<br>", render.invocation_html(bare))
+                self.assertEqual(render.resources_html(bare, None), "")
+
+    def test_one_run_alone(self) -> None:
+        took = render.parse_record(record(resources=RESOURCES))
+        shown = render.resources_html(took, None)
+        self.assertTrue(
+            shown.startswith(
+                '<details class="resources"><summary class="text-muted-sm">Took'
+                " CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB</summary>"
+            )
+        )
+        self.assertTrue(shown.endswith("</table></div></details>"))
+        self.assertEqual(
+            cells(shown),
+            [
+                ["Figure", "Value"],
+                ["CPU time", "2015.005 s"],
+                ["CPU user", "1800.000 s"],
+                ["CPU system", "215.005 s"],
+                ["CPU stalled", "0.250 s"],
+                ["memory peak", "2.0 GiB"],
+                ["memory swap peak", "0 B"],
+                ["memory stalled", "0.000 s"],
+                ["memory high events", "0"],
+                ["memory max events", "1"],
+                ["memory OOM kills", "0"],
+                ["memory major faults", "12"],
+                ["I/O stalled", "1.500 s"],
+                ["I/O read", "1.5 KiB"],
+                ["I/O written", "5.0 GiB"],
+                ["I/O reads", "3"],
+                ["I/O writes", "40"],
+                ["tasks peak", "153"],
+            ],
+        )
+        # A base that recorded none is no column.
+        bare = render.compare_entry(took, render.parse_record(record()))
+        self.assertEqual(render.resources_html(took, bare), shown)
+
+    def test_one_run_beside_its_base(self) -> None:
+        ours = {"cpu": {"seconds": 2, "user_seconds": 1}, "tasks": {"peak": 3}}
+        theirs = {"cpu": {"seconds": 4}, "memory": {"peak": 1023}, "tasks": {"peak": 3}}
+        took = render.parse_record(record(resources=ours))
+        base = render.parse_record(record(resources=theirs))
+        shown = render.resources_html(took, render.compare_entry(took, base))
+        self.assertIn(">Took CPU time 2.000 s</summary>", shown)
+        self.assertEqual(
+            cells(shown),
+            [
+                ["Figure", "Base", "Series"],
+                ["CPU time", "4.000 s", "2.000 s"],
+                ["CPU user", "none", "1.000 s"],
+                ["memory peak", "1023 B", "none"],
+                ["tasks peak", "3", "3"],
+            ],
+        )
+        # No figure has a better way, so no row is marked.
+        for mark in ("unlike", "badge", "better", "worse", "median"):
+            self.assertNotIn(mark, shown)
+        # An entry that ran something else is not set beside.
+        other = render.parse_record(record(resources=theirs, command="make"))
+        shown = render.resources_html(took, render.compare_entry(took, other))
+        self.assertEqual(cells(shown)[0], ["Figure", "Value"])
+
+    def test_several_runs_beside_their_base(self) -> None:
+        def benchmark(*took: Mapping[str, object]) -> render.Record:
+            found = entry(command="fio a.fio")
+            metric = {"name": "iops", "value": 1, "unit": "1/s", "better": "higher"}
+            found["invocations"] = [
+                invocation(
+                    started=f"2026-11-10T09:12:{number:02}Z",
+                    metrics=[metric],
+                    **({"resources": resources} if resources else {}),
+                )
+                for number, resources in enumerate(took)
+            ]
+            return render.parse_entry(found)
+
+        def run(seconds: float, peak: int, faults: int) -> Mapping[str, object]:
+            return {
+                "cpu": {"seconds": seconds},
+                "memory": {"peak": peak, "major_faults": faults},
+            }
+
+        ours = benchmark(
+            run(3, 2**20, 1), run(1, 3 * 2**30, 2), {}, run(2, 2**10, 4), run(4, 0, 9)
+        )
+        base = benchmark(run(5, 2**20, 7), {"io": {"write_bytes": 2**21}})
+        shown = render.resources_html(ours, render.compare_entry(ours, base))
+        self.assertIn(
+            ">Took CPU time 2.500 s, memory peak 512.5 KiB, the median of 4 runs"
+            "</summary>",
+            shown,
+        )
+        self.assertEqual(
+            cells(shown),
+            [
+                ["Figure", "Base", "Series"],
+                [
+                    "CPU time",
+                    "5.000 s (5.000 s..5.000 s, 1)",
+                    "2.500 s (1.000 s..4.000 s, 4)",
+                ],
+                [
+                    "memory peak",
+                    "1.0 MiB (1.0 MiB..1.0 MiB, 1)",
+                    "512.5 KiB (0 B..3.0 GiB, 4)",
+                ],
+                ["memory major faults", "7 (7..7, 1)", "3 (1..9, 4)"],
+                ["I/O written", "2.0 MiB (2.0 MiB..2.0 MiB, 1)", "none"],
+            ],
+        )
+        self.assertTrue(
+            shown.endswith(
+                '</table></div><p class="note text-muted-sm">Base and Series: the'
+                " median of the runs (lowest..highest, number of runs).</p></details>"
+            )
+        )
+        for mark in ("unlike", "badge", "better", "worse"):
+            self.assertNotIn(mark, shown)
+        # Without a base, and a count whose median lies between two.
+        shown = render.resources_html(benchmark(run(1, 1, 1), run(2, 2, 2)), None)
+        self.assertEqual(
+            cells(shown),
+            [
+                ["Figure", "Value"],
+                ["CPU time", "1.500 s (1.000 s..2.000 s, 2)"],
+                ["memory peak", "1 B (1 B..2 B, 2)"],
+                ["memory major faults", "1.5 (1..2, 2)"],
+            ],
+        )
+        self.assertIn('</div><p class="note text-muted-sm">Value: the median', shown)
+        # One run of a benchmark beside a base of several reads as they do.
+        one = benchmark(run(1, 1, 1))
+        shown = render.resources_html(one, render.compare_entry(one, ours))
+        self.assertIn(">Took CPU time 1.000 s, memory peak 1 B</summary>", shown)
+        self.assertEqual(
+            cells(shown)[1],
+            [
+                "CPU time",
+                "2.500 s (1.000 s..4.000 s, 4)",
+                "1.000 s (1.000 s..1.000 s, 1)",
+            ],
+        )
+        # A test's runs are no samples: its latest run's alone.
+        test = entry()
+        test["invocations"] = [
+            invocation(resources=run(1, 1, 1)),
+            invocation(started="2026-11-10T10:00:00Z", resources=run(2, 2, 2)),
+        ]
+        shown = render.resources_html(render.parse_entry(test), None)
+        self.assertEqual(cells(shown)[1], ["CPU time", "2.000 s"])
+        self.assertNotIn("median", shown)
+
+    def test_figures_a_run_lacks(self) -> None:
+        for resources, said in (
+            ({"memory": {"peak": 1023}}, "memory peak 1023 B"),
+            (
+                {"io": {"write_bytes": 1, "read_bytes": 2}, "cpu": {"seconds": 1}},
+                "CPU time 1.000 s, written 1 B",
+            ),
+            # With none of the three, the first it has.
+            (
+                {
+                    "tasks": {"peak": 12},
+                    "io": {"read_operations": 4, "read_bytes": 2},
+                    "memory": {"oom_kills": 0},
+                    "cpu": {"user_seconds": 1},
+                },
+                "CPU user 1.000 s, memory OOM kills 0, I/O read 2 B",
+            ),
+        ):
+            with self.subTest(said=said):
+                took = render.parse_record(record(resources=resources))
+                shown = render.resources_html(took, None)
+                self.assertIn(f">Took {said}</summary>", shown)
+                self.assertEqual(
+                    len(cells(shown)) - 1,
+                    sum(len(group) for group in resources.values()),
+                )
 
     def test_of_the_latest_invocation(self) -> None:
         later = invocation(started="2026-11-10T10:00:00Z", resources=RESOURCES)
@@ -5961,12 +6151,16 @@ class Metrics(unittest.TestCase):
             invocation(metrics=[metric], resources=RESOURCES),
             invocation(metrics=[metric], started="2026-11-10T10:00:00Z"),
         ]
-        # As a test's: those of the latest run that the record shows.
-        shown = render.invocation_html(render.parse_entry(found))
-        self.assertNotIn("CPU time", shown)
-        found["invocations"][0]["started"] = "2026-11-10T11:00:00Z"
-        shown = render.invocation_html(render.parse_entry(found))
-        self.assertIn(f", exit 0<br>{TOOK}</p>", shown)
+        # Of every run that recorded any, whichever is the latest.
+        for started in (STARTED, "2026-11-10T11:00:00Z"):
+            found["invocations"][0]["started"] = started
+            took = render.parse_entry(found)
+            self.assertNotIn("CPU time", render.invocation_html(took))
+            self.assertIn(
+                ">Took CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB,"
+                " the median of 1 run</summary>",
+                render.resources_html(took, None),
+            )
 
     def test_a_machine_that_is_none(self) -> None:
         cases: tuple[tuple[str, object], ...] = (
@@ -6605,7 +6799,8 @@ class Format(unittest.TestCase):
             '<p class="step muted mono">$ make</p><p class="note text-muted-sm">Run'
             ' <span class="mono">run-1</span> at <span class="mono">lab-a</span>,'
             " started 2026-01-02T03:04:05Z, 3 s on Example, 4 CPUs, 8 GiB, exit 0"
-            f"<br>{TOOK}</p>",
+            '</p><details class="resources"><summary class="text-muted-sm">Took'
+            " CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB</summary>",
             build,
         )
         other = self.page("linux", "v1.2", test_validate.TINY, "index.html")

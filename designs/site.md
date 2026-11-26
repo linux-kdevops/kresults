@@ -365,10 +365,23 @@ About is Octicons', under MIT.
   series is for, and two lists of thirty attributes hide it. The queue's
   table then has the base's value beside the series' in every row, and
   marks the rows that differ.
-- A benchmark's run gives what it took as a test's does: the `resources`
-  of the record's latest run, on a line under it. They are no rows of
-  the metrics' table: a figure of the cgroup has no better way, and a
-  row there is judged.
+- An entry's run gives what it took, its `resources`, under the run and
+  closed, as its device is: on a line under the run they were 17 figures
+  in a paragraph. The line that opens them gives the CPU time, the
+  memory peak and the bytes written, those the run recorded, or the
+  first three figures it has where it recorded none of them. Inside is
+  a table with a row for each figure in the schema's order, named with
+  its group, since `stalled` is of three. Where the base's entry that
+  ran the same recorded any, its value stands beside the series', and a
+  figure one side lacks reads `none` on it. A benchmark's entry of
+  several runs gives each figure as a metric's samples are given: the
+  median of the runs that are its samples, their range and their count,
+  with a note under the table of what a cell holds. The line says of
+  how many runs the medians are. The latest run's figures alone read as
+  those of every run. A test's entry gives its latest run's, as its time
+  is. No row is marked, as better, as worse or as unlike the base's: a
+  figure of the cgroup has no better way. For that they are no rows of
+  the metrics' table either, where a row is judged.
 - A record with more than one entry whose runs measured numbers shows
   each on its own, the first to start first: its run, its device and
   its table, set against the base's entry that ran the same, shape
