@@ -12,10 +12,13 @@ krecord run reads of its unit and its host given instead:
 --machine names the facts of the machine under test: arch, cpuinfo and
 meminfo. --install names the directory the install of the command's tool
 left: version, the `git describe` of its source, and url, where that
-source can be read. --qemu names the QEMU the machine ran on, a second
-tool: the invocation says the machine is virtual with it, and that it is
-not without. --env names a variable the command read, as this program's
-environment sets it.
+source can be read. A tools file in --machine's directory, which lists
+the tools the machine had as the run started (README.md, "Tools"), names
+them instead: the command's tool first, then the others, and --install is
+not read. Without the file --install is required. --qemu names the QEMU
+the machine ran on, one more tool: the invocation says the machine is
+virtual with it, and that it is not without. --env names a variable the
+command read, as this program's environment sets it.
 
 --shape names the machine under test, by the SHA-256 of what makes it, in
 hexadecimal: runs on machines of two shapes are two entries. --device
@@ -51,6 +54,7 @@ from pathlib import Path
 
 from blktests import shape_of
 from record import (
+    CAPTURED,
     Json,
     NoRecordError,
     add_build,
@@ -77,6 +81,7 @@ from record import (
     qemu_of,
     recorded,
     resources_in,
+    tools_in,
     touch,
     write,
     write_base,
@@ -152,6 +157,19 @@ def device_in(file: Path) -> Json:
     return device
 
 
+def tools_for(args: argparse.Namespace, first: str) -> list[Json]:
+    """Return the tools of the machine under test, the command's tool first."""
+    captured: Path = args.machine / CAPTURED
+    if not captured.is_file():
+        need(args.install, f"{captured} does not exist, and --install names no tool")
+        return [installed(first, args.install)]
+    tools = tools_in(captured)
+    need(tools, f"{captured} names no tool")
+    led = tools[0]["name"]
+    need(led == first, f"{captured} names {led} first, and {first} ran")
+    return tools
+
+
 def file_sample(args: argparse.Namespace) -> None:
     """File the run the options name, or raise why it leaves no record."""
     lab, top, commit = filed_from()
@@ -172,7 +190,7 @@ def file_sample(args: argparse.Namespace) -> None:
     # A tool in the tree is named without its directory (README.md, "Tools").
     first = Path(args.command.partition(" ")[0]).name
     need(first, "the command is empty")
-    tools = [installed(first, args.install)]
+    tools = tools_for(args, first)
     tools += [qemu_of(args.qemu)] if args.qemu else []
     entry: Json = {"tools": tools, "command": args.command}
     entry |= {"env": env_of(args, first)}
@@ -218,7 +236,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--started", required=True, metavar="TIME")
     parser.add_argument("--seconds", type=float, required=True, metavar="SECONDS")
     parser.add_argument("--machine", type=Path, required=True, metavar="DIR")
-    parser.add_argument("--install", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--install", type=Path, metavar="DIR")
     parser.add_argument("--qemu", type=Path, metavar="FILE")
     parser.add_argument("--env", action="append", default=[], metavar="VAR")
     parser.add_argument(
@@ -231,4 +249,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--device", type=Path, metavar="FILE")
     parser.add_argument("--resources", type=Path, metavar="DIR")
     args = parser.parse_args(argv)
+    if not args.install and not (args.machine / CAPTURED).is_file():
+        parser.error(f"--install is required: --machine holds no {CAPTURED}")
     return exit_of(lambda: file_sample(args), fails=False)

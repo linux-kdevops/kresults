@@ -56,6 +56,16 @@ DEVICE: Json = {
     "nvme": {"nsfeat": 118, "nawun": 15, "awupf": 15, "mdts": 7},
 }
 SHAPE = 64 * "5"
+# The tools of the machine under test, as the run captured them.
+STORE = "/nix/store/n5xgh5lpg2s0hs2d23jgsna4qf1w7szn-fio-3.42"
+CAPTURED = (
+    f"fio\t{STORE}\t\tfio-3.42\n"
+    "nvme\tdebian:nvme-cli 2.13-2\t\tnvme version 2.13 (git 2.13)\n"
+)
+TOOLS: list[Json] = [
+    {"name": "fio", "version": "3.42", "build": STORE},
+    {"name": "nvme", "version": "2.13", "build": "debian:nvme-cli 2.13-2"},
+]
 METRICS = "iops\t12000.5\t1/s\thigher\nwrite_merges\t3\t\thigher\n"
 INVOCATION: Json = {
     "producer": {"name": "example-ci", "version": "1.0"},
@@ -115,11 +125,17 @@ class SampleTest(unittest.TestCase):
                 capture_output=True,
             )
 
-    def file(self, *options: str, started: str = INVOCATION["started"]) -> str:
+    def file(
+        self,
+        *options: str,
+        started: str = INVOCATION["started"],
+        install: bool = True,
+    ) -> str:
         """File a run of fio, and return what sample printed."""
         argv = [f"--records={self.records}", "--command=fio atomic-merge.fio"]
         argv += [f"--output={RECORD}", "--exit=0", f"--started={started}"]
-        argv += ["--seconds=60", f"--machine={self.facts}", f"--install={self.facts}"]
+        argv += ["--seconds=60", f"--machine={self.facts}"]
+        argv += [f"--install={self.facts}"] if install else []
         argv += ["--producer=example-ci", "--producer-version=1.0", "--run=run-1"]
         argv += ["--config=build/.config", "--configuration=block-layer", *options]
         with (
@@ -228,6 +244,37 @@ class SampleTest(unittest.TestCase):
         (entry,) = self.read()["entries"]
         self.assertEqual([tool["name"] for tool in entry["tools"]], ["fio", "qemu"])
         self.assertTrue(entry["invocations"][0]["machine"]["virtual"])
+
+    def tools(self) -> list[Json]:
+        (entry,) = self.read()["entries"]
+        return entry["tools"]
+
+    def test_the_tools_the_machine_captured(self) -> None:
+        (self.facts / "tools").write_text(CAPTURED)
+        self.file(install=False)
+        self.assertEqual(self.tools(), TOOLS)
+        # The directory of an install names no tool beside them.
+        said = self.file()
+        held = f"{self.records / COMMIT / RECORD} holds the run already"
+        self.assertEqual(said, f"no record: {held}\n")
+
+    def test_the_first_tool_captured_is_the_one_of_the_command(self) -> None:
+        captured = self.facts / "tools"
+        lines = CAPTURED.splitlines(keepends=True)
+        for text, why in (
+            ("".join(reversed(lines)), "names nvme first, and fio ran"),
+            ("", "names no tool"),
+        ):
+            with self.subTest(text=text):
+                captured.write_text(text)
+                self.assertEqual(self.file(), f"no record: {captured} {why}\n")
+        self.assertFalse(self.records.exists())
+
+    def test_no_tool_without_the_capture_and_the_install(self) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            self.file(install=False)
+        self.assertEqual(raised.exception.code, 2)
+        self.assertFalse(self.records.exists())
 
     def test_what_the_run_took(self) -> None:
         copied = self.home / "cgroup"
