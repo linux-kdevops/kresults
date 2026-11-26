@@ -121,7 +121,7 @@
               touch $out
             '';
 
-        # designs/writing.md, "The checks".
+        # designs/writing.md, "Checks".
         prose = pkgs.runCommand "kresults-prose" { nativeBuildInputs = [ pkgs.python3 ]; } ''
           cd ${./.}
           python3 scripts/check-prose.py --file *.md designs/*.md docs/*.rst \

@@ -18,6 +18,45 @@ ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
 }
 GIT = ("git", "-c", "user.name=A Tester", "-c", "user.email=tester@example.org")
 Result = subprocess.CompletedProcess[str]
+# Headings that describe their subject, and headings that name it.
+DESCRIBED = (
+    "Where records go",
+    "When a run leaves a record",
+    "The series a commit is of",
+    "The unit a task runs in",
+    "What a machine lacks",
+    "What a task prints",
+    "A build that comes out the same",
+    "A run the records already hold",
+    "A hang that no panic ends",
+    "The kernel",
+    "The records",
+    "A guest",
+    "Its queue in sysfs",
+    "A site that stays as it was",
+    "Why not the journal",
+)
+HANGING = (
+    "Builds that come out the same",
+    "Series a commit is of",
+    "Unit a task runs in",
+    "Tests which need a device",
+)
+NAMED = (
+    "Record paths",
+    "Systemd unit of a task",
+    "Test requirements",
+    "Reproducible builds",
+    "Hangs without a panic",
+    "Compare a series against its base",
+    "Pass a device through",
+    "Requirements",
+    "Kernel on the host",
+    "Run a job",
+    "Series of a b4 prep branch",
+    "NVMe Identify fields",
+    "A/B comparisons",
+)
 
 
 def prose(*args: str, cwd: Path | None = None, stdin: str | None = None) -> Result:
@@ -130,17 +169,55 @@ class ProseTest(unittest.TestCase):
         self.assert_denied(self.file("unit.service", "# A vital unit.\n"), "AI vocab")
         self.assert_denied(self.file("x.jsonc", "// A vital key.\n{}\n"), "AI vocab")
 
+    def headed(self, name: str, titles: tuple[str, ...]) -> Result:
+        """Check a page of these headings, in the markup of its name."""
+        if name.endswith(".md"):
+            return self.file(name, "".join(f"## {t}\n\nText.\n\n" for t in titles))
+        page = "".join(f"{t}\n{'-' * len(t)}\n\nText.\n\n" for t in titles)
+        return self.file(name, page)
+
+    def test_heading_that_describes_its_subject(self) -> None:
+        for name in ("page.md", "page.rst"):
+            with self.subTest(name):
+                found = self.headed(name, DESCRIBED).stdout
+                self.assertEqual(found.count(": heading opens"), len(DESCRIBED), found)
+                found = self.headed(name, HANGING).stdout
+                self.assertEqual(found.count(": heading hangs"), len(HANGING), found)
+                self.assertNotIn("heading opens", found)
+                self.assert_clean(self.headed(name, NAMED))
+
+    def test_heading_under_a_number_or_an_overline(self) -> None:
+        result = self.file("x.md", "## 6. The unit of a task\n\n### T2a. A guest\n")
+        self.assertEqual(result.stdout.count(": heading opens"), 2, result.stdout)
+        self.assert_denied(result, "x.md:3: heading opens")
+        page = "# 6. Unit of a task\n\n1. The first.\n"
+        self.assert_clean(self.file("page.md", page))
+        title = "==========\nThe kernel\n==========\n"
+        result = self.file("x.rst", title)
+        self.assert_denied(result, "x.rst:2: heading opens")
+        self.assertEqual(result.stdout.count("\n"), 1, result.stdout)
+        table = "=====  =====\nThe    A\n=====  =====\n\nThe kernel\n\n----\n"
+        self.assert_clean(self.file("page.rst", title.replace("The k", "K") + table))
+
+    def test_heading_in_a_code_block(self) -> None:
+        self.assert_clean(self.file("page.md", "```sh\n# The kernel\n```\n"))
+        block = "Run::\n\n    The kernel\n    ----------\n"
+        self.assert_clean(self.file("page.rst", block))
+        self.assert_clean(self.file("task.sh", "# The kernel\ntrue\n"))
+
     def test_commit_checks_its_message_and_what_it_adds(self) -> None:
         def git(*args: str) -> None:
             subprocess.run([*GIT, *args], cwd=self.tmp, env=ENV, check=True)
 
         git("init", "--quiet")
-        (self.tmp / "page.md").write_text("They foster nothing.\n")
+        page = "They foster nothing.\n\n# The kernel\n"
+        (self.tmp / "page.md").write_text(page)
         git("add", "page.md")
         git("commit", "--quiet", "--message", "docs: add a page")
-        (self.tmp / "page.md").write_text("They foster nothing.\nA vital page.\n")
+        (self.tmp / "page.md").write_text(page + "\n## A guest\n\nA vital page.\n")
         git("commit", "--quiet", "--all", "--message", "docs: more\n\nThis patch adds.")
         result = prose("--commit", "HEAD", cwd=self.tmp)
-        self.assert_denied(result, "error: page.md:2: AI vocabulary: A vital page.")
+        self.assert_denied(result, "error: page.md:7: AI vocabulary: A vital page.")
+        self.assertIn("error: page.md:5: heading opens", result.stdout)
         self.assertRegex(result.stdout, r"error: \w{12} message:3: 'This patch' opener")
-        self.assertNotIn("page.md:1:", result.stdout)
+        self.assertNotRegex(result.stdout, r"page\.md:[13]:")

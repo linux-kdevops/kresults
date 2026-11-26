@@ -16,6 +16,9 @@ match 14 times (0.18%), 13 of them the patch-as-subject opener, while the
 rest of the kernel matches 2.4%. Dashes alone appear 1.3 times in 10,000
 maintainer messages and 199 times in 10,000 that declare a tool's use.
 
+A heading of a .md or .rst file is refused when it describes its subject
+where it should name it.
+
 Prose is a .md or .rst file outside its code blocks, the comments and
 docstrings of Python, and the comments of a shell script, Nix, YAML, TOML,
 INI, JSONC and systemd units. Code is not prose, so a string can hold a
@@ -25,6 +28,7 @@ refused word, as the patterns here do.
 import argparse
 import ast
 import io
+import itertools
 import re
 import subprocess
 import sys
@@ -79,6 +83,16 @@ COMMENT_WARN = {
     r"|takes care of)\b",
     "helper opener": r"^(?:A )?[Hh]elper (?:function )?(?:to|for|that)\b",
 }
+# designs/writing.md, "Terms, headings and labels". The space after the
+# opener lets "A/B" and "How-to" pass.
+HEADING_DENY = {
+    "heading opens with a question word, an article or a possessive": r"^(?:What"
+    r"|Where|When|How|Why|Which|Who|The|An?|Its|Their|Your|Our)\s",
+    "heading hangs a relative clause on its noun": r"\s(?:that|which|who)\s"
+    r"|\s(?:of|in|on|to|for|from|with|at|by)$",
+}
+ATX = re.compile(r"\s{0,3}#{1,6}\s+(?:[A-Z]?\d+(?:\.\d+)*[a-z]?[.)]\s+)?(.*?)[\s#]*$")
+ADORNMENT = re.compile(r"([^\w\s])\1*$")
 LIST_ITEM = re.compile(r"\s*(?:[-*]|\d+[.)])\s")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z-]*: \S")
 # Below this line a verbose commit's template holds the diff, not the message.
@@ -171,6 +185,27 @@ def rst_lines(source: str) -> list[Line]:
     return lines
 
 
+def headings(path: str, source: str) -> list[tuple[int, str]]:
+    """Return the headings of Markdown or reStructuredText, each with its line."""
+    suffix = PurePath(path).suffix
+    if suffix == ".md":
+        found = ((n, ATX.match(text)) for n, text, _ in markdown_lines(source))
+        return [(n, title[1]) for n, title in found if title]
+    if suffix != ".rst":
+        return []
+    lines = [(n, text.strip()) for n, text, _ in rst_lines(source)]
+    # An overline is an adornment too, and no heading of the line under it.
+    return [
+        (n, text)
+        for (n, text), (below, mark) in itertools.pairwise(lines)
+        if below == n + 1
+        and text
+        and not ADORNMENT.match(text)
+        and ADORNMENT.match(mark)
+        and len(mark) >= len(text)
+    ]
+
+
 def comments(found: Iterable[tuple[int, str]], leader: str = "#") -> list[Line]:
     """Return the text of comment lines; the first of each block opens it."""
     lines: list[Line] = []
@@ -228,7 +263,13 @@ def prose_of(path: str, source: str) -> list[Line]:
 def check_prose(path: str, source: str, added: Collection[int] | None = None) -> bool:
     """Report the findings of a file, or of its added lines; return whether it fails."""
     lines = sorted(prose_of(path, source))
-    return scan(path, [line for line in lines if added is None or line[0] in added])
+    failed = scan(path, [line for line in lines if added is None or line[0] in added])
+    for n, title in headings(path, source):
+        for name, pattern in HEADING_DENY.items():
+            if (added is None or n in added) and re.search(pattern, title):
+                print(f"error: {path}:{n}: {name}: {title}")
+                failed = True
+    return failed
 
 
 def added_lines(rev: str) -> dict[str, set[int]]:

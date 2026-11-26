@@ -110,8 +110,9 @@ line", "resource usage" and "record paths", so a page, a heading and a
 label say the same, and not a clause that describes the thing: "The
 line that ran", "What a run took", "Where records go". A draft model
 writes such clauses when it is kept from its usual words: it describes
-the thing where it should name it. The clause is short and holds no
-refused word, so no pattern catches it. The tests:
+the thing where it should name it. A pattern refuses the opening word
+and the relative clause of a heading; a label and a sentence still pass
+every pattern. The tests:
 
 - Would a developer type the heading into a search box, or meet it in
   the manual of another project? "Systemd unit of a task" passes, "The
@@ -119,9 +120,9 @@ refused word, so no pattern catches it. The tests:
 - A heading or a label is a noun phrase naming its subject ("Record
   paths", "Device attributes") or, over steps, the task in the
   imperative ("Run a series against its base"). It does not open with
-  "What", "Where", "When" or "How", hangs no relative clause on its
-  noun ("the series a commit is of"), and takes no article it can do
-  without.
+  a question word ("What", "Where", "How"), an article or a possessive,
+  and hangs no relative clause on its noun ("the series a commit is
+  of").
 - A sentence names both sides of a comparison: "the series' queue next
   to the base's queue", not "the series' beside its base's". A
   possessive with no noun after it, and "its" at the head of a label,
@@ -166,7 +167,7 @@ the site includes as it is:
   ``:term:`tasks <Task>` ``. Later mentions stay plain, and a word used in
   another sense than the glossary's is not linked.
 
-## The checks
+## Checks
 
 `scripts/check-prose.py` refuses the phrasing these maintainers almost
 never write. The script holds the patterns and the rates measured for
@@ -177,8 +178,10 @@ comments and docstrings of code. By kind:
 
 - Refused: the vocabulary of generated text, the patch or commit as the
   subject of a sentence, en and em dashes, filler openers and summary
-  headings, a list in a commit body, and, in comments, history words and
-  lines that only name an increment or decrement.
+  headings, a list in a commit body, a heading that opens with a
+  question word, an article or a possessive, or hangs a relative clause
+  on its noun, and, in comments, history words and lines that only name
+  an increment or decrement.
 - Warned: inflated words, connective openers, padding such as a long way
   of saying "to", and, in comments, openers that restate the code or
   describe "this function" or a "helper". A warning prints and passes; a
@@ -192,7 +195,7 @@ refusing them would refuse good writing.
 programs' comments and docstrings, and holds the pages of `docs/` to 80
 columns.
 
-## A second reader
+## Second reader
 
 A pattern cannot tell whether a comment restates its code, or whether a
 body gives the problem before the fix. That takes a reader. A writer

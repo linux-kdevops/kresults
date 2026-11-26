@@ -7,7 +7,7 @@
 `README.md` says what kresults is. It lives at
 github.com/linux-kdevops/kresults.
 
-## Where things are written
+## Documentation layout
 
 - `format/` is for whoever writes or reads records: the format, each
   fact once, and the JSON Schemas that define its fields.
@@ -35,7 +35,7 @@ lasts goes to `designs/` before the work ends.
 - `docs/terms.rst`: the glossary. Use its terms, and none of the words it
   lists to avoid.
 
-## The format
+## Format
 
 Ask the owner before any change to the format. `designs/format.md` says
 when a change raises its version.
