@@ -5660,7 +5660,7 @@ def command_html(record: Record) -> str:
     """
     shown = f'<p class="step muted mono">$ {escape(record.command_line)}</p>'
     if record.line:
-        shown += '<details class="note text-muted-sm"><summary>The line that ran'
+        shown += '<details class="note text-muted-sm"><summary>Full command line'
         shown += f'</summary><p class="mono">{escape(record.line)}</p></details>'
     return shown
 
