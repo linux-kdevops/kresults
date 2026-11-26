@@ -154,7 +154,7 @@ DESCRIBE = re.compile(r"(?<!\S)\S*-g[0-9a-f]{7,}(?:-dirty)?(?!\S)")
 # A Message-ID as the schema allows one (record.schema.json): a series
 # whose Message-ID holds a slash is not recorded.
 MESSAGE = re.compile(r"[^<>\s/]+@[^<>\s/]+")
-# Where a project's commits and series lie (README.md, "Where records go"):
+# Where a project's commits and series lie (README.md, "Record paths"):
 # a day, YYYY/MM/DD, or a release, or UNTAGGED for a commit no tag precedes.
 YEAR = re.compile(r"\d{4}")
 UNTAGGED = "untagged"

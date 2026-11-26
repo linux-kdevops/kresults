@@ -68,7 +68,7 @@ ID = re.compile(r"<([^<>\s]+)>")
 # A word of a subject's prefixes that names a kernel version, the stable
 # tree a series is for: 6.12, 6.12.118 or 6.12.y.
 STABLE = re.compile(r"\d+\.\d+(?:\.\d+)?(?:\.y)?")
-# The bytes a directory's name may take (README.md, "Where records go").
+# The bytes a directory's name may take (README.md, "Record paths").
 LONGEST = 255
 # The files of a series filed: its fetch and what it was posted as.
 OWN = ("b4/mbox.json", "series.json")

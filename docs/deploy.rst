@@ -23,8 +23,8 @@ With `Nix`_, the flake installs all three and the units:
 
    $ nix profile add .#kresults
 
-Writing records
-===============
+Write records
+=============
 
 Name your :term:`lab <Lab>` once, in lowercase letters, digits and ``-``:
 
@@ -35,7 +35,7 @@ Name your :term:`lab <Lab>` once, in lowercase letters, digits and ``-``:
 ``krecord`` writes each kind of file by a subcommand: ``run``, ``series``,
 ``objects``, ``blktests``, ``lore`` and ``sample``. ``files`` and
 ``find`` print what they read and write none. Options with no
-subcommand are ``run``'s.
+subcommand are those of ``run``.
 ``changed`` lists the directories a filing changed and ``commit`` commits
 one of them: ``krecord changed --help`` and ``krecord commit --help`` say
 how.
@@ -68,8 +68,8 @@ output holds a line that ``--skip REGEX`` matches is filed as a ``skip``
 whatever its exit status, with the first such line alone as its output:
 the producer gives the line its tool prints where it did none of its
 work, as kbuild's of a checker it could not use. ``krecord`` reads
-the rest from the unit: what the run took from its cgroup, when it started
-from :cmd:`systemctl`, and the commit, the ``.config`` and the tools'
+the rest from the unit: the resource usage of the run from its cgroup, its
+start time from :cmd:`systemctl`, and the commit, the ``.config`` and the tools'
 builds from the tree and the host.
 
 The files take what ``krecord`` itself prints, which is in no record, and
@@ -152,7 +152,7 @@ commit filed as the tip of a series:
 
    $ krecord series --range 7e1392a42ea2..7e1392a42ea2
 
-``krecord objects`` writes what one build of a series compiles of it. Run it
+``krecord objects`` writes the objects one build compiles from a series. Run it
 at the top of the tree once the build is done and ``krecord series`` has named
 the series, with the ``.config``:
 
@@ -167,8 +167,8 @@ named by the hash of the ``.config``. It takes ``--project`` and
 ``--configuration-file``. It exits 1 with the reason when the commit has
 no series or the build is not finished.
 
-``krecord files`` prints what else of a series a check reads, and writes
-nothing. Run it as ``krecord objects``, built or not:
+``krecord files`` prints the other files of a series that a check reads, and
+writes nothing. Run it as ``krecord objects``, built or not:
 
 .. code-block:: console
 
@@ -234,18 +234,18 @@ Each test's lines there, from its line to the next test's, give the kinds
 of warning it printed, which its invocation keeps. Of a run that timed
 out, and of a series' run that regressed against its base, the lines are
 kept as ``kmsg/HEX.log`` under the commit, and its page shows them:
-:doc:`format` says when a run regressed. File the base's results before
-the series'. Of a series' run,
+:doc:`format` says when a run regressed. File the results of the base
+before the results of the series. Of a series' run,
 ``introduced=TEST DEVICE`` names a test that failed where the base's run
 of it passed, or crashed the machine where that run did not fail, and
-``fixed=TEST DEVICE`` one that passed where the base's failed, on standard
+``fixed=TEST DEVICE`` one that passed where the base's run failed, on standard
 output. ``DEVICE`` is the directory of the test's record, as
 ``nodev_tr_tcp``: a test may turn one way on one device and the other way
 on another.
 
 ``--turned GROUP`` prints those two facts again from the records, for
 each test of a group that a run on the tree's ``HEAD``, under a
-``.config`` of the same SHA-256, turned against the base's, and files
+``.config`` of the same SHA-256, turned against the base's run, and files
 nothing. It reads no results, so it also names a test that a filing
 before a crash turned:
 
@@ -327,8 +327,8 @@ and for each run a directory of its name with a report a section,
 shows of the unit that ran ``check``. A skip keeps its reason and a
 failure its message and the difference from the expected output. The
 report dates the run and no test, so a record has the time its run
-started. ``--shape``, ``--find`` with ``--group`` and ``--turned`` are
-pynfs', for a section:
+started. ``--shape``, ``--find`` with ``--group`` and ``--turned`` work as
+for ``krecord pynfs``, for a section:
 
 .. code-block:: console
 
@@ -400,7 +400,7 @@ or its package. Beside the record of the fetch it writes the series' own
 is, and one that lacks its ``series.json`` gets it.
 
 ``krecord sample`` files one run that a machine under test made earlier,
-as a benchmark's is. Run it at the top of the tree of the kernel that
+as a benchmark run is. Run it at the top of the tree of the kernel that
 ran, with the build as ``krecord run`` takes it and what ``krecord run``
 reads of its unit given by options. One run of `fio`_ on a guest:
 
@@ -422,8 +422,9 @@ reads of its unit given by options. One run of `fio`_ on a guest:
 test, ``arch``, ``cpuinfo`` and ``meminfo``, and ``--install`` the one
 with the ``version`` and the ``url`` of the command's tool, both as
 ``krecord blktests`` reads them from ``machine/``. ``--started`` is in
-UTC. ``--output``, ``--output-file`` and ``--env`` are ``krecord run``'s,
-and ``--qemu`` and ``--shape`` are ``krecord blktests``'s. The machine is
+UTC. ``--output``, ``--output-file`` and ``--env`` are the options of
+``krecord run``, and ``--qemu`` and ``--shape`` those of
+``krecord blktests``. The machine is
 recorded as virtual with ``--qemu``, and as not virtual without.
 ``--device`` names a JSON file of the device the command ran on, as
 :doc:`format` gives an invocation's ``device``, and ``--output`` then
@@ -454,8 +455,8 @@ its hash. Each further run is one more invocation of the same entry, and
 a run filed already, by its producer, run and start, adds nothing. A
 line of the file that is not as above leaves no record, with the reason.
 
-Committing records
-==================
+Commit records
+==============
 
 A tree of records kept in Git takes one commit for each series, with
 the base staged beside it, if any, or for one commit with no series.
@@ -486,7 +487,7 @@ message has no trailer: ``--signoff`` adds the committer's.
 the paths staged span two series, or two commits and no series, or when
 one lies outside the days and releases of a project.
 
-Checking records
+Validate records
 ================
 
 .. code-block:: console
@@ -499,8 +500,8 @@ if any does. It refuses a version it does not know. A
 :term:`producer <Producer>` complies with a version of the format when
 ``validate`` accepts every file it writes.
 
-Reading records
-===============
+Render records
+==============
 
 ``krender`` writes a tree of records as a static site, plain HTML and CSS
 that reads the same with no script:
@@ -543,8 +544,8 @@ tabs, under the same header, so a pager shows them ragged unless
        | column --table --separator "$(printf '\t')" \
        | less --chop-long-lines
 
-Serving a site
-==============
+Serve a site
+============
 
 Three user units under :src:`units/user` keep a site of
 ``~/.local/state/krecords`` current and serve it on 127.0.0.1, port 8002:
@@ -554,7 +555,7 @@ Three user units under :src:`units/user` keep a site of
    :widths: 40 60
 
    * - Unit
-     - What it does
+     - Description
    * - ``kresults-serve.service``
      - Serves the site. Starting it starts the other two.
    * - ``kresults-render.path``
@@ -601,8 +602,8 @@ first clears the two the unit has.
 :cmd:`journalctl` ``--user-unit kresults-render`` has each render, and why
 one failed.
 
-A site that stays as it was
-===========================
+Stale site
+==========
 
 Records are filed and the page does not change: the unit that watches
 the tree has stopped. It watches through `inotify`_, of which a user

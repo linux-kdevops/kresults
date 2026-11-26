@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: copyleft-next-0.3.1 -->
 
-# The site
+# Site decisions
 
 `format/render.py` turns a tree of records into a static site. These are
 the decisions behind it, each with what forced it. A change to the
 renderer is reviewed against them.
 
-## What it is modelled on
+## Prior art
 
 Two projects show a patch series with what tools found in it. [bodnuti]
 keeps its state as files, one report per series, and writes plain HTML
@@ -19,9 +19,9 @@ render and a site can be rebuilt from the tree alone. Its index, status
 bar, colours and mailing-list tags are sashiko's. The GitHub mark on
 About is Octicons', under MIT.
 
-## Decided
+## Decisions
 
-### Reading the records
+### Record reading
 
 - The format is the authority. The renderer reads every field of a
   version, and shows a file of a version it does not know as unreadable.
@@ -60,7 +60,7 @@ About is Octicons', under MIT.
   rule and strict Pyright report nothing, and the tests import the
   renderer, so a call with the wrong type fails the lint.
 
-### A series against its base
+### Comparison of a series with its base
 
 - A commit whose `series.json` lists commits is a series, and each of
   its builds is set against the same build of its base. Any other commit
@@ -176,7 +176,7 @@ About is Octicons', under MIT.
   that series, 19 ran three times or more a side, and in none did the
   ranges come apart, so neither badge shows there.
 
-### The pages
+### Pages
 
 - A page reads the same with no script. Scripts only search and keep
   settings; the search box stays hidden until its script runs.
@@ -429,7 +429,7 @@ About is Octicons', under MIT.
 - About and Settings open as pop-ups by the `popover` attribute, which
   needs no script, and remain as pages for a browser without it.
 
-### The report
+### Report
 
 - Each series gets its report as a plain-text reply to its cover
   letter, linked from its page. A series goes to a mailing list, so its
@@ -494,7 +494,7 @@ About is Octicons', under MIT.
   writes, so the unit waits for the reflog of HEAD too: any committer,
   a producer or a person, renders the page without knowing of it.
 
-## Open
+## Open questions
 
 1. `commands.json`. The renderer takes the build each entry names, and
    does not read the list: an entry of make that names no build shows on

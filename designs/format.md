@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: copyleft-next-0.3.1 -->
 
-# The format: decisions
+# Format decisions
 
 `format/README.md` is the format as it stands. A change to it raises the
 version (`format/CHANGES.md`) once a version is released. Until then the
@@ -10,7 +10,7 @@ tells a reader of published records what to expect, and with none
 published it tells nobody anything. No field is refused by the version
 of its file, and a reader refuses a file of any other number.
 
-## Decided
+## Decisions
 
 - A commit's directory keeps its `git describe` name. The tree has to
   read: `v7.3-2-g1da4e6e1d71d` says where a commit sits, and a hash says
@@ -322,7 +322,7 @@ of its file, and a reader refuses a file of any other number.
   compiler reports otherwise. A run that ended in an `error` stands for
   none, since nothing says what it would have found.
 
-## Open
+## Open questions
 
 1. A configuration that fails. A `make tinyconfig` that fails writes no
    `.config`, and an entry that names a build needs one for its hash and
@@ -341,7 +341,7 @@ of its file, and a reader refuses a file of any other number.
 5. Parallel builds of one commit. Every build of a commit writes to the
    same records, as `make/all.json`, so in a matrix of jobs that each
    build one, as GitHub's runners do, all but one push is refused. Under
-   the rule for a refused push (Decided), n jobs that push together make
+   the rule for a refused push (Decisions), n jobs that push together make
    up to n(n-1)/2 refusals. The ways out:
    - One job collects the records of the matrix from the jobs' uploads
      and commits them once. It costs a job and the uploads, and a run
@@ -351,7 +351,7 @@ of its file, and a reader refuses a file of any other number.
      retries grow as above.
    - A merge driver, set in `.gitattributes` for the records, that
      merges two versions of a record by uniting their entries and
-     invocations, the merge each conflict resolves to (Decided). A
+     invocations, the merge each conflict resolves to (Decisions). A
      refused job then pulls and pushes with Git alone, though the
      retries grow as before. It costs a program each clone installs and
      names in its own Git configuration, since Git runs no driver a

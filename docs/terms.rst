@@ -31,12 +31,12 @@ Records
       these is another entry.
 
    Invocation
-      One time an entry's command ran: the :term:`producer <Producer>`,
-      the :term:`lab <Lab>`, the run, when, on what machine, and what it
-      took.
+      One execution of an entry's command: the :term:`producer <Producer>`,
+      the :term:`lab <Lab>`, the run, the start time, the duration, the
+      machine and the resource usage.
 
    Verdict
-      What a run came to: ``pass``, ``fail``, ``skip`` or ``error``. The
+      The outcome of a run: ``pass``, ``fail``, ``skip`` or ``error``. The
       format calls it ``status``.
 
    Producer
@@ -51,7 +51,7 @@ Records
 
       Avoid: *site*, *hostname*.
 
-Where records lie
+Builds and series
 =================
 
 .. glossary::
@@ -65,7 +65,7 @@ Where records lie
       Avoid: *build dir*, *output*, *objects*.
 
    Configuration
-      What made a build's ``.config``: a make target, as ``tinyconfig``, or
+      The source of a build's ``.config``: a make target, as ``tinyconfig``, or
       the :term:`profiles <Profile>` merged into it, joined by ``+``, as
       ``block-layer+nvm-express-driver``.
 
@@ -77,7 +77,8 @@ Where records lie
 
    Series
       Patches posted together, named by the Message-ID of the first
-      message. Its records are set against its :term:`base <Base>`'s.
+      message. Its records are set against the records of its
+      :term:`base <Base>`.
 
    Base
       The commit a series starts from.

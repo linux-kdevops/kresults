@@ -220,7 +220,7 @@ def put_built(commit: Path, name: str, data: object, build: str = B) -> None:
 
 
 # The day the tests' series were posted, which a series' Message-ID and the
-# commit it became lie under (format/README.md, "Where records go").
+# commit it became lie under (format/README.md, "Record paths").
 DAY = ("2026", "11", "15")
 
 

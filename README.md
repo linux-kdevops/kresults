@@ -12,9 +12,9 @@ Git branch:
 - checks, such as [checkpatch.pl] and [kernel-doc].
 
 CI systems write their results as records in one format, and
-[kdevops-ng] is the first that does. Each series is set against its base,
-built the same way, so a finding the base already had is not blamed on
-the series.
+[kdevops-ng] is the first that does. Each series is set against the same
+build of its base, so a finding the base already had is not blamed on the
+series.
 
 The site takes its look from [sashiko], and its first version took
 its plain, file-based pages from [bodnuti]. kdevops' first dashboard,

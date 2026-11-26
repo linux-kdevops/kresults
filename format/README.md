@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: copyleft-next-0.3.1 -->
 
-# The records
+# Record format
 
 This is version 1 of the format of the records ([CHANGES.md]), which
 this repository keeps on its `records` branch. Any producer may write
@@ -8,7 +8,7 @@ them: a CI system, or a developer's own scripts.
 [record.schema.json], [series.schema.json], [posted.schema.json] and
 [objects.schema.json] define each field.
 
-## What a record holds
+## Record fields
 
 A record is what tools reported on one subject: a commit of a project,
 a file, object or test in it, or a series by its Message-ID. It holds
@@ -90,14 +90,14 @@ A producer adds a run to the entry it equals, or adds an entry, and
 writes the file whole. One whose push is refused fetches, adds its runs
 to the records as they now stand, and pushes again. An entry of a series
 is set against the entry of its base with the same build, tools, command
-and environment, and a benchmark's with the same `job` and `shape` as
-well. A reader says when their `.config` differs.
+and environment, and a benchmark's entry with the same `job` and `shape`
+as well. A reader says when their `.config` differs.
 
 A run filed can stand for one that would repeat it: on the same commit,
 under a `.config` of the same SHA-256, with the same tools of the same
 builds, and with a verdict, as an `error` has none. A run of a whole
 blktests group must also have the same `shape` (below). A tree with
-changes not committed is never one filed before. `krecord find` and
+uncommitted changes is never one filed before. `krecord find` and
 `krecord blktests --find` say whether the records hold such a run.
 
 ## Tools
@@ -131,9 +131,10 @@ with none has no `url`.
 `command` is the command as a developer runs it at the top of the tree,
 its paths relative to it: `make -s C=2 CF=-Wsparse-error init/main.o`.
 It leaves out the options that only place files, such as make's `-C`
-and `O=`, and the variables in `env`. It is not the line that ran: an
-invocation's `line` is. A test's is the command that runs the test
-alone, `check block/001`, where its suite ran it in a group. Where the command read a range of commits,
+and `O=`, and the variables in `env`. It is not the full command line: an
+invocation's `line` is. A test's `command` is the command that runs the
+test alone, `check block/001`, where its suite ran it in a group. Where
+the command read a range of commits,
 it names the range whole, as `git rev-parse` resolves its ends: the same
 commits, wherever `HEAD` has moved. One that takes one end of the range
 by itself names that commit whole too, as `scripts/check-uapi.sh -b
@@ -183,44 +184,45 @@ run on real hardware, which no files make, has none.
   test, such as the machine that ran the tool or the tool itself
   failing. A comparison counts it neither introduced nor fixed.
 
-`exit` is the command's exit status, and a test's is 1 when it failed,
-else 0: a suite reports a verdict for a test and no exit status, so the
-site shows a test's verdict alone. A `pass` has an exit status of 0. A `fail` may have one too, for
-a tool that exits 0 whatever it finds, where the producer reads the
-verdict from what the tool printed. A `skip` always has its reason as
-`output`. A check that did not run is a `skip` whatever its exit status:
-its producer gives the line the tool prints where it did none of its
-work, as make's of a target the tree lacks, and that line alone is the
-output. blktests writes no reason to a test's result, only to its
-standard output: a test that it did not run is a `skip` when the run
-kept what `check` printed, and leaves no record otherwise. A group that
-it did not run is one `skip`, of the group: its command is `check
-block`, and it started when `check` last wrote that output. A test that
-the machine under test crashed or hung in leaves no result: its `fail`
-holds the console from the line blktests wrote to the kernel log as the
-test started, and it started at the date that line gives. Its invocation
-names the console's line that first shows the crash, as `crash`, and
-has no `seconds`: the verdict and the output are then the console's, and
-a reader is told so. A run stopped
-on purpose, as when its producer cancels it, leaves nothing.
+`exit` is the command's exit status, and a test's `exit` is 1 when it
+failed, else 0: a suite reports a verdict for a test and no exit status,
+so the site shows a test's verdict alone. A `pass` has an exit status
+of 0. A `fail` may have one too, for a tool that exits 0 whatever it
+finds, where the producer reads the verdict from what the tool printed.
+A `skip` always has its reason as `output`. A check that did not run is a
+`skip` whatever its exit status: its producer gives the line the tool
+prints where it did none of its work, as make's of a target the tree
+lacks, and that line alone is the output. blktests writes no reason to a
+test's result, only to its standard output: a test that it did not run
+is a `skip` when the run kept what `check` printed, and leaves no record
+otherwise. A group that it did not run is one `skip`, of the group: its
+command is `check block`, and it started when `check` last wrote that
+output. A test that the machine under test crashed or hung in leaves no
+result: its `fail` holds the console from the line blktests wrote to the
+kernel log as the test started, and it started at the date that line
+gives. Its invocation names the console's line that first shows the
+crash, as `crash`, and has no `seconds`: the verdict and the output then
+come from the console, and a reader is told so. A run stopped on
+purpose, as when its producer cancels it, leaves nothing.
 
 The run of a whole group, once `check` exited, is one more record of the
 group, `blktests/block.json`, with the command `check block`. Its entry
 is of one run of `check`, as the service manager of the machine under
 test shows it once the unit ends: `exit` is `check`'s own exit status, 1
-where a test failed, and its invocation has the `line` that ran, when
-the manager stamped its start, and the `seconds` to its stop. A unit
-that runs `check` twice leaves two. Nothing of it is worked out from the
-tests' records but `tests`, how many runs of tests the producer filed of
-the group, a test on each device and under each condition one, since
-the first test whose result the run holds: a run that the machine under
-test cut, by a crash or a stop, and that a later run resumed counts the
-tests of both, by the same producer, whatever its version, in the same
-lab and on the same machine. `shape` is `sha256:` and the SHA-256 of
-what makes the machine under test, as its producer hashes the files that
-make it before the machine starts. Two runs of one shape ran on the same
-machine. A producer that gives no shape files no run of a group, and nor
-does a unit that keeps no account of how `check` ran.
+where a test failed, and its invocation has the full command line as
+`line`, the start time the manager stamped, and the `seconds` to its
+stop. A unit that runs `check` twice leaves two. Nothing of it is worked
+out from the tests' records but `tests`, how many runs of tests the
+producer filed of the group, a test on each device and under each
+condition one, since the first test whose result the run holds: a run
+that the machine under test cut, by a crash or a stop, and that a later
+run resumed counts the tests of both, by the same producer, whatever its
+version, in the same lab and on the same machine. `shape` is `sha256:`
+and the SHA-256 of what makes the machine under test, as its producer
+hashes the files that make it before the machine starts. Two runs of one
+shape ran on the same machine. A producer that gives no shape files no
+run of a group, and nor does a unit that keeps no account of how `check`
+ran.
 
 A `skip` may have `expected`, the producer's verdict on it from its list
 of the skips its machines make: `true` where the list names the test
@@ -270,10 +272,11 @@ Each invocation carries every field:
   letters, digits and `-`;
 - `run`: the producer's name for the run, such as its run id;
 - `started`: when the command started, in UTC, `2026-11-10T09:12:03Z`;
-- `line`: the command line the service manager ran, as it shows the
-  unit's, with the host's paths as an output has them. The entry's
-  `command` is how a developer runs the same, and this is what ran, with
-  every flag its producer gave. Absent where no service manager kept it;
+- `line`: the full command line the service manager ran, as it shows it
+  for the unit, with the host's paths as an output has them. The entry's
+  `command` is how a developer runs the same, and `line` is the command
+  line that ran, with every flag its producer gave. Absent where no
+  service manager kept it;
 - `seconds`: how long it ran, as the tool or the service manager that
   ran it gives it, absent where neither does: a test that did not run
   has none;
@@ -316,10 +319,10 @@ it extracts the metrics. `queue` is what the kernel under test makes of
 the device, so a series may change it, and it takes no part in whether
 two runs were on like machines; every other field of a `machine` does.
 
-An invocation may also carry `resources`, what the run took, as the
-kernel accounts for it in the cgroup of the command. Every figure is a
-total or a peak over the whole run, and one the host cannot give is left
-out:
+An invocation may also carry `resources`, the resource usage of the run,
+as the kernel accounts for it in the cgroup of the command. Every figure
+is a total or a peak over the whole run, and one the host cannot give is
+left out:
 
 - `cpu`: `seconds` of processor time, with `user_seconds` and
   `system_seconds` apart, and `stalled_seconds`, how long some process
@@ -338,12 +341,13 @@ out:
 some tens of milliseconds. They take no part in whether two runs are
 equal.
 
-A blktests test's are those of the scope `check` ran it in, whose files
-`check` keeps beside the test's result, and a group's are its tests'
-totals and the greatest of their peaks. A benchmark's are those of the
-unit that ran it on the machine under test, from a copy of its cgroup's
-files, those named above, that the producer made as the unit ended and
-gives `krecord sample` as `--resources`.
+The `resources` of a blktests test are those of the scope `check` ran it
+in, whose files `check` keeps beside the test's result, and those of a
+group are the totals of its tests and the greatest of their peaks. The
+`resources` of a benchmark are those of the unit that ran it on the
+machine under test, from a copy of its cgroup's files, those named
+above, that the producer made as the unit ended and gives `krecord
+sample` as `--resources`.
 
 An invocation of a test whose kernel log the producer read, as blktests'
 from the console of the machine under test, carries `fingerprint`: the
@@ -360,18 +364,18 @@ one entry.
 
 An invocation of a test that timed out, on any commit, with `exit` 124,
 and of a series' test that regressed against its base, also carries
-`kmsg`, `sha256:` and the SHA-256 of that kernel log, which the
-commit keeps as `kmsg/HEX.log`. The run is set against the entry of the
-base's record of the same test that a page sets the series' entry
-against: one that ran the same tools, command and environment, under the
-same `.config` first. It regressed when it failed where that entry
-passed, when it crashed the machine where that entry did not fail, when
-the series' runs of its verdict are slower than that entry's by the rule
-a page shows a run time slower by, on the same type of machine, or when
-it warned of a kind that no run of that entry with a `fingerprint` did.
-No other run keeps its log: a whole log is large, and only a
-regression's is read. The base's records are filed before the series',
-to be set against.
+`kmsg`, `sha256:` and the SHA-256 of that kernel log, which the commit
+keeps as `kmsg/HEX.log`. The run is set against the entry of the base's
+record of the same test that a page sets the series' entry against: one
+that ran the same tools, command and environment, under the same
+`.config` first. It regressed when it failed where that entry passed,
+when it crashed the machine where that entry did not fail, when the
+series' runs of its verdict are slower than that entry's runs by the
+rule a page shows a run time slower by, on the same type of machine, or
+when it warned of a kind that no run of that entry with a `fingerprint`
+did. No other run keeps its log: a whole log is large, and only a
+regression's is read. The records of the base are filed before the
+records of the series, to be set against.
 
 An invocation of a benchmark may carry `metrics`, the numbers that run
 measured, each with:
@@ -392,7 +396,7 @@ and sets samples against each other only where they are of like machines
 
 Invocations are kept oldest first.
 
-## Where records go
+## Record paths
 
 A record's path names its subject, and the subject names it whole.
 Under a project lie its days and its releases. A day holds the series
@@ -443,7 +447,7 @@ qemu/                                    another project
 
 - A commit is named as `git describe --tags --match 'v[0-9]*'
   --abbrev=12 --always --dirty` names it in a clone with the project's
-  release tags. A tree with changes not committed is thus filed apart,
+  release tags. A tree with uncommitted changes is thus filed apart,
   under a name that ends in `-dirty`, and `subject.commit` is the commit
   the changes lie on. A tool that read a range of commits read no working
   tree: its record takes no `-dirty`, for the commits it read are the
@@ -459,8 +463,9 @@ qemu/                                    another project
   commit's name does. A Message-ID that holds a `/` would be two
   directories, and its series is not recorded.
 - In a series' directory, a directory that holds `series.json` is a
-  commit's, and any other is a tool's, as `b4/` is: no record of a
-  series is named `series.json` at the top of its tool's directory.
+  commit directory, and any other is a tool directory, as `b4/` is: no
+  record of a series is named `series.json` at the top of its tool's
+  directory.
 - A commit whose `series.json` lists no commits, a base or a commit run
   alone, lies under its release: the tag its name starts with, without an
   `-rcN` suffix. `v7.4-rc2-470-g7e1392a42ea2`, `v7.4` and
@@ -578,7 +583,7 @@ reads the build in `linux` and the commit in `qemu`. A command that
 reads the `series` took it by its Message-ID, and its record lies under
 the series.
 
-## A commit and its series
+## Series files
 
 Each commit that has a record holds `series.json`, which says how the
 commit came and what its records are set against. A commit that came from
@@ -603,7 +608,7 @@ no message has one as well, with an empty `message_id`:
   and the public trees with a branch that holds it;
 - `commits`: the commits the base lacks, oldest first, each with its
   subject, author and last `Link:` trailer. A `series.json` that lists
-  none is a base's;
+  none is that of a base;
 - `cover`, only of a series with a cover letter: the letter as
   `b4 prep` keeps it, in a first commit that changes no file and that
   `commits` leaves out. It holds the commit's `subject`, `author` and
@@ -637,7 +642,7 @@ fetching the thread posted, and `b4/shazam.json` for applying the
 series, its output what b4 printed. A series that does not apply has
 these records alone.
 
-Beside them lies the series' own `series.json`, which is no commit's:
+Beside them lies the series' own `series.json`, which belongs to no commit:
 what the message of that Message-ID says of the series
 ([posted.schema.json]). A reader takes the series' subject, author and
 date from it. The thread is no part of the records: its mails stay on
