@@ -77,7 +77,7 @@ CONFIGURED = "sha256:" + 64 * "c"
 # Where the site links a revision of the producer in PRODUCER.
 COMMITS = "https://github.com/linux-kdevops/kdevops-ng/commit/"
 # What a report says of CLANG, under the command.
-WITH = "With clang 21.1.8 (/nix/store/x-clang-21.1.8)"
+WITH = "Tools: clang 21.1.8 (/nix/store/x-clang-21.1.8)"
 
 
 def kdevops_ng(version: str) -> dict[str, str]:
@@ -441,7 +441,7 @@ class Compare(unittest.TestCase):
         quiet = render.compare_entry(report, None)
         self.assertEqual(
             (quiet.change, quiet.new, quiet.label),
-            (Change.PASSES_ON_BOTH, 0, "series only"),
+            (Change.PASSES_ON_BOTH, 0, "series check"),
         )
         added = render.compare_entry(parsed("pass", "w\n"), None, new_file=True)
         self.assertEqual((added.change, added.new), (Change.PASSES_ON_BOTH, 1))
@@ -465,7 +465,7 @@ class Compare(unittest.TestCase):
         alone = render.compare_entry(own, None)
         self.assertEqual(
             (alone.change, alone.label, alone.kind),
-            (Change.ERRORS, "series only, error, no verdict", "error"),
+            (Change.ERRORS, "series check, error, no verdict", "error"),
         )
         added = render.compare_entry(parsed("error"), None, new_file=True)
         self.assertEqual(
@@ -493,8 +493,12 @@ class Compare(unittest.TestCase):
 
     def test_label(self) -> None:
         c = render.Comparison
-        self.assertEqual(c(Change.NEW_LINES, 1, 0).label, "fails on both, +1 \u22120")
-        self.assertEqual(c(Change.NOTHING_NEW, 0, 2).label, "fails on both, \u22122")
+        self.assertEqual(
+            c(Change.NEW_LINES, 1, 0).label, "fails on base and series, +1 \u22120"
+        )
+        self.assertEqual(
+            c(Change.NOTHING_NEW, 0, 2).label, "fails on base and series, \u22122"
+        )
         self.assertEqual(c(Change.FIXED, 0, 1).label, "fixed, +0 \u22121")
         self.assertEqual(c(Change.FIXED).label, "fixed")
         self.assertEqual(c(Change.NO_BASE).label, "no base record")
@@ -502,19 +506,19 @@ class Compare(unittest.TestCase):
         for change, label in (
             (Change.PASSES_ON_BOTH, "pass"),
             (Change.SKIPS_ON_BOTH, "skip"),
-            (Change.NOTHING_NEW, "fails on both"),
+            (Change.NOTHING_NEW, "fails on base and series"),
         ):
             with self.subTest(change=change):
                 self.assertEqual((c(change).label, c(change).kind), (label, "none"))
         self.assertEqual(c(Change.PASSES_ON_BOTH, 1, 0).label, "pass, +1 \u22120")
         own, added = render.Own.SERIES_ONLY, render.Own.NEW_IN_SERIES
         for comparison, label, kind in (
-            (c(Change.PASSES_ON_BOTH, own=own), "series only", "none"),
-            (c(Change.PASSES_ON_BOTH, 3, own=added), "new in the series, +3", "none"),
-            (c(Change.INTRODUCED, own=own), "series only, introduced", "fail"),
+            (c(Change.PASSES_ON_BOTH, own=own), "series check", "none"),
+            (c(Change.PASSES_ON_BOTH, 3, own=added), "new file, +3", "none"),
+            (c(Change.INTRODUCED, own=own), "series check, introduced", "fail"),
             (
                 c(Change.INTRODUCED, 2, own=added),
-                "new in the series, introduced, +2",
+                "new file, introduced, +2",
                 "fail",
             ),
         ):
@@ -635,7 +639,7 @@ class Badges(unittest.TestCase):
         for status, comparison, shown in (
             ("pass", c(Change.PASSES_ON_BOTH), [("none", "pass")]),
             ("skip", c(Change.SKIPS_ON_BOTH), [("none", "skip")]),
-            ("fail", c(Change.NOTHING_NEW), [("none", "fails on both")]),
+            ("fail", c(Change.NOTHING_NEW), [("none", "fails on base and series")]),
             ("pass", c(Change.FIXED), [("pass", "fixed")]),
             ("fail", c(Change.INTRODUCED), [("fail", "introduced")]),
             ("skip", c(Change.SKIPS), [("warn", "skips, runs on the base")]),
@@ -644,7 +648,7 @@ class Badges(unittest.TestCase):
             (
                 "fail",
                 c(Change.INTRODUCED, own=own),
-                [("fail", "series only, introduced")],
+                [("fail", "series check, introduced")],
             ),
             (
                 "fail",
@@ -662,7 +666,7 @@ class Badges(unittest.TestCase):
             (
                 "pass",
                 c(Change.PASSES_ON_BOTH, own=own),
-                [("pass", "pass"), ("none", "series only")],
+                [("pass", "pass"), ("none", "series check")],
             ),
         ):
             with self.subTest(change=comparison.change, own=comparison.own):
@@ -749,7 +753,7 @@ class BaseMatching(unittest.TestCase):
         found = self.compare(now, runs)
         self.assertEqual(
             (found.change, found.label, found.notes),
-            (Change.NEW_LINES, "fails on both, +1 \u22120", []),
+            (Change.NEW_LINES, "fails on base and series, +1 \u22120", []),
         )
 
     def test_same_config_first(self) -> None:
@@ -884,7 +888,7 @@ class Unstable(unittest.TestCase):
         )
         self.assertEqual(
             (found.change, found.kind, found.label),
-            (Change.NOTHING_NEW, "none", "fails on both, +1 \u22121"),
+            (Change.NOTHING_NEW, "none", "fails on base and series, +1 \u22121"),
         )
 
     def test_a_difference_chance_does_not_explain(self) -> None:
@@ -1143,7 +1147,7 @@ class CompilerFindings(unittest.TestCase):
         comparison = render.compare_records(parsed("fail", now), parsed("fail", then))
         self.assertEqual(
             (comparison.label, comparison.new, comparison.gone),
-            ("fails on both", 0, 0),
+            ("fails on base and series", 0, 0),
         )
         self.assertGreater(len(render.added(now, then)), 0)
         self.assertEqual(render.diff_html(comparison.rows), "")
@@ -1157,7 +1161,7 @@ class CompilerFindings(unittest.TestCase):
         comparison = render.compare_records(parsed("fail", now), parsed("fail", then))
         self.assertEqual(
             (comparison.label, comparison.new, comparison.gone, comparison.kind),
-            ("fails on both, +1 finding", 1, 0, "fail"),
+            ("fails on base and series, +1 finding", 1, 0, "fail"),
         )
         marked = {
             mark: [row.text for row in comparison.rows if row.mark is mark]
@@ -1226,7 +1230,7 @@ class CompilerFindings(unittest.TestCase):
         )
         self.assertEqual(
             (comparison.unit, comparison.label),
-            (render.Unit.LINE, "fails on both, +1 \u22120"),
+            (render.Unit.LINE, "fails on base and series, +1 \u22120"),
         )
 
     def test_labels(self) -> None:
@@ -1238,14 +1242,17 @@ class CompilerFindings(unittest.TestCase):
 
         added = render.Own.NEW_IN_SERIES
         for label, expected in (
-            (c(Change.NEW_LINES, 2, 1), "fails on both, +2 \u22121 findings"),
-            (c(Change.NOTHING_NEW, 0, 3), "fails on both, \u22123 findings"),
-            (c(Change.NOTHING_NEW, 0, 0), "fails on both"),
+            (
+                c(Change.NEW_LINES, 2, 1),
+                "fails on base and series, +2 \u22121 findings",
+            ),
+            (c(Change.NOTHING_NEW, 0, 3), "fails on base and series, \u22123 findings"),
+            (c(Change.NOTHING_NEW, 0, 0), "fails on base and series"),
             (c(Change.FIXED, 0, 1), "fixed, \u22121 finding"),
             (c(Change.PASSES_ON_BOTH, 0, 0), "pass"),
             (
                 c(Change.INTRODUCED, 2, 0, own=added),
-                "new in the series, introduced, +2 findings",
+                "new file, introduced, +2 findings",
             ),
         ):
             with self.subTest(expected=expected):
@@ -1315,11 +1322,11 @@ class Coverage(unittest.TestCase):
         self.assertEqual(
             self.labels(OWN_SERIES),
             {
-                "checkpatch.pl": "series only",
+                "checkpatch.pl": "series check",
                 "clang/block/a.o": "pass",
-                "clang/drivers/x/new.o": "new in the series, introduced, +1",
+                "clang/drivers/x/new.o": "new file, introduced, +1",
                 "fstests/xfs/generic/001": "no series record",
-                "kernel-doc/include/linux/new.h": "new in the series",
+                "kernel-doc/include/linux/new.h": "new file",
                 "make/all": "pass",
                 "make/checkstack": "no series record",
                 "make/htmldocs/block": "no series record",
@@ -1358,9 +1365,23 @@ class Diff(unittest.TestCase):
             ("pass", "x\n", "pass", "x\ny\n", "pass, +1 \u22120", "added"),
             ("fail", "e\n", "pass", "", "fixed, +0 \u22121", "gone"),
             ("pass", "", "fail", "e\n", "introduced, +1 \u22120", "added"),
-            ("fail", "e\n", "fail", "e\n", "fails on both", ""),
-            ("fail", "a\nb\n", "fail", "a\n", "fails on both, \u22121", "gone"),
-            ("fail", "a\n", "fail", "a\nb\n", "fails on both, +1 \u22120", "added"),
+            ("fail", "e\n", "fail", "e\n", "fails on base and series", ""),
+            (
+                "fail",
+                "a\nb\n",
+                "fail",
+                "a\n",
+                "fails on base and series, \u22121",
+                "gone",
+            ),
+            (
+                "fail",
+                "a\n",
+                "fail",
+                "a\nb\n",
+                "fails on base and series, +1 \u22120",
+                "added",
+            ),
         )
         for was, then, status, now, label, mark in cases:
             with self.subTest(label=label):
@@ -1503,7 +1524,7 @@ class ConfiguredSite(unittest.TestCase):
             page,
         )
         self.assertNotIn("<dt>Build</dt>", page)
-        self.assertIn("<h2>Configuration against the base</h2>", page)
+        self.assertIn("<h2>Configuration diff against the base</h2>", page)
         self.assertIn(f'href="../../../../../p/v1/{B}/config.txt"', page)
         self.assertIn(
             '<span class="same">A=y</span>\n<span class="gone">B=y</span>\n'
@@ -1588,7 +1609,7 @@ class B4Log(unittest.TestCase):
         self.assertNotIn('id="b4"', self.overview(b"x\n", message_id=""))
 
     def test_empty(self) -> None:
-        self.assertIn("b4 printed nothing.", self.overview(b""))
+        self.assertIn("No output from b4.", self.overview(b""))
 
     def test_not_utf8(self) -> None:
         self.assertIn(
@@ -1739,7 +1760,7 @@ class NotApplied(unittest.TestCase):
         self.assertIn(waits, index)
         page = self.page("linux", name)
         self.assertIn("<h1>[PATCH 0/2] nvme: &lt;b&gt;wide&lt;/b&gt;</h1>", page)
-        self.assertIn("The series was fetched. Nothing applied it yet.", page)
+        self.assertIn("The series was fetched and is not applied yet.", page)
         self.assertNotIn("could not apply", page)
         self.assertIn("<dt>Author</dt><dd>A &lt;a@x&gt;</dd>", page)
         self.assertIn("<dt>Date</dt><dd>Thu, 05 Nov 2026 10:00:00 +0000</dd>", page)
@@ -1751,7 +1772,7 @@ class NotApplied(unittest.TestCase):
             "<summary>1 line</summary><pre>Why &lt;i&gt;wide&lt;/i&gt;.<", page
         )
         self.assertIn("$ lorefetch --query s:PATCH", page)
-        self.assertIn("With lorefetch (v0.3-4-g0123456789ab)", page)
+        self.assertIn("Tools: lorefetch (v0.3-4-g0123456789ab)", page)
         stats = (self.output / "stats.html").read_text(encoding="utf-8")
         for card, count in (("Could not apply", 2), ("Fetched only", 1)):
             self.assertIn(f'<h3>{card}</h3><div class="value">{count}<', stats)
@@ -2319,7 +2340,7 @@ class Links(unittest.TestCase):
         )
         self.assertEqual(
             render.tools_html(render.parse_record(record(tools=tools))),
-            '<p class="note text-muted-sm">With blktests (<a href='
+            '<p class="note text-muted-sm">Tools: blktests (<a href='
             '"https://e.org/c?a=1&amp;b=2">79c32fb31b7b</a>),'
             " clang 21.1.8 (/nix/store/x-clang-21.1.8)</p>",
         )
@@ -2328,7 +2349,7 @@ class Links(unittest.TestCase):
             with self.subTest(url=url):
                 tools = [{**unsafe, "url": url}]
                 shown = render.tools_html(render.parse_record(record(tools=tools)))
-                self.assertIn("With &lt;x&gt; &lt;v&gt; (&lt;b&gt;)</p>", shown)
+                self.assertIn("Tools: &lt;x&gt; &lt;v&gt; (&lt;b&gt;)</p>", shown)
                 self.assertNotIn("href", shown)
 
     def test_tools_once_a_section(self) -> None:
@@ -2343,7 +2364,7 @@ class Links(unittest.TestCase):
         }
         page = render.tree_page(render.Page(tree(records), None, None, {}), "")
         line = f'<p class="note text-muted-sm">{WITH}</p>'
-        self.assertEqual(page.count("With clang"), 3)
+        self.assertEqual(page.count("Tools: clang"), 3)
         self.assertEqual(page.count(f"<h2>make</h2>{line}<div><details"), 1)
         self.assertEqual(page.count(f"</p>{line}"), 1)
         self.assertEqual(page.count("</p>" + render.tools_html(linked)), 1)
@@ -2596,7 +2617,7 @@ class SeriesPage(unittest.TestCase):
             page,
         )
         self.assertIn('<pre><span class="same">w</span>\n<span class="added">new', page)
-        self.assertIn("fails on both, +1 \u22120", page)
+        self.assertIn("fails on base and series, +1 \u22120", page)
         self.assertIn(
             '<p class="step muted mono">$ ARCH=x86_64 LLVM=1 make -s</p>', page
         )
@@ -2668,15 +2689,15 @@ class SeriesPage(unittest.TestCase):
         self.assertIn(
             '<details id="r-checkpatch.pl" open><summary>'
             '<span class="mono">checkpatch.pl</span>'
-            '<span class="badge fail">series only, introduced</span>',
+            '<span class="badge fail">series check, introduced</span>',
             page,
         )
-        # "series only" gives no verdict, so the record's own badge stays.
+        # "series check" gives no verdict, so the record's own badge stays.
         self.assertIn(
             '<details id="r-get_maintainer.pl"><summary>'
             '<span class="mono">get_maintainer.pl</span>'
             '<span class="badge pass">pass</span>'
-            '<span class="badge none">series only</span>',
+            '<span class="badge none">series check</span>',
             page,
         )
         page = self.page("p", "v1-1-gx", *B.split("/"))
@@ -2684,7 +2705,7 @@ class SeriesPage(unittest.TestCase):
         self.assertIn(
             '<details id="r-clang-new.o" open><summary>'
             '<span class="mono">new.o</span>'
-            '<span class="badge fail">new in the series, introduced, +1</span>',
+            '<span class="badge fail">new file, introduced, +1</span>',
             page,
         )
         self.assertIn("<pre>w</pre>", page)
@@ -3218,7 +3239,7 @@ class Layout(unittest.TestCase):
         # The pages keep the addresses of a project's commits, with no day or
         # release in them.
         page = output.joinpath("linux", tip.name, B, "index.html").read_text()
-        self.assertIn("fails on both, +1 \u22120", page)
+        self.assertIn("fails on base and series, +1 \u22120", page)
         self.assertIn(f'href="../../../../../linux/{base.name}/{B}/index.html', page)
         overview = output.joinpath("linux", tip.name, "index.html").read_text()
         self.assertIn("<h1>[PATCH 0/1] topic</h1>", overview)
@@ -4325,7 +4346,7 @@ class Projects(unittest.TestCase):
         render.make_site(self.records, self.output)
         line = (
             '<section id="series"><h2>Series</h2>\n<p class="muted">No series yet.'
-            " Every record of this project is of a base: see"
+            " This project has only base records: see"
             ' <a href="./qemu-bases.html">Bases</a>.</p></section>'
         )
         self.assertIn(line, self.read("qemu-index.html"))
@@ -4392,7 +4413,7 @@ class Site(unittest.TestCase):
         self.make()
         html = self.html()
         self.assertIn("&lt;x&gt;", html)
-        self.assertIn("fails on both, +1 \u22120", html)
+        self.assertIn("fails on base and series, +1 \u22120", html)
         self.assertIn("unreadable base record", html)
         self.assertNotIn("<x", html)
         self.assertNotIn('href="javascript', html)
@@ -5297,7 +5318,7 @@ class Resources(unittest.TestCase):
         self.assertEqual(
             render.invocation_html(took),
             '<p class="note text-muted-sm">Run <span class="mono">Gn7rQ4G1Nsn</span>'
-            ' at <span class="mono">lab-a</span>, started 2026-11-10T09:12:03Z, 1 s'
+            ', lab <span class="mono">lab-a</span>, started 2026-11-10T09:12:03Z, 1 s'
             " on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 0</p>",
         )
 
@@ -5319,15 +5340,16 @@ class Resources(unittest.TestCase):
         shown = render.resources_html(took, None)
         self.assertTrue(
             shown.startswith(
-                '<details class="resources"><summary class="text-muted-sm">Took'
-                " CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB</summary>"
+                '<details class="resources"><summary class="text-muted-sm">Resource'
+                " usage: CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB"
+                "</summary>"
             )
         )
         self.assertTrue(shown.endswith("</table></div></details>"))
         self.assertEqual(
             cells(shown),
             [
-                ["Figure", "Value"],
+                ["Resource", "Value"],
                 ["CPU time", "2015.005 s"],
                 ["CPU user", "1800.000 s"],
                 ["CPU system", "215.005 s"],
@@ -5357,11 +5379,11 @@ class Resources(unittest.TestCase):
         took = render.parse_record(record(resources=ours))
         base = render.parse_record(record(resources=theirs))
         shown = render.resources_html(took, render.compare_entry(took, base))
-        self.assertIn(">Took CPU time 2.000 s</summary>", shown)
+        self.assertIn(">Resource usage: CPU time 2.000 s</summary>", shown)
         self.assertEqual(
             cells(shown),
             [
-                ["Figure", "Base", "Series"],
+                ["Resource", "Base", "Series"],
                 ["CPU time", "4.000 s", "2.000 s"],
                 ["CPU user", "none", "1.000 s"],
                 ["memory peak", "1023 B", "none"],
@@ -5374,7 +5396,7 @@ class Resources(unittest.TestCase):
         # An entry that ran something else is not set beside.
         other = render.parse_record(record(resources=theirs, command="make"))
         shown = render.resources_html(took, render.compare_entry(took, other))
-        self.assertEqual(cells(shown)[0], ["Figure", "Value"])
+        self.assertEqual(cells(shown)[0], ["Resource", "Value"])
 
     def test_several_runs_beside_their_base(self) -> None:
         def benchmark(*took: Mapping[str, object]) -> render.Record:
@@ -5402,14 +5424,14 @@ class Resources(unittest.TestCase):
         base = benchmark(run(5, 2**20, 7), {"io": {"write_bytes": 2**21}})
         shown = render.resources_html(ours, render.compare_entry(ours, base))
         self.assertIn(
-            ">Took CPU time 2.500 s, memory peak 512.5 KiB, the median of 4 runs"
+            ">Resource usage: CPU time 2.500 s, memory peak 512.5 KiB, median of 4 runs"
             "</summary>",
             shown,
         )
         self.assertEqual(
             cells(shown),
             [
-                ["Figure", "Base", "Series"],
+                ["Resource", "Base", "Series"],
                 [
                     "CPU time",
                     "5.000 s (5.000 s..5.000 s, 1)",
@@ -5426,7 +5448,7 @@ class Resources(unittest.TestCase):
         )
         self.assertTrue(
             shown.endswith(
-                '</table></div><p class="note text-muted-sm">Base and Series: the'
+                '</table></div><p class="note text-muted-sm">Base and Series:'
                 " median of the runs (lowest..highest, number of runs).</p></details>"
             )
         )
@@ -5437,17 +5459,19 @@ class Resources(unittest.TestCase):
         self.assertEqual(
             cells(shown),
             [
-                ["Figure", "Value"],
+                ["Resource", "Value"],
                 ["CPU time", "1.500 s (1.000 s..2.000 s, 2)"],
                 ["memory peak", "1 B (1 B..2 B, 2)"],
                 ["memory major faults", "1.5 (1..2, 2)"],
             ],
         )
-        self.assertIn('</div><p class="note text-muted-sm">Value: the median', shown)
+        self.assertIn('</div><p class="note text-muted-sm">Value: median', shown)
         # One run of a benchmark beside a base of several reads as they do.
         one = benchmark(run(1, 1, 1))
         shown = render.resources_html(one, render.compare_entry(one, ours))
-        self.assertIn(">Took CPU time 1.000 s, memory peak 1 B</summary>", shown)
+        self.assertIn(
+            ">Resource usage: CPU time 1.000 s, memory peak 1 B</summary>", shown
+        )
         self.assertEqual(
             cells(shown)[1],
             [
@@ -5487,7 +5511,7 @@ class Resources(unittest.TestCase):
             with self.subTest(said=said):
                 took = render.parse_record(record(resources=resources))
                 shown = render.resources_html(took, None)
-                self.assertIn(f">Took {said}</summary>", shown)
+                self.assertIn(f">Resource usage: {said}</summary>", shown)
                 self.assertEqual(
                     len(cells(shown)) - 1,
                     sum(len(group) for group in resources.values()),
@@ -5763,7 +5787,7 @@ class Metrics(unittest.TestCase):
         self.assertIn("with no % as a difference in the metric's unit", table)
         self.assertTrue(
             table.endswith(
-                "A row says better or worse only where that interval excludes"
+                "A row says better or worse only where the interval excludes"
                 " zero and each side has 5 runs or more.</p>"
             )
         )
@@ -5846,7 +5870,7 @@ class Metrics(unittest.TestCase):
         self.assertIn('<td>iops (1/s)</td><td class="num">2 (1..3, 2)</td>', table)
         self.assertTrue(
             table.endswith(
-                '<p class="note text-muted-sm">Samples: the median of the runs'
+                '<p class="note text-muted-sm">Samples: median of the runs'
                 " (lowest..highest, number of runs).</p>"
             )
         )
@@ -5927,7 +5951,7 @@ class Metrics(unittest.TestCase):
         table = render.metrics_html(series, comparison, series=True)
         self.assertIn('<td class="num">1 (1..1, 1)</td>', table)
         self.assertIn('<td class="num">2.5 (2..3, 2)</td>', table)
-        left = " Runs on a machine unlike the latest run's are left out:"
+        left = " Runs on another machine type than the latest run are left out:"
         self.assertTrue(table.endswith(f"{left} 1 here and 2 on the base.</p>"))
         # The latest run names the machine, on a base's page too.
         table = render.metrics_html(base, None, series=False)
@@ -6004,8 +6028,8 @@ class Metrics(unittest.TestCase):
         said = re.sub(r"<[^>]+>", "", render.queue_html(comparison))
         self.assertEqual(
             said,
-            "Queue unlike the base's: logical_block_size 4096, base none;"
-            " atomic_write_max_bytes 65536, base 0; gone none, base 1",
+            "Queue attributes that differ from the base: logical_block_size 4096,"
+            " base none; atomic_write_max_bytes 65536, base 0; gone none, base 1",
         )
         # The table sets every attribute beside the base's, those unlike marked.
         series = on({"iops": 2}, machine=DISK)
@@ -6068,7 +6092,7 @@ class Metrics(unittest.TestCase):
                 f'"r-fio-d-a-{digit * 12}">  d/a   {digit * 12}   max_sectors_kb'
                 f" {sectors}   pass  {took} "
                 for digit, sectors, took in (
-                    ("1", "512", "2 runs, 2 s in all"),
+                    ("1", "512", "2 runs, 2 s total"),
                     ("2", "2048", "1 s"),
                 )
             ],
@@ -6079,7 +6103,8 @@ class Metrics(unittest.TestCase):
             self.assertIn(f">{base_median} ({base_median}..", block)
             self.assertIn(f'index.html#r-fio-d-a-{digit * 12}">base page</a>', block)
         self.assertIn(
-            "Queue unlike another entry's: max_sectors_kb 512, max_segments 129</p>",
+            "Queue attributes that differ from another entry: max_sectors_kb 512,"
+            " max_segments 129</p>",
             re.sub(r"</?span[^>]*>", "", blocks[0]),
         )
         # The latest alone has the output, which the files beside the page are of.
@@ -6125,9 +6150,9 @@ class Metrics(unittest.TestCase):
         ]
         runs = render.parse_entry(found)
         # The head counts the runs and their time, and the line gives the latest's.
-        self.assertTrue(head(runs).endswith(" 3 runs, 90 s in all "))
+        self.assertTrue(head(runs).endswith(" 3 runs, 90 s total "))
         self.assertIn(
-            ", the latest of 3, started 2026-11-10T10:02:00Z, 30 s on ",
+            ", latest of 3 runs, started 2026-11-10T10:02:00Z, 30 s on ",
             render.invocation_html(runs),
         )
         # Both sides' medians follow where they lie apart.
@@ -6136,7 +6161,7 @@ class Metrics(unittest.TestCase):
         found["invocations"] = [invocation(metrics=[metric], seconds=90)]
         comparison = render.compare_entry(slow, render.parse_entry(found))
         said = re.sub(r"<[^>]+>", " ", render.entry_head("fio/d/a", slow, comparison))
-        self.assertTrue(said.endswith(" 3 runs, 60 s in all  30 s, base 90 s "))
+        self.assertTrue(said.endswith(" 3 runs, 60 s total  30 s, base 90 s "))
         # One run is its own time, and a test's runs are no samples.
         self.assertTrue(head(render.parse_entry(found)).endswith(" pass  90 s "))
         found["invocations"] = [invocation(seconds=90), invocation(seconds=90)]
@@ -6157,8 +6182,8 @@ class Metrics(unittest.TestCase):
             took = render.parse_entry(found)
             self.assertNotIn("CPU time", render.invocation_html(took))
             self.assertIn(
-                ">Took CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB,"
-                " the median of 1 run</summary>",
+                ">Resource usage: CPU time 2015.005 s, memory peak 2.0 GiB, written"
+                " 5.0 GiB, median of 1 run</summary>",
                 render.resources_html(took, None),
             )
 
@@ -6295,7 +6320,7 @@ class KernelLog(unittest.TestCase):
             new, [render.mono("WARNING: CPU: # PID: # at block/blk-mq.c:#")]
         )
         self.assertIn(f"<pre>{render.escape(self.LOG)}</pre>", shown)
-        self.assertIn("Kernel log of the run started 2026-11-01T00:00:00Z", shown)
+        self.assertIn("Kernel log, run started 2026-11-01T00:00:00Z", shown)
         # A base that read no kernel log says no kind is new.
         shown = render.kmsg_html(self.page(None), self.KEY)
         self.assertEqual(re.findall(r"<li>(.*?)</li>", shown), [])
@@ -6547,7 +6572,7 @@ class RunTime(unittest.TestCase):
                 now = render.representative(slow)
                 self.assertTrue(
                     render.metrics_html(now, comparison, series=True).endswith(
-                        '<p class="note text-muted-sm">Base and Series: the median'
+                        '<p class="note text-muted-sm">Base and Series: median'
                         " of the runs (lowest..highest, number of runs).</p>"
                     )
                 )
@@ -6687,7 +6712,7 @@ class Format(unittest.TestCase):
     """render reads the tree validate accepts."""
 
     # A build with no ARCH set, under the one its .config names, of a tree
-    # with changes not committed: a commit that came from no message.
+    # with uncommitted changes: a commit that came from no message.
     HOST = "tinyconfig/x86/gcc"
     DIRTY = "v1.2-dirty"
     # The series' pages: its project and its commit, with no day.
@@ -6754,7 +6779,7 @@ class Format(unittest.TestCase):
         self.assertIn('<details id="r-sparse-init-main.o"><summary>', build)
         self.assertIn("<dt>Machine</dt><dd>Example, 4 CPUs, 8 GiB</dd>", build)
         self.assertIn(
-            'Run <span class="mono">run-1</span> at <span class="mono">lab-a</span>',
+            'Run <span class="mono">run-1</span>, lab <span class="mono">lab-a</span>',
             build,
         )
         for page in (
@@ -6779,7 +6804,7 @@ class Format(unittest.TestCase):
         ):
             with self.subTest(anchor=anchor):
                 self.assertIn(f'<details id="{anchor}"', under)
-        self.assertIn('<span class="badge none">series only</span>', under)
+        self.assertIn('<span class="badge none">series check</span>', under)
         self.assertNotIn("<dt>Configuration</dt>", under)
         overview = self.page(self.COMMIT, "index.html")
         self.assertIn(
@@ -6792,15 +6817,16 @@ class Format(unittest.TestCase):
     def test_resources_on_a_page(self) -> None:
         build = self.page("linux", self.DIRTY, self.HOST, "index.html")
         self.assertIn(
-            '<h2>make</h2><p class="note text-muted-sm">With tool 1.0 (v1.0)</p>',
+            '<h2>make</h2><p class="note text-muted-sm">Tools: tool 1.0 (v1.0)</p>',
             build,
         )
         self.assertIn(
             '<p class="step muted mono">$ make</p><p class="note text-muted-sm">Run'
-            ' <span class="mono">run-1</span> at <span class="mono">lab-a</span>,'
+            ' <span class="mono">run-1</span>, lab <span class="mono">lab-a</span>,'
             " started 2026-01-02T03:04:05Z, 3 s on Example, 4 CPUs, 8 GiB, exit 0"
-            '</p><details class="resources"><summary class="text-muted-sm">Took'
-            " CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB</summary>",
+            '</p><details class="resources"><summary class="text-muted-sm">Resource'
+            " usage: CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB"
+            "</summary>",
             build,
         )
         other = self.page("linux", "v1.2", test_validate.TINY, "index.html")
@@ -6845,13 +6871,13 @@ class Format(unittest.TestCase):
         self.assertIn(f'<h1 class="mono">{self.DIRTY}</h1>', build)
         self.assertIn(
             f'class="mono" title="linux-kdevops">{test_validate.BASE[:12]}</a>'
-            ' <span class="muted">with changes not committed</span></dd>',
+            ' <span class="muted">with uncommitted changes</span></dd>',
             build,
         )
         # A line of the tree is cited at the commit the changes lie on.
         self.assertIn(f"/blob/{test_validate.BASE}/a.c#L3", build)
         clean = self.page("linux", "v1.2", test_validate.TINY, "index.html")
-        self.assertNotIn("with changes not committed", clean)
+        self.assertNotIn("with uncommitted changes", clean)
 
     def test_commit_that_is_its_own_base(self) -> None:
         series = render.parse_series(
@@ -6964,6 +6990,70 @@ class Listing(unittest.TestCase):
             _, said = self.run_list(*options, status=2)
             self.assertIn("give --output, for a site, or --list, and not both", said)
         self.assertFalse((self.dir / "site").exists())
+
+
+class Labels(unittest.TestCase):
+    """The labels a page gives what a developer has a term for, each by that term."""
+
+    def test_terms(self) -> None:
+        found = entry(command="fio a.fio")
+        found["invocations"] = [
+            invocation(
+                started=f"2026-11-10T09:12:0{number}Z",
+                machine=DISK,
+                metrics=[
+                    {"name": "iops", "value": number, "unit": "", "better": "higher"}
+                ],
+                resources={"cpu": {"seconds": number}},
+                line="/usr/bin/fio --output-format=json a.fio",
+            )
+            for number in range(2)
+        ]
+        series = render.parse_entry(found)
+        device = dict(DEVICE, queue=DEVICE["queue"] | {"logical_block_size": "512"})
+        found["invocations"] = [invocation(machine=DISK | {"device": device})]
+        comparison = render.compare_entry(series, render.parse_entry(found))
+        for shown, labels in (
+            (render.command_html(series), ["<summary>Full command line</summary>"]),
+            (render.tools_html(series), [">Tools: clang "]),
+            (
+                render.invocation_html(series),
+                [', lab <span class="mono">lab-a</span>, latest of 2 runs, started '],
+            ),
+            (
+                render.resources_html(series, comparison),
+                [
+                    ">Resource usage: CPU time 0.500 s, median of 2 runs</summary>",
+                    "<th>Resource</th>",
+                ],
+            ),
+            (
+                render.device_html(series, comparison),
+                [
+                    ">Queue attributes in sysfs, base and series</p>",
+                    ">NVMe Identify fields</p>",
+                ],
+            ),
+            (
+                render.queue_html(comparison),
+                [">Queue attributes that differ from the base: "],
+            ),
+            (
+                render.metrics_html(series, comparison, series=True),
+                [
+                    ">Base and Series: median of the runs (",
+                    " Change: difference of the series median from the base median,",
+                    " interval of the shift between the base runs and the series runs,",
+                ],
+            ),
+            (render.entry_head("fio/a", series, None), [">2 runs, 2 s total<"]),
+        ):
+            for label in labels:
+                with self.subTest(label=label):
+                    self.assertIn(label, shown)
+        self.assertEqual(render.Change.NOTHING_NEW.value, "fails on base and series")
+        self.assertEqual(render.Own.SERIES_ONLY.value, "series check")
+        self.assertEqual(render.Own.NEW_IN_SERIES.value, "new file")
 
 
 if __name__ == "__main__":

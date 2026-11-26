@@ -2120,8 +2120,8 @@ class Change(Enum):
     FIXED = "fixed"
     INTRODUCED = "introduced"
     UNSTABLE = "unstable"
-    NEW_LINES = "fails on both, with new lines"
-    NOTHING_NEW = "fails on both"
+    NEW_LINES = "fails on base and series, with new lines"
+    NOTHING_NEW = "fails on base and series"
     SKIPS_ON_BOTH = "skip"
     SKIPS = "skips, runs on the base"
     PASSES_BASE_SKIPS = "passes, skips on the base"
@@ -2182,8 +2182,8 @@ RAN_DIFFERENTLY = "ran differently"
 class Own(Enum):
     """Why a series' record has no base record, though none is missing."""
 
-    SERIES_ONLY = "series only"
-    NEW_IN_SERIES = "new in the series"
+    SERIES_ONLY = "series check"
+    NEW_IN_SERIES = "new file"
 
 
 # What a check of a file the series adds is set against: a base record that
@@ -2344,7 +2344,7 @@ class Comparison:
             said = [f"{side} {runs.text}" for side, runs in named if runs.text]
             return f"{self.change.value}: {'; '.join(said)}"
         if self.change is Change.NEW_LINES:
-            return f"fails on both, {self.counts()}"
+            return f"{Change.NOTHING_NEW.value}, {self.counts()}"
         if self.change is Change.NOTHING_NEW and (self.new or self.gone):
             return f"{self.change.value}, {self.counts(both=False)}"
         changed = self.new or self.gone
@@ -2877,7 +2877,7 @@ FINDINGS = (
     ((Change.NO_BASE,), "none", "without a base record"),
     ((Change.NO_SERIES,), "none", "without a series record"),
 )
-CLEAN = "nothing introduced or new, and every record a base can have set against one"
+CLEAN = "nothing introduced or new, and no record missing a base record"
 # The short name sashiko gives a list it knows by more than its local part.
 LIST_NAMES = {"linux-kernel@vger.kernel.org": "LKML"}
 
@@ -3236,7 +3236,7 @@ def recorded_of(trees: Iterable[Tree]) -> Recorded | None:
 
 
 def when_html(recorded: Recorded | None) -> str:
-    return escape(stamp(recorded.when)) if recorded else muted("not committed")
+    return escape(stamp(recorded.when)) if recorded else muted("uncommitted")
 
 
 def recorded_td(recorded: Recorded | None, *, dated: bool) -> str:
@@ -4074,8 +4074,8 @@ def listing_page(site: Site, view: View | None, sections: str) -> str:
     body = f"""
 <section>
 <h1>Results</h1>
-<p class="muted">Each series is set against the records of its base, built the
-same way.</p>
+<p class="muted">Each series is set against the records of the same build of its
+base.</p>
 {controls_html(view, site)}{"" if view else FILTERS_NOTE}
 </section>
 {sections}"""
@@ -4117,8 +4117,8 @@ def series_section(
     table = fixed_table(SERIES_COLUMNS, "".join(rows) or none_yet)
     if bases and not rows and not fetched:
         table = (
-            '<p class="muted">No series yet. Every record of this project is of'
-            f' a base: see <a href="{escape(bases)}">Bases</a>.</p>'
+            '<p class="muted">No series yet. This project has only base records:'
+            f' see <a href="{escape(bases)}">Bases</a>.</p>'
         )
     head = f"<h2>Series</h2>\n{fetched}"
     return f'<section id="series">{head}{table}{pager}</section>\n'
@@ -4251,13 +4251,13 @@ such as <a href="https://docs.kernel.org/dev-tools/sparse.html">sparse</a> and
 systems write their results as <a href="{HOME}">{NAME}</a> records, and
 <a href="https://github.com/linux-kdevops/kdevops-ng">kdevops-ng</a> is the first
 that does.</p>
-<h2>Reading it</h2>
-<p><a href="{escape(url("", prefix + "index.html"))}">Series</a> lists each series
-something applied, newest first, with a line per build: a check mark where the
-series introduced nothing, else counts, each named on hover. A series' page shows
-only what changed from its base.</p>
-<p><a href="{escape(url("", prefix + "bases.html"))}">Bases</a> lists the commits
-series are set against. A base's page shows every output whole.</p>
+<h2>Pages</h2>
+<p><a href="{escape(url("", prefix + "index.html"))}">Series</a> lists each applied
+series, newest first, with a line per build: a check mark where the series
+introduced nothing, else counts, each named on hover. A series page shows only
+the changes from its base.</p>
+<p><a href="{escape(url("", prefix + "bases.html"))}">Bases</a> lists the base
+commits of the series. A base page shows each output in full.</p>
 <p>The site takes its look from
 <a href="https://github.com/sashiko-dev/sashiko">sashiko</a>, and its first version
 took its plain, file-based pages from
@@ -4859,7 +4859,15 @@ def dots_chart(
         if undated
         else ""
     )
-    head = ["Commit", "Configuration", "Arch", "Compiler", column, "Minutes", "Took"]
+    head = [
+        "Commit",
+        "Configuration",
+        "Arch",
+        "Compiler",
+        column,
+        "Minutes",
+        "Resource usage",
+    ]
     return (
         legend(kinds, dot=True)
         + svg(height, label, body)
@@ -4928,7 +4936,7 @@ def machines_chart(site: Site) -> str:
 
 
 RECORDS_HEAD = (
-    "Of",
+    "Group",
     "Pass",
     "Fail",
     "Skip",
@@ -4998,13 +5006,13 @@ records.</p>
 <section><h2>Series per mailing list</h2><p class="note text-muted-sm">The checked
 series sent to each list: the {TOP_LISTS} busiest by name, the rest as Other.</p>
 <div class="chart-card">{lists_chart(facts, search)}</div></section>
-<section><h2>Kernel build time</h2><p class="note text-muted-sm">Minutes each
-kernel build took, on a log scale, by its cover letter's date or, for a base,
-when its records were committed.</p>
+<section><h2>Kernel build time</h2><p class="note text-muted-sm">Kernel build
+time in minutes, on a log scale, by cover letter date or, for a base, by the
+commit date of its records.</p>
 <div class="chart-card">{times_chart(site)}</div></section>
 <section><h2>Kernel build time by machine</h2><p class="note text-muted-sm">The
-same builds by the machine each ran on: its CPU, how many CPUs the build could
-use, and its memory.</p>
+same builds by build machine: CPU model, CPUs available to the build, and
+memory.</p>
 <div class="chart-card">{machines_chart(site)}</div></section>
 <section><h2>Records</h2>
 {stats_table(RECORDS_HEAD, records)}
@@ -5078,11 +5086,11 @@ def b4_section(log: str | Unreadable | None) -> str:
     elif rows := lines(log):
         shown = "<pre>" + "\n".join(map(pictured, rows)) + "</pre>"
     else:
-        shown = '<p class="note muted">b4 printed nothing.</p>'
+        shown = '<p class="note muted">No output from b4.</p>'
     return (
-        '<section id="b4"><h2>b4</h2><p class="note text-muted-sm">What b4 printed '
-        "applying the series: how it came to the base, and each base the series "
-        f"would not apply onto first.</p>{shown}</section>\n"
+        '<section id="b4"><h2>b4</h2><p class="note text-muted-sm">Output of b4 '
+        "applying the series: how it chose the base, and each base the series "
+        f"failed to apply onto first.</p>{shown}</section>\n"
     )
 
 
@@ -5141,7 +5149,7 @@ def unapplied_page(item: Unapplied, marks: Marks, site: Site) -> str:
     tool = item.applier.value
     said = f"{tool} could not apply the series, so nothing of it was built or checked."
     if item.fetched:
-        said = "The series was fetched. Nothing applied it yet."
+        said = "The series was fetched and is not applied yet."
     anchor = anchors([item.key])[item.key]
     body = f"""
 {back_link(root, site.page("index.html"))}
@@ -5312,12 +5320,12 @@ def series_head(page: Page, series: Series, root: str) -> str:
 <p class="muted">{back_html(tree, root)}</p></section>
 <section>{definitions(items)}</section>
 <section><h2>Patches</h2>{patches_table(series)}</section>
-{config_section(page, root)}<p class="muted">Each record shows how its output
-differs from its base's, positions aside: + a line the base's lacks, - one the
-series' lacks, a compiler's finding marked whole by its first line and drawn as
-that line, its source and its notes but a macro's. The command after $ is how
-a developer runs the same at the top of the tree. For a test it runs the test
-alone, where its suite ran it in a group.</p>
+{config_section(page, root)}<p class="muted">Each record shows the diff of its
+output against the base output, ignoring positions: + a line only in the series
+output, - a line only in the base output. A compiler finding is marked whole by
+its first line and shown as that line, its source and its notes, except macro
+notes. The command after $ runs the same at the top of the tree. For a test it
+runs that test alone, where the suite ran it in a group.</p>
 """
 
 
@@ -5328,10 +5336,10 @@ def config_section(page: Page, root: str) -> str:
     href = escape(url(root, *page.base.parts, CONFIG))
     shown = diff_html(page.config_rows) or muted("No line differs.")
     return (
-        "<section><h2>Configuration against the base</h2>"
-        '<p class="note text-muted-sm">The options this build sets otherwise than '
-        f"<a href=\"{href}\">its base's .config</a>, the series' own Kconfig "
-        f"changes among them.</p>{shown}</section>\n"
+        "<section><h2>Configuration diff against the base</h2>"
+        '<p class="note text-muted-sm">Options of this build that differ from '
+        f'<a href="{href}">the .config of its base</a>, with the Kconfig '
+        f"changes of the series among them.</p>{shown}</section>\n"
     )
 
 
@@ -5344,7 +5352,7 @@ def own_commit_html(tree: Tree, series: Series) -> str:
     else:
         shown = base_commit_html(tree.project, series)
     dirty = tree.commit.endswith(DIRTY)
-    return f"{shown} {muted('with changes not committed')}" if dirty else shown
+    return f"{shown} {muted('with uncommitted changes')}" if dirty else shown
 
 
 def base_head(tree: Tree, root: str) -> str:
@@ -5357,8 +5365,8 @@ def base_head(tree: Tree, root: str) -> str:
     items.extend(tail_items(tree))
     return f"""
 <section><h1 class="mono">{escape(tree.commit)}</h1>
-<p class="muted">{back_html(tree, root)}: records of this commit built this way; a
-series on it is set against them.</p></section>
+<p class="muted">{back_html(tree, root)}: records of this commit for this build; a
+series based on it is set against them.</p></section>
 <section>{definitions(items)}</section>
 """
 
@@ -5470,7 +5478,7 @@ def output_html(record: Record, whole: str, cited: Cites | None = None) -> str:
         href = escape(whole)
         note = (
             f'<p class="note muted">The first {CUT} of {len(rows)} lines; '
-            f'<a href="{href}">the whole output</a>.</p>'
+            f'<a href="{href}">full output</a>.</p>'
         )
     return f"{note}<pre>{shown}</pre>"
 
@@ -5588,9 +5596,9 @@ def outputs_html(anchor: str, outputs: Sequence[tuple[str, str]], base: str) -> 
 
 
 def runs_text(entry: Record) -> str:
-    """How many runs an entry has and their time together: "10 runs, 300 s in all"."""
+    """How many runs an entry has and their total time: "10 runs, 300 s total"."""
     said = plural(entry.runs, "run")
-    return said if entry.total is None else f"{said}, {lasting(entry.total)} in all"
+    return said if entry.total is None else f"{said}, {lasting(entry.total)} total"
 
 
 def entry_head(
@@ -5643,7 +5651,7 @@ def tool_html(tool: Tool) -> str:
 def tools_html(record: Record) -> str:
     """A record's tools on one line."""
     tools = ", ".join(map(tool_html, record.tools))
-    return f'<p class="note text-muted-sm">With {tools}</p>'
+    return f'<p class="note text-muted-sm">Tools: {tools}</p>'
 
 
 def shared_tools(entries: Iterable[Entry | None]) -> str:
@@ -5676,9 +5684,9 @@ def invocation_html(record: Record) -> str:
     """
     if record.producer is None:
         return f'<p class="note text-muted-sm">Exit {record.exit}</p>'
-    said = f"Run {mono(record.run)} at {mono(record.origin)}, "
+    said = f"Run {mono(record.run)}, lab {mono(record.origin)}, "
     if record.repeated:
-        said += f"the latest of {record.runs}, "
+        said += f"latest of {record.runs} runs, "
     said += f"started {escape(record.started)}"
     if record.seconds is not None:
         said += f", {lasting(record.seconds)}"
@@ -5689,8 +5697,8 @@ def invocation_html(record: Record) -> str:
     if record.test is None:
         said += f", exit {record.exit}"
     if record.crash:
-        said += "<br>The test left no result. The console of the machine shows "
-        said += f"{mono(record.crash)}, and the output is from that console."
+        said += "<br>The test left no result. The machine console shows "
+        said += f"{mono(record.crash)}, and the output is the console log."
     return f'<p class="note text-muted-sm">{said}</p>'
 
 
@@ -5767,7 +5775,7 @@ def resources_html(record: Record, comparison: Comparison | None) -> str:
     )
     if record.repeated:
         runs = max(len(values) for _, values in ours.values())
-        said += f", the median of {plural(runs, 'run')}"
+        said += f", median of {plural(runs, 'run')}"
     sides = ["Base", "Series"] if theirs else ["Value"]
     rows = [
         (
@@ -5780,8 +5788,8 @@ def resources_html(record: Record, comparison: Comparison | None) -> str:
     ]
     note = f'<p class="note text-muted-sm">{" and ".join(sides)}: {SPREAD}.</p>'
     return (
-        f'<details class="resources"><summary class="text-muted-sm">Took {said}'
-        f"</summary>{pairs_table(['Figure', *sides], rows)}"
+        f'<details class="resources"><summary class="text-muted-sm">Resource usage:'
+        f" {said}</summary>{pairs_table(['Resource', *sides], rows)}"
         f"{note if several else ''}</details>"
     )
 
@@ -5807,12 +5815,14 @@ def device_html(record: Record, comparison: Comparison | None) -> str:
             names = dict.fromkeys([*ours, *theirs])
             rows = [(name, theirs.get(name), ours.get(name)) for name in names]
             head = ["Attribute", "Base", "Series"]
-            against = ", the series' beside its base's"
+            against = ", base and series"
         unlike = {name for name, *_ in comparison.queue} if comparison else ()
-        tables += f'<p class="note text-muted-sm">Its queue in sysfs{against}</p>'
+        tables += (
+            f'<p class="note text-muted-sm">Queue attributes in sysfs{against}</p>'
+        )
         tables += pairs_table(head, rows, unlike)
     if device.nvme:
-        tables += '<p class="note text-muted-sm">Its NVMe Identify fields</p>'
+        tables += '<p class="note text-muted-sm">NVMe Identify fields</p>'
         tables += pairs_table(["Field", "Value"], device.nvme)
     return (
         f'<details class="device"><summary class="text-muted-sm">{said}</summary>'
@@ -5828,7 +5838,10 @@ def queue_html(comparison: Comparison | None) -> str:
         f"{mono(name)} {mono(ours or 'none')}, base {mono(theirs or 'none')}"
         for name, theirs, ours in comparison.queue
     )
-    return f'<p class="note text-muted-sm">Queue unlike the base\'s: {said}</p>'
+    return (
+        '<p class="note text-muted-sm">Queue attributes that differ from the base:'
+        f" {said}</p>"
+    )
 
 
 def lasting(seconds: float | None) -> str:
@@ -5842,7 +5855,7 @@ def figure(value: float) -> str:
 
 
 # What a cell of spread() holds, for the note under its table.
-SPREAD = "the median of the runs (lowest..highest, number of runs)"
+SPREAD = "median of the runs (lowest..highest, number of runs)"
 
 
 def spread(values: Sequence[float]) -> str:
@@ -5863,12 +5876,13 @@ TAIL = 40
 EXACT = 50
 # What a Change cell holds and when a row is judged, for the note under its table.
 INTERVAL = (
-    "Change: the series' median against the base's, then the 95% confidence"
-    " interval of the shift between the two sides' runs, taken from the ranks"
-    " of their differences (Hodges-Lehmann, Mann-Whitney) and given in percent"
-    " of the base's median, or with no % as a difference in the metric's unit"
-    " where that median is 0. A row says better or worse only where that"
-    f" interval excludes zero and each side has {JUDGED} runs or more."
+    "Change: difference of the series median from the base median, then the"
+    " 95% confidence interval of the shift between the base runs and the series"
+    " runs, computed from the ranks of their differences (Hodges-Lehmann,"
+    " Mann-Whitney). Both are in percent of the base median or, where the base"
+    " median is 0, with no % as a difference in the metric's unit. A row says"
+    " better or worse only where the interval excludes zero and each side has"
+    f" {JUDGED} runs or more."
 )
 
 
@@ -6040,7 +6054,9 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     if unlike or theirs_unlike:
         left = [(unlike, "here"), (theirs_unlike, "on the base")]
         counts = " and ".join(f"{count} {where}" for count, where in left if count)
-        note += f" Runs on a machine unlike the latest run's are left out: {counts}."
+        note += (
+            f" Runs on another machine type than the latest run are left out: {counts}."
+        )
     return stats_table(head, rows) + f'<p class="note text-muted-sm">{note}</p>'
 
 
@@ -6073,7 +6089,7 @@ def kmsg_html(page: Page, key: str) -> str:
     log = escape(page.tree.kmsg[invocation.kmsg or ""])
     when = escape(invocation.started)
     return (
-        f'<details class="kmsg"><summary>Kernel log of the run started {when}'
+        f'<details class="kmsg"><summary>Kernel log, run started {when}'
         f"</summary>{said}<pre>{log}</pre></details>"
     )
 
@@ -6149,7 +6165,10 @@ def apart_note(unlike: Unlike) -> str:
     if not unlike:
         return ""
     said = ", ".join(f"{mono(name)} {mono(value)}" for name, value in unlike)
-    return f'<p class="note text-muted-sm">Queue unlike another entry\'s: {said}</p>'
+    return (
+        '<p class="note text-muted-sm">Queue attributes that differ from another'
+        f" entry: {said}</p>"
+    )
 
 
 def entries_html(
@@ -6279,7 +6298,7 @@ def entry_html(  # noqa: PLR0913
     elif isinstance(entry, Unreadable):
         body = f'<p class="note">{mono(f"{entry.path}: {entry.reason}")}</p>'
     else:
-        body = '<p class="note muted">The base has this record; the series has not.</p>'
+        body = '<p class="note muted">Only the base has this record.</p>'
     opened = " open" if prominent(page, key) and entry is latest else ""
     told = apart_html(one, apart[1]) if one else ""
     return (
@@ -6868,7 +6887,7 @@ def report_head(
         head.append("The task runs:")
     head.append("$ " + verbatim(record.command_line))
     tools = ", ".join(f"{tool.named} ({tool.build})" for tool in record.tools)
-    return [*head, prose(f"With {tools}")]
+    return [*head, prose(f"Tools: {tools}")]
 
 
 def by_suite(page: Page) -> list[str]:

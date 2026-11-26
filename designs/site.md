@@ -132,9 +132,9 @@ About is Octicons', under MIT.
   record's own badge shows beside it only where they do not: no base
   record, an unreadable base record, an error on the base, or a record
   of the series' own that neither failed nor erred. A record the series
-  left as its base had it reads `pass`, `skip` or `fails on both`. The
-  build page of an NVMe series had 340 entries, 328 of them with two
-  badges that gave the same verdict, and the series changed 29.
+  left as its base had it reads `pass`, `skip` or `fails on base and
+  series`. The build page of an NVMe series had 340 entries, 328 of them
+  with two badges that gave the same verdict, and the series changed 29.
 - No head gives the exit status, a base's included; the run's line
   does. Of the 1,338 verdicts in the heads of every page, each pass read
   `exit 0` and each failure `exit 1`.
@@ -402,8 +402,8 @@ About is Octicons', under MIT.
   and the kernel log stay with the latest entry: the text files beside
   the page are that entry's.
 - The head of an entry whose runs measured numbers gives how many ran
-  and their time together, `10 runs, 300 s in all`, where they are more
-  than one, and the run's line says `the latest of 10` before that
+  and their time together, `10 runs, 300 s total`, where they are more
+  than one, and the run's line says `latest of 10 runs` before that
   run's own start and time. A test's head gives the latest run's time,
   and counts its runs in the badge only where they decide the verdict;
   a benchmark's runs are each a sample of its table, and `pass 30 s`
