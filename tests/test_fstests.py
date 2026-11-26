@@ -187,6 +187,20 @@ class Fstests(unittest.TestCase):
         self.assertEqual(self.file(), "")
         self.assertFalse(self.records.exists())
 
+    def test_the_tools_the_machine_captured_follow_fstests(self) -> None:
+        self.result("auto/nfs_v42/result.xml", REPORT)
+        self.result("auto.done", DONE)
+        captured = "mkfs.xfs\tdebian:xfsprogs 6.13.0-2\t\tmkfs.xfs version 6.13.0\n"
+        self.result("machine/tools", captured)
+        self.file(f"--shape={SHAPE}")
+        mkfs = {"name": "mkfs.xfs", "version": "6.13.0"}
+        mkfs["build"] = "debian:xfsprogs 6.13.0-2"
+        for path in ("nfs_v42/generic/001", "nfs_v42"):
+            with self.subTest(path=path):
+                (entry,) = self.read(path)["entries"]
+                fstests_ = {"name": "fstests", "version": "", "build": VERSION}
+                self.assertEqual(entry["tools"], [fstests_, mkfs])
+
     def test_one_test_run_alone_is_no_whole_run(self) -> None:
         self.result("generic-001/nfs_v42/result.xml", REPORT)
         self.result("generic-001.done", DONE.replace(" -g auto", " generic/001"))

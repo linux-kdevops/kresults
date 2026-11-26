@@ -277,6 +277,23 @@ class Pynfs(unittest.TestCase):
         self.assertEqual(self.ask("--find=nfs4.1", *other), (0, "found=no\n"))
         self.assertEqual(self.ask("--find=nfs4.0", *search), (0, "found=no\n"))
 
+    def test_a_base_is_found_with_the_tools_its_machine_captured(self) -> None:
+        self.run_of_five()
+        self.result("machine/tools", "rpcinfo\tdebian:rpcbind 1.2.7-1\t\t\n")
+        qemu = self.qemu()
+        self.file(f"--qemu={qemu}", f"--shape={SHAPE}")
+        run = self.records / COMMIT / "pynfs" / "nfs4.1.json"
+        (entry,) = json.loads(run.read_text())["entries"]
+        rpcinfo = {"name": "rpcinfo", "version": "", "build": "debian:rpcbind 1.2.7-1"}
+        names = [tool["name"] for tool in entry["tools"]]
+        self.assertEqual(names, ["pynfs", "rpcinfo", "qemu"])
+        self.assertEqual(entry["tools"][1], rpcinfo)
+        search = (f"--shape={SHAPE}", f"--qemu={qemu}")
+        status, said = self.ask("--find=nfs4.1", f"--pynfs={VERSION}", *search)
+        self.assertEqual((status, said.partition("\n")[0]), (0, "found=yes"))
+        other = self.ask("--find=nfs4.1", "--pynfs=0123456789ab", *search)
+        self.assertEqual(other, (0, "found=no\n"))
+
     def test_one_test_run_alone_adds_a_run_of_it(self) -> None:
         self.run_of_five()
         self.file(f"--shape={SHAPE}")

@@ -7,6 +7,9 @@ results directory with, in it:
 - machine/, the facts of the machine under test: arch, cpuinfo, meminfo,
   and version, the `git describe` of the fstests that ran; url, where
   that source can be read, is a tool's `url` when the run copies it;
+  tools, when the run copies it, lists the tools the machine had as the
+  run started (README.md, "Tools"), each a tool of every entry after
+  fstests;
 - for each run of check, under a name of the run's own, as auto:
   auto/SECTION/result.xml, the report check wrote with -R xunit for a
   section of its config, and auto.done, what `systemctl show
@@ -48,8 +51,9 @@ on the tree's HEAD would repeat: found=yes, then record=, run=, started=,
 status= and tests= of the latest, or found=no. A run is the same when it
 ran on the same commit, under a .config of the same SHA-256, with the
 fstests build --fstests names, the same build and version of the QEMU
---qemu names, on a machine of the same shape. A tree with changes not
-committed has none. It exits 1 where it cannot search.
+--qemu names, whatever tools its machine captured, on a machine of the
+same shape. A tree with changes not committed has none. It exits 1 where
+it cannot search.
 
 --turned prints introduced=TEST for each test of a section that an entry
 of the series' commit at HEAD, under a .config of the same SHA-256,
@@ -78,7 +82,6 @@ from record import (
     digest_of,
     exit_of,
     filed_from,
-    installed,
     keep_config,
     machine_of,
     made_by,
@@ -88,6 +91,7 @@ from record import (
     placed,
     qemu_of,
     recorded,
+    tools_of,
     touch,
     write,
     write_base,
@@ -197,7 +201,7 @@ def file_results(args: argparse.Namespace) -> None:
     subject, name = placed(None, commit, args.project)
     directory = commit_under(args.records / args.project, name)
     facts = results / "machine"
-    ran: Json = {"tools": [installed("fstests", facts)]}
+    ran: Json = {"tools": tools_of("fstests", facts)}
     ran["tools"] += [qemu_of(args.qemu)] if args.qemu else []
     ran["build"] = built(config, settings, str(configuration_of(args)))
     ran["config"] = digest_of(settings)

@@ -7,7 +7,9 @@ results directory with, in it:
 - machine/, the facts of the machine under test: arch, cpuinfo, meminfo,
   and version, the `git describe` of the blktests that ran; url, where
   that source can be read, is a tool's `url` when the run copies it;
-  devices, when the run copies it, lists the machine's device links, one
+  tools, when the run copies it, lists the tools the machine had as the
+  run started (README.md, "Tools"), each a tool of every entry after
+  blktests; devices, when the run copies it, lists the machine's device links, one
   absolute path a line, as `find /dev/disk/by-id /dev/mapper -mindepth 1
   -maxdepth 1` prints them;
 - NAME.stdout, what check printed for each group or test the run asked
@@ -115,7 +117,6 @@ from record import (
     digest_of,
     exit_of,
     filed_from,
-    installed,
     keep_config,
     machine_of,
     made_by,
@@ -131,6 +132,7 @@ from record import (
     run_times,
     stand_in,
     timed_of,
+    tools_of,
     touch,
     whole,
     write,
@@ -657,7 +659,7 @@ def ran_of(args: argparse.Namespace, settings: bytes, lab: str) -> tuple[Json, J
     That is the tools and the build, then who ran it.
     """
     facts = args.results / "machine"
-    ran: Json = {"tools": [installed("blktests", facts)]}
+    ran: Json = {"tools": tools_of("blktests", facts)}
     ran["tools"] += [qemu_of(args.qemu)] if args.qemu else []
     ran["build"] = built(args.config, settings, str(configuration_of(args)))
     ran["config"] = digest_of(settings)
@@ -1088,6 +1090,15 @@ def same_tool(tool: Json, want: Json) -> bool:
     return all(tool.get(name) == want[name] for name in ("name", "version", "build"))
 
 
+def ran_with(entry: Json, tools: Sequence[Json]) -> bool:
+    """Return whether an entry names each of tools, whatever else it names.
+
+    A search is asked before the machine runs, and knows the suite and the
+    QEMU alone: the tools a machine captures are known once it ran.
+    """
+    return all(any(same_tool(one, want) for one in entry["tools"]) for want in tools)
+
+
 def find_group(args: argparse.Namespace) -> None:
     """Print found=yes and the run of --find that is the same, or found=no."""
     config: Path = args.config
@@ -1112,9 +1123,7 @@ def find_group(args: argparse.Namespace) -> None:
     found = [
         (invocation, entry)
         for entry in entries
-        if {name: entry.get(name) for name in want} == want
-        and len(entry["tools"]) == len(tools)
-        and all(map(same_tool, entry["tools"], tools))
+        if {name: entry.get(name) for name in want} == want and ran_with(entry, tools)
         for invocation in entry["invocations"]
     ]
     if not found:

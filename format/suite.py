@@ -12,7 +12,7 @@ import sys
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
-from blktests import base_under, same_tool, shape_of, turn_of
+from blktests import base_under, ran_with, shape_of, turn_of
 from record import (
     DIRTY,
     Json,
@@ -33,8 +33,8 @@ def say_found(
 
     record is the run's file under the commit, as pynfs/nfs4.1.json. A run
     is the same when it ran under a .config of the SHA-256 of --config, on
-    a machine of --shape, with the build of each of tools, and, where a
-    record holds runs of several, the same command. A tree with changes
+    a machine of --shape, with the build of each of tools among its own,
+    and, where a record holds runs of several, the same command. A tree with changes
     not committed is another tree on each run, and has none.
     """
     config: Path = args.config
@@ -54,9 +54,7 @@ def say_found(
     found = [
         (invocation, entry)
         for entry in entries
-        if {name: entry.get(name) for name in want} == want
-        and len(entry["tools"]) == len(tools)
-        and all(map(same_tool, entry["tools"], tools))
+        if {name: entry.get(name) for name in want} == want and ran_with(entry, tools)
         for invocation in entry["invocations"]
     ]
     if not found:

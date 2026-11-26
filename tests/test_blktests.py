@@ -613,6 +613,23 @@ class BlktestsTest(unittest.TestCase):
         said = self.file(f"--qemu={missing}")
         self.assertEqual(said, f"no record: {missing} is no program\n")
 
+    def test_the_tools_the_machine_captured_follow_blktests(self) -> None:
+        fio: Json = {"name": "fio", "version": "3.39", "build": "debian:fio 3.39-1"}
+        # The line of blktests there says what machine/version does.
+        captured = f"blktests\t{VERSION}\t\t\nfio\t{fio['build']}\t\tfio-3.39\n"
+        self.result("machine/tools", captured)
+        qemu = self.qemu()
+        self.result("loop/nodev/loop/001", PASSED)
+        self.file(f"--qemu={qemu}")
+        (entry,) = self.read("blktests/nodev/loop/001.json")["entries"]
+        names = [tool["name"] for tool in entry["tools"]]
+        self.assertEqual(names, ["blktests", "fio", "qemu"])
+        self.assertEqual(entry["tools"][1], fio)
+        self.assertIn("are recorded already", self.file(f"--qemu={qemu}"))
+        self.result("machine/tools", "fio\n")
+        why = f"{self.results / 'machine/tools'}:1 is not four fields between tabs"
+        self.assertEqual(self.file(), f"no record: {why}\n")
+
     def test_the_source_of_blktests_is_its_url(self) -> None:
         source = "https://example.org/blktests/commit/0123456789ab"
         blktests_: Json = {"name": "blktests", "version": "", "build": VERSION}
@@ -941,6 +958,18 @@ class BlktestsTest(unittest.TestCase):
         self.assertEqual(self.find()[1], "found=no\n")
         status, _, stderr = self.find("--config=none")
         self.assertEqual((status, stderr), (1, "no search: none does not exist\n"))
+
+    def test_find_a_run_with_the_tools_its_machine_captured(self) -> None:
+        self.result("machine/tools", "fio\tdebian:fio 3.39-1\t\tfio-3.39\n")
+        self.group()
+        self.result("block.done", done(1))
+        self.file(f"--shape={SHAPE}", f"--qemu={self.qemu()}")
+        (entry,) = self.read("blktests/block.json")["entries"]
+        names = [tool["name"] for tool in entry["tools"]]
+        self.assertEqual((names, entry["tests"]), (["blktests", "fio", "qemu"], 2))
+        # The search is asked before the machine runs, and names two of them.
+        self.assertIn("found=yes\nrecord=", self.find()[1])
+        self.assertEqual(self.find("--blktests=v2026.10.01")[1], "found=no\n")
 
     def logged(self, tests: dict[str, tuple[str, str, list[str]]]) -> Path:
         """Write results of nodev loop tests, and a console with their logs.

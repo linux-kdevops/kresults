@@ -81,6 +81,17 @@ of its file, and a reader refuses a file of any other number.
   read. A `git describe` names a commit and no tree, and a reader of a
   record has no checkout to look it up in. It is optional: most tools
   come from a package or a store path, which name their own source.
+- A record names a tool as the machine that ran had it when the run
+  started, from a file the producer captured there. `krecord` files a
+  machine's run on another host and later, where `PATH` holds another
+  build or none, and a record that named that one would be wrong with
+  nothing to show it. The file's `build` is final, so `krecord` needs no
+  package manager of the machine's distribution. The search for a
+  suite's whole run is asked before the machine runs and knows the suite
+  and the QEMU alone, so it matches an entry that names both, whatever
+  else the entry names. A base's entry is still set against a series'
+  entry of the same tools, all of them: a base found by the search whose
+  machine captured another build of a tool is compared with nothing.
 - A series whose Message-ID holds a `/` is not recorded. No tool that
   sends patches makes one, and an escape would be a rule to write and to
   check for a case not yet met.
