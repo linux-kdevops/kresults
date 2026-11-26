@@ -229,6 +229,22 @@ class LoreTest(unittest.TestCase):
         (entry,) = self.read(SINGLE)["entries"]
         self.assertEqual(entry["tools"], [ENTRY["tools"][0] | {"url": source}])
 
+    def test_the_lorefetch_the_fetch_captured(self) -> None:
+        store = "/nix/store/abc-lorefetch-0-unstable-2026-01-26"
+        captured = self.root / "tools"
+        captured.write_text(
+            f"b4\tdebian:b4 0.14.2-1\t\tb4 0.14.2\nlorefetch\t{store}\t\t\n"
+        )
+        self.series()
+        # Neither the directory of an install nor PATH names it then.
+        self.file(f"--tools={captured}")
+        (entry,) = self.read(SINGLE)["entries"]
+        lorefetch = {"name": "lorefetch", "version": "", "build": store}
+        self.assertEqual(entry["tools"], [lorefetch])
+        captured.write_text("b4\tdebian:b4 0.14.2-1\t\tb4 0.14.2\n")
+        said = self.file(f"--tools={captured}")
+        self.assertEqual(said, f"no record: {captured} names no lorefetch\n")
+
     def test_a_maildir_without_the_version_of_lorefetch_leaves_no_record(self) -> None:
         self.series()
         version = self.install / "version"

@@ -21,7 +21,10 @@ and one that lacks its series.json gets it.
 
 --lorefetch names the directory an install of lorefetch left, with
 version, the `git describe` of its source, and url, where that source can
-be read. Without it lorefetch is the one on PATH. Print each file written,
+be read. Without it lorefetch is the one on PATH. --tools names a file
+of the tools the fetch captured as it started (README.md, "Tools"): its
+line of lorefetch then names the tool, and neither --lorefetch nor PATH
+is read. Print each file written,
 and how many mails and threads leave no record with why. Exit 0 either
 way, as krecord run does.
 """
@@ -56,6 +59,7 @@ from record import (
     parser_of,
     run,
     tool,
+    tools_in,
     touch,
     write,
 )
@@ -180,6 +184,17 @@ def tell(left: Mapping[str, int], threads: int, unread: int, files: int) -> None
         sys.stderr.write(f"no record: {unread} of {files} mails name no Message-ID\n")
 
 
+def fetcher_of(args: argparse.Namespace) -> Json:
+    """Return lorefetch as an entry names it: by --tools, --lorefetch, or PATH."""
+    captured: Path | None = args.tools
+    if captured:
+        found = [one for one in tools_in(captured) if one["name"] == "lorefetch"]
+        need(found, f"{captured} names no lorefetch")
+        return found[0]
+    fetcher: Path | None = args.lorefetch
+    return installed("lorefetch", fetcher) if fetcher else tool("lorefetch")
+
+
 def file_series(args: argparse.Namespace) -> None:
     """File each series of --maildir, or raise why they leave no record."""
     maildir: Path = args.maildir
@@ -187,8 +202,7 @@ def file_series(args: argparse.Namespace) -> None:
     need(lab, "git config --global kresults.origin names no lab")
     for part in HELD:
         need((maildir / part).is_dir(), f"{maildir} is no maildir: it has no {part}")
-    fetcher = args.lorefetch
-    used = installed("lorefetch", fetcher) if fetcher else tool("lorefetch")
+    used = fetcher_of(args)
     # lorefetch's --maildir only places files, and is no part of the command.
     entry: Json = {"tools": [used]}
     entry |= {"command": f"lorefetch --query {shlex.quote(args.query)}", "env": {}}
@@ -243,5 +257,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     # The maildir keeps no trace of the query, and the command has to name it.
     parser.add_argument("--query", required=True, metavar="QUERY")
     parser.add_argument("--lorefetch", type=Path, metavar="DIR")
+    parser.add_argument("--tools", type=Path, metavar="FILE")
     args = parser.parse_args(argv)
     return exit_of(lambda: file_series(args), fails=False)

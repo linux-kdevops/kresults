@@ -210,11 +210,14 @@ a test that did not run is a skip with the reason printed there, and
 a test that ran on a device takes the device's name from there. Either
 leaves no record without its line. A ``machine/url`` the run copies there
 is the ``url`` of blktests, where its source can be read. A
-``machine/devices`` lists the machine's device links, as
+``machine/tools`` the run copies there lists the tools the machine had
+as the run started, as :doc:`format` gives the file, and each is a tool
+of every entry, after blktests. A ``machine/devices`` lists the machine's
+device links, as
 ``find /dev/disk/by-id /dev/mapper -mindepth 1 -maxdepth 1`` prints them,
 and a test's ``TEST_DEVS`` is the link with the name ``check`` printed,
 else ``/dev/`` and that name. ``--qemu FILE``
-names the QEMU of the machine as a second tool. A result filed already
+names the QEMU of the machine as the last tool. A result filed already
 is left as it is, and one that ``check`` was writing when it stopped, with
 no status or no date, leaves no record.
 
@@ -275,7 +278,8 @@ tree's ``HEAD`` would repeat one filed before, and files nothing:
 
 A run is the same when the commit, the SHA-256 of the ``.config``, the
 build of blktests as ``machine/version`` gives it, the QEMU and the shape
-all match, and its group ran to the end. Without one it prints
+all match, whatever tools ``machine/tools`` named, and its group ran to
+the end. Without one it prints
 ``found=no``. A single run reused says nothing of a test that passes and
 fails by turns: running the base again adds the runs that show it.
 
@@ -395,7 +399,10 @@ and that query:
 the directory an install of lorefetch left, with ``version``, the
 ``git describe`` of its source, and ``url``, where that source can be
 read. Without it lorefetch is the one on ``PATH``, named by its store path
-or its package. Beside the record of the fetch it writes the series' own
+or its package. ``--tools FILE`` names a file of the tools the fetch
+captured as it started, in the form of ``machine/tools``: its line of
+lorefetch names the tool, and neither ``--lorefetch`` nor ``PATH`` is
+read. Beside the record of the fetch it writes the series' own
 ``series.json``, and none of the mail. A series filed already is left as it
 is, and one that lacks its ``series.json`` gets it.
 
@@ -421,10 +428,12 @@ reads of its unit given by options. One run of `fio`_ on a guest:
 ``--machine`` names the directory with the facts of the machine under
 test, ``arch``, ``cpuinfo`` and ``meminfo``, and ``--install`` the one
 with the ``version`` and the ``url`` of the command's tool, both as
-``krecord blktests`` reads them from ``machine/``. ``--started`` is in
-UTC. ``--output``, ``--output-file`` and ``--env`` are the options of
-``krecord run``, and ``--qemu`` and ``--shape`` those of
-``krecord blktests``. The machine is
+``krecord blktests`` reads them from ``machine/``. A ``tools`` file in the
+directory of ``--machine`` names the tools instead, the command's tool on
+its first line, and ``--install`` is then not read. Without the file
+``--install`` is required. ``--started`` is in UTC. ``--output``,
+``--output-file`` and ``--env`` are the options of ``krecord run``, and
+``--qemu`` and ``--shape`` those of ``krecord blktests``. The machine is
 recorded as virtual with ``--qemu``, and as not virtual without.
 ``--device`` names a JSON file of the device the command ran on, as
 :doc:`format` gives an invocation's ``device``, and ``--output`` then

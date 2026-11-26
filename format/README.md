@@ -98,7 +98,10 @@ under a `.config` of the same SHA-256, with the same tools of the same
 builds, and with a verdict, as an `error` has none. A run of a whole
 blktests group must also have the same `shape` (below). A tree with
 uncommitted changes is never one filed before. `krecord find` and
-`krecord blktests --find` say whether the records hold such a run.
+`krecord blktests --find` say whether the records hold such a run. A
+search for a suite's whole run is asked before the machine under test
+runs, and names the suite and the QEMU alone: a run with both stands for
+it, whatever other tools its machine captured (below).
 
 ## Tools
 
@@ -120,6 +123,19 @@ names the exact build, as one of:
 
 Two runs whose builds differ are two entries, even when their versions
 agree.
+
+A tool is named as the machine that ran the command had it as the run
+started. A run on a machine under test is filed from another host, and
+later, so the producer captures the tools on the machine in a file
+`tools`, among the machine's facts. Each line is one tool, in four fields
+with a tab between them: `NAME<TAB>BUILD<TAB>URL<TAB>PRINTED`. `BUILD` is
+the tool's `build` as above, `URL` its `url` or nothing, and `PRINTED`
+the first line the tool printed of its version, or nothing for a tool
+that prints none, which `version` is read from. `krecord sample` names
+the tools of that file in its order, the command's tool first. The
+readers of a suite's results name them after the suite, and before the
+QEMU. `krecord lore --tools FILE` names the file's lorefetch. None of
+them looks up on its own `PATH` a tool the file names.
 
 A tool built from a public tree may have `url`, where the source its
 `build` names can be read, as
