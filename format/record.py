@@ -128,6 +128,11 @@ OBJECTS = "objects"
 # The directory under a commit that holds the kernel log of a run of its
 # series that regressed, named by its SHA-256.
 KMSG = "kmsg"
+# The file of a machine's facts that lists the tools it had as a run started,
+# one a line: name, build, url and the line printed of the version, with a
+# tab between them (README.md, "Tools").
+CAPTURED = "tools"
+CAPTURE_FIELDS = 4
 # The samples of run time a side needs before a reader judges by their
 # ranges. With fewer, how far apart two medians must lie: SECONDS_APART
 # and PERCENT_APART of the base's, or SECONDS_ALONE (designs/site.md).
@@ -148,6 +153,8 @@ ADDRESS = re.compile(r"0x[0-9a-fA-F]{6,}")
 DIFF_TIME = re.compile(r"^((?:---|\+\+\+) [^\t]*)\t.*")
 VERSION = re.compile(r"\d+(?:\.\d+)+")
 AFTER_VERSION = re.compile(r"\bversion\s+v?(\d+(?:\.\d+)+)")
+# A tool's url, as the schema allows one (record.schema.json).
+WEB = re.compile(r"https?://")
 # A word that is a `git describe` name, as a tool built from its Git tree
 # prints for its version: v0.5.0-9187-g5189e3fb.
 DESCRIBE = re.compile(r"(?<!\S)\S*-g[0-9a-f]{7,}(?:-dirty)?(?!\S)")
@@ -741,11 +748,51 @@ def tool(name: str) -> Json:
 
 def tool_of(name: str, path: str, printed: str) -> Json:
     """Return a tool as an entry names it, from the line it prints of its version."""
+    build = build_of(str(Path(path).resolve()), printed)
+    return {"name": name, "version": version_in(printed), "build": build}
+
+
+def version_in(printed: str) -> str:
+    """Return the version in the line a tool prints of it, or nothing."""
     # The number after the word "version" where the line has it, as spatch
     # names OCaml's after its own, and else the last on the line.
     versions = AFTER_VERSION.findall(printed)[:1] or VERSION.findall(printed)[-1:]
-    build = build_of(str(Path(path).resolve()), printed)
-    return {"name": name, "version": "".join(versions), "build": build}
+    return "".join(versions)
+
+
+def tools_in(file: Path) -> list[Json]:
+    """Return the tools a machine's CAPTURED file lists, as an entry names them.
+
+    A record names a tool as the machine that ran had it. The program that
+    files the run may run on another host, or later, so nothing here looks
+    a tool up on PATH.
+    """
+    need(file.is_file(), f"{file} does not exist")
+    tools: dict[str, Json] = {}
+    for number, line in enumerate(file.read_text("utf-8").splitlines(), 1):
+        where = f"{file}:{number}"
+        fields = line.split("\t")
+        need(len(fields) == CAPTURE_FIELDS, f"{where} is not four fields between tabs")
+        name, build, url, printed = (field.strip() for field in fields)
+        need(name, f"{where} names no tool")
+        need(name not in tools, f"{where} names {name} again")
+        need(build, f"{where} names no build of {name}")
+        need(not url or WEB.match(url), f"{where}: {url!r} is no URL of the web")
+        found: Json = {"name": name, "version": version_in(printed), "build": build}
+        tools[name] = found | {"url": url} if url else found
+    return list(tools.values())
+
+
+def tools_of(suite: str, facts: Path) -> list[Json]:
+    """Return the tools of a suite's run on a machine, from the machine's facts.
+
+    The suite is first, from the files its install left, then each tool
+    the machine captured.
+    """
+    captured = facts / CAPTURED
+    more = tools_in(captured) if captured.is_file() else []
+    # The suite's install names its source, and the capture may list it too.
+    return [installed(suite, facts), *(one for one in more if one["name"] != suite)]
 
 
 def installed(name: str, directory: Path) -> Json:

@@ -186,6 +186,59 @@ class StandIn(unittest.TestCase):
         self.assertIsNone(record.stand_in(shaped, [bare, later]))
 
 
+class Captured(unittest.TestCase):
+    def setUp(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.file = root / "tools"
+
+    def refused(self, text: str) -> str:
+        """Return why a capture leaves no record, less the file's name."""
+        self.file.write_text(text)
+        with self.assertRaises(record.NoRecordError) as raised:
+            record.tools_in(self.file)
+        return str(raised.exception).removeprefix(f"{self.file}")
+
+    def test_each_line_is_a_tool(self) -> None:
+        store = "/nix/store/n5xgh5lpg2s0hs2d23jgsna4qf1w7szn-fio-3.42"
+        source = "https://github.com/axboe/fio/commit/628808860595"
+        unstable = "/nix/store/abc-lorefetch-0-unstable-2026-01-26"
+        lines = (
+            ("fio", store, "", "fio-3.42"),
+            ("nvme", "debian:nvme-cli 2.13-2", "", "nvme version 2.13 (git 2.13)"),
+            ("fio-tree", "fio-3.43-49-g628808860595", source, "fio-3.43-49-g6288"),
+            ("lorefetch", unstable, "", ""),
+        )
+        self.file.write_text("".join("\t".join(line) + "\n" for line in lines))
+        tree = {"name": "fio-tree", "version": "3.43", "url": source}
+        wanted = [
+            {"name": "fio", "version": "3.42", "build": store},
+            {"name": "nvme", "version": "2.13", "build": "debian:nvme-cli 2.13-2"},
+            tree | {"build": "fio-3.43-49-g628808860595"},
+            {"name": "lorefetch", "version": "", "build": unstable},
+        ]
+        self.assertEqual(record.tools_in(self.file), wanted)
+        self.file.write_text("")
+        self.assertEqual(record.tools_in(self.file), [])
+
+    def test_a_line_that_does_not_fit_leaves_no_record(self) -> None:
+        for text, why in (
+            ("fio\tfio-3.42\n", ":1 is not four fields between tabs"),
+            ("fio\ta\t\t\nnvme\tb\t\n", ":2 is not four fields between tabs"),
+            ("fio\ta\t\tb\tc\n", ":1 is not four fields between tabs"),
+            ("\n", ":1 is not four fields between tabs"),
+            ("\ta\t\tb\n", ":1 names no tool"),
+            ("fio\t\t\tfio-3.42\n", ":1 names no build of fio"),
+            ("fio\ta\t\t\nfio\tb\t\t\n", ":2 names fio again"),
+            ("fio\ta\tgit://x/fio\t\n", ":1: 'git://x/fio' is no URL of the web"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.refused(text), why)
+        self.file.unlink()
+        with self.assertRaises(record.NoRecordError) as raised:
+            record.tools_in(self.file)
+        self.assertEqual(str(raised.exception), f"{self.file} does not exist")
+
+
 class Write(unittest.TestCase):
     def test_a_file_is_written_under_a_hidden_name(self) -> None:
         with tempfile.TemporaryDirectory() as top:
