@@ -42,6 +42,8 @@
           runtimeInputs = [
             pkgs.python3
             pkgs.git
+            # lscpu, which names the host's CPU.
+            pkgs.util-linux
           ];
           text = ''exec python3 ${./format}/krecord.py "$@"'';
         };
