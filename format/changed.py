@@ -31,13 +31,14 @@ FETCHED = ("series.json", "b4")
 
 
 def git(records: Path, *command: str) -> str:
-    """Return what a git command prints in the tree of records."""
+    """Return what a git command prints in the tree of records, or say why not."""
     done = subprocess.run(  # noqa: S603
         ["git", "-C", str(records), *command],  # noqa: S607
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
+    need(done.returncode == 0, f"git {command[0]}: {done.stderr.strip()}")
     return done.stdout
 
 

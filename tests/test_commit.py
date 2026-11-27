@@ -126,6 +126,15 @@ class CommitTest(unittest.TestCase):
         status, stdout, _ = self.run_on(commit, f"--path={BASE}", "--ran=the build")
         self.assertEqual((status, stdout), (0, "committed=no\n"))
 
+    def test_a_commit_git_refuses_says_why(self) -> None:
+        self.file(f"{BASE}/make/all.json")
+        hook = self.records / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\necho refused >&2\nexit 1\n")
+        hook.chmod(0o755)
+        status, stdout, stderr = self.run_on(commit, f"--path={BASE}", "--ran=it")
+        self.assertEqual((status, stdout), (1, ""))
+        self.assertEqual(stderr, "no commit: git commit: refused\n")
+
     def test_a_series_is_committed_under_its_subject(self) -> None:
         self.series()
         status, _, _ = self.run_on(commit, f"--path={SERIES}", "--ran=blktests nvme")
