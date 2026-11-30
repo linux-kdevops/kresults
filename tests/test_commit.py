@@ -147,6 +147,38 @@ class CommitTest(unittest.TestCase):
         wanted += ["Ran blktests nvme."]
         self.assertEqual(body.split("\n\n")[:4], wanted)
 
+    def test_a_commit_moved_into_its_series_leaves_no_copy(self) -> None:
+        filed = f"linux/v1.2/{APPLIED.rpartition('/')[2]}"
+        other = "linux/v1.2/v1.2-9-gfedcba987654/make/all.json"
+        self.file(f"{filed}/fio/drive/atomic-write.json")
+        self.file(other)
+        self.git("add", "linux")
+        self.git("commit", "--quiet", "--message", "linux: filed")
+        self.series()
+        (self.records / filed / "fio").rename(self.records / APPLIED / "fio")
+        (self.records / filed).rmdir()
+        (self.records / other).unlink()
+        status, _, _ = self.run_on(commit, f"--path={SERIES}", "--ran=fio")
+        self.assertEqual(status, 0)
+        files = self.git("ls-files", "linux").splitlines()
+        self.assertNotIn(f"{filed}/fio/drive/atomic-write.json", files)
+        self.assertIn(f"{APPLIED}/fio/drive/atomic-write.json", files)
+        # A directory gone that holds no commit of the series is not its to commit.
+        self.assertIn(other, files)
+
+    def test_a_commit_moved_under_its_day_leaves_no_copy(self) -> None:
+        dated = "linux/2026/11/24/v1.2-3-g0123456789ab"
+        self.file("linux/v1.2/v1.2-3-g0123456789ab/make/all.json")
+        self.git("add", "linux")
+        self.git("commit", "--quiet", "--message", "linux: filed")
+        (self.records / dated).parent.mkdir(parents=True)
+        (self.records / "linux/v1.2/v1.2-3-g0123456789ab").rename(self.records / dated)
+        status, _, _ = self.run_on(commit, f"--path={dated}", "--ran=fio")
+        self.assertEqual(status, 0)
+        renamed = self.git("show", "--format=", "--name-status", "-M").split()
+        self.assertEqual(renamed[0], "R100")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
     def test_a_path_that_names_no_directory(self) -> None:
         status, stdout, stderr = self.run_on(commit, "--path=.git", "--ran=x")
         self.assertEqual((status, stdout), (1, ""))

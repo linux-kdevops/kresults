@@ -9,8 +9,10 @@ subject without the [PATCH ...] tag, cut at a word to 72 columns, with the
 subject as posted, its Message-ID and each commit it became in the body. The
 body ends with "Ran TEXT.". The commit is the developer's, signed off, holds
 PATH alone and no file krecord has not finished writing, and waits for a
-commit of another krecord to end. Print committed=HASH, or committed=no where
-PATH holds nothing to commit, and exit 0, or say why not and exit 1.
+commit of another krecord to end. A commit that krecord series moved into
+PATH leaves the directory it was filed in, which the commit removes. Print
+committed=HASH, or committed=no where PATH holds nothing to commit, and exit
+0, or say why not and exit 1.
 """
 
 import argparse
@@ -48,6 +50,24 @@ def message_of(records: Path, path: str) -> list[str]:
     return message
 
 
+def moved_from(records: Path, path: str) -> list[str]:
+    """Return the directories, gone, of the commits a directory holds.
+
+    krecord series moves a commit's directory into its series, and the
+    commit of the series removes the directory it left.
+    """
+    held = {path.rpartition("/")[2]}
+    held |= {file.parent.name for file in (records / path).glob("*/series.json")}
+    deleted = git(records, "ls-files", "-z", "--deleted").split("\0")
+    gone: set[str] = set()
+    for parts in (name.split("/") for name in filter(None, deleted)):
+        for end, part in enumerate(parts[:-1], start=1):
+            directory = "/".join(parts[:end])
+            if part in held and not f"{directory}/".startswith(f"{path}/"):
+                gone.add(directory)
+    return sorted(each for each in gone if not (records / each).exists())
+
+
 def commit(args: argparse.Namespace) -> None:
     """Commit the directory and print the commit, or raise why not."""
     records, path = args.records, args.path.strip("/")
@@ -58,12 +78,13 @@ def commit(args: argparse.Namespace) -> None:
     with (records / ".git" / "krecords-commit.lock").open("w") as lock:
         # Machines that file at once commit one at a time.
         fcntl.flock(lock, fcntl.LOCK_EX)
-        git(records, "add", "--", path, f":(exclude,glob){path}/**/.*{TEMPORARY}")
-        if not git(records, "diff", "--cached", "--name-only", "--", path):
+        paths = [path, *moved_from(records, path)]
+        git(records, "add", "--", *paths, f":(exclude,glob){path}/**/.*{TEMPORARY}")
+        if not git(records, "diff", "--cached", "--name-only", "--", *paths):
             sys.stdout.write("committed=no\n")
             return
         paragraphs = [option for text in message for option in ("--message", text)]
-        git(records, "commit", "--quiet", "--signoff", *paragraphs, "--", path)
+        git(records, "commit", "--quiet", "--signoff", *paragraphs, "--", *paths)
         sys.stdout.write(f"committed={git(records, 'rev-parse', 'HEAD')}")
 
 
