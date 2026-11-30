@@ -33,7 +33,8 @@ prints it: the invocation keeps the line that ran from it.
 
 --metrics names a file of the numbers the run measured, one a line: its
 name, its value, its unit and higher or lower, the way it improves, with
-a tab between them. --job names the job file the command ran.
+a tab between them. --job names the job file the command ran, and --job-url
+its address at the commit that ran it, which the invocation keeps.
 
 --resources names a directory with a copy of the files of the cgroup the
 command's unit ran in, read once the unit ended: those RESOURCES of
@@ -212,6 +213,7 @@ def file_sample(args: argparse.Namespace) -> None:
     invocation = {**who, "started": args.started, "seconds": args.seconds}
     if args.line and args.line.is_file() and (line := line_of(args.line.read_text())):
         invocation["line"] = line
+    invocation |= {"job_url": args.job_url} if args.job_url else {}
     invocation |= resources_in(args.resources) if args.resources else {}
     invocation |= {"metrics": metrics} if metrics else {}
     entry["invocations"] = [invocation | {"machine": machine}]
@@ -245,6 +247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--line", type=Path, metavar="FILE")
     parser.add_argument("--metrics", type=Path, metavar="FILE")
     parser.add_argument("--job", type=Path, metavar="FILE")
+    parser.add_argument("--job-url", metavar="URL")
     parser.add_argument("--shape", metavar="HEX")
     parser.add_argument("--device", type=Path, metavar="FILE")
     parser.add_argument("--resources", type=Path, metavar="DIR")

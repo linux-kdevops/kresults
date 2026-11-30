@@ -874,6 +874,8 @@ class Invocation:
     crash: str | None = None
     # The command line its service manager ran, where one kept it.
     line: str | None = None
+    # The address of the job file it read, where a public remote has it.
+    job_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -904,6 +906,8 @@ class Record:
     crash: str | None = None
     # The command line the service manager ran for its latest invocation.
     line: str | None = None
+    # The address of the job file its latest invocation read, or None.
+    job_url: str | None = None
     # When its latest invocation started, in UTC: 2026-11-10T09:12:03Z.
     started: str = ""
     # When its first invocation started.
@@ -1395,6 +1399,7 @@ def parse_invocation(data: object) -> Invocation:
         kmsg=optional(fields, "kmsg", str, "a string"),
         crash=optional(fields, "crash", str, "a string"),
         line=optional(fields, "line", str, "a string"),
+        job_url=optional(fields, "job_url", str, "a string"),
     )
 
 
@@ -1504,6 +1509,7 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
         seconds=last.seconds,
         crash=last.crash,
         line=last.line,
+        job_url=last.job_url,
         started=last.started,
         first=min(invocation.started for invocation in invoked),
         producer=last.producer,
@@ -5701,6 +5707,11 @@ def command_html(record: Record) -> str:
     the command with every flag and variable its producer gave it.
     """
     shown = f'<p class="step muted mono">$ {escape(record.command_line)}</p>'
+    if record.job_url:
+        url, name = escape(record.job_url), escape(record.job_url.rpartition("/")[2])
+        shown += (
+            f'<p class="note text-muted-sm">Job file <a href="{url}">{name}</a></p>'
+        )
     if record.line:
         shown += '<details class="note text-muted-sm"><summary>Full command line'
         shown += f'</summary><p class="mono">{escape(record.line)}</p></details>'

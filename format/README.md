@@ -296,6 +296,9 @@ Each invocation carries every field:
   `command` is how a developer runs the same, and `line` is the command
   line that ran, with every flag its producer gave. Absent where no
   service manager kept it;
+- `job_url`: the address of the job file the run read, at the commit of
+  the producer's tree that ran it, so that a reader opens the file the
+  entry's `job` hashes. Absent where no public remote holds that commit;
 - `seconds`: how long it ran, as the tool or the service manager that
   ran it gives it, absent where neither does: a test that did not run
   has none;

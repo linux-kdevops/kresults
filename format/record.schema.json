@@ -440,6 +440,11 @@
             "minLength": 1
           }
         },
+        "job_url": {
+          "description": "The address of the job file the run read, at the commit of its producer's tree that ran it, where a public remote holds that commit; absent otherwise",
+          "type": "string",
+          "pattern": "^https://"
+        },
         "line": {
           "description": "The command line the service manager ran, as it shows the unit's ExecStart, with the host's paths as an output has them; absent where no service manager ran the command or none kept its line. The entry's command is the developer's way to run the same, and this is what ran",
           "type": "string",

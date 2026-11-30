@@ -7064,6 +7064,16 @@ class Listing(unittest.TestCase):
         self.assertFalse((self.dir / "site").exists())
 
 
+class JobFile(unittest.TestCase):
+    def test_a_run_that_names_its_job_file_links_it(self) -> None:
+        url = "https://github.com/o/r/blob/abc/tasks/fio/files/jobs/a.fio"
+        found = entry(command="fio a.fio")
+        found["invocations"] = [invocation(job_url=url)]
+        shown = render.command_html(render.parse_entry(found))
+        self.assertIn(f'Job file <a href="{url}">a.fio</a>', shown)
+        self.assertNotIn("Job file", render.command_html(render.parse_entry(entry())))
+
+
 class Labels(unittest.TestCase):
     """The labels a page gives what a developer has a term for, each by that term."""
 

@@ -198,6 +198,15 @@ class SampleTest(unittest.TestCase):
         }
         self.assertEqual(entry, expected_entry)
 
+    def test_a_run_keeps_the_address_of_its_job_file(self) -> None:
+        url = "https://github.com/o/r/blob/abc/atomic-merge.fio"
+        options = (f"--metrics={self.home / 'metrics'}", "--job=atomic-merge.fio")
+        self.file(*options, f"--job-url={url}")
+        self.file(*options, started="2026-11-18T12:05:00Z")
+        (entry,) = self.read()["entries"]
+        urls = [run.get("job_url") for run in entry["invocations"]]
+        self.assertEqual(urls, [url, None])
+
     def test_each_run_is_one_more_sample(self) -> None:
         options = (f"--metrics={self.home / 'metrics'}", "--job=atomic-merge.fio")
         self.file(*options)
