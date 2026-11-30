@@ -6161,7 +6161,7 @@ class Metrics(unittest.TestCase):
                 for block in blocks
             ],
             [
-                f'"r-fio-d-a-{digit * 12}">  d/a   {digit * 12}   max_sectors_kb'
+                f'"r-fio-d-a-{digit * 12}">  d/a   shape {digit * 12}   max_sectors_kb'
                 f" {sectors}   pass  {took} "
                 for digit, sectors, took in (
                     ("1", "512", "2 runs, 2 s total"),

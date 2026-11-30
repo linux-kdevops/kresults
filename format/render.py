@@ -6198,9 +6198,10 @@ def told_apart(entries: Sequence[Record]) -> list[tuple[Unlike, Unlike]]:
 def apart_html(entry: Record, named: Unlike) -> str:
     """What tells an entry from the others of its record, for its head.
 
-    The short hash of its shape, then the attributes told_apart() names.
+    "shape" and the short hash of its shape, then the attributes
+    told_apart() names.
     """
-    said = [short(entry.shape)] if entry.shape else []
+    said = [f"shape {short(entry.shape)}"] if entry.shape else []
     said += [f"{name} {value}" for name, value in named]
     return f'<span class="muted">{" ".join(map(mono, said))}</span>' if said else ""
 
