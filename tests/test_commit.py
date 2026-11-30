@@ -119,12 +119,27 @@ class CommitTest(unittest.TestCase):
         head = self.git("rev-parse", "HEAD")
         self.assertEqual((status, stdout), (0, f"committed={head}\n"))
         body = self.git("log", "-1", "--format=%B")
-        wanted = "linux: v1.2-1-gabcdef012345\n\nRan the build.\n\n"
+        wanted = "linux: v1.2-1-gabcdef012345: make all\n\nRan the build.\n\n"
         self.assertEqual(body, wanted + "Signed-off-by: User <user@example.org>")
         files = self.git("show", "--format=", "--name-only").splitlines()
         self.assertEqual(files, [f"{BASE}/make/all.json"])
         status, stdout, _ = self.run_on(commit, f"--path={BASE}", "--ran=the build")
         self.assertEqual((status, stdout), (0, "committed=no\n"))
+
+    def test_a_commit_of_jobs_names_them_and_of_a_build_does_not(self) -> None:
+        self.file(f"{BASE}/fio/drive/atomic-write.json")
+        self.file(f"{BASE}/fio/drive/atomic-verify.json")
+        self.run_on(commit, f"--path={BASE}", "--ran=fio")
+        title = self.git("log", "-1", "--format=%s")
+        self.assertEqual(
+            title, "linux: v1.2-1-gabcdef012345: fio atomic-verify, atomic-write"
+        )
+        self.file(f"{BASE}/make/all.json")
+        self.file(f"{BASE}/series.json")
+        self.run_on(commit, f"--path={BASE}", "--ran=the build")
+        self.assertEqual(
+            self.git("log", "-1", "--format=%s"), "linux: v1.2-1-gabcdef012345"
+        )
 
     def test_a_commit_git_refuses_says_why(self) -> None:
         self.file(f"{BASE}/make/all.json")
