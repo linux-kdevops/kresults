@@ -6170,6 +6170,8 @@ class Metrics(unittest.TestCase):
             ],
         )
         self.assertIn('<span id="r-fio-d-a"></span><details id="r-fio-d-a-1', page)
+        # That anchor keeps the first entry apart from the record above it.
+        self.assertIn("details + span:empty + details", render.STYLE)
         # Each is set against the base's entry of its shape, and links it.
         for block, base_median, digit in zip(blocks, ("100", "200"), "12", strict=True):
             self.assertIn(f">{base_median} ({base_median}..", block)
