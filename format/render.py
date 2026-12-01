@@ -329,8 +329,10 @@ dt { font-weight: 600; color: var(--text-muted); }
 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 details { background: var(--card-bg); border: 1px solid var(--border-light);
   border-radius: 4px; }
-/* The anchor of a record of several entries stands between two details. */
-details + details, details + span:empty + details { margin-top: 4px; }
+/* The anchor of a record of several entries stands between two details;
+   an output or a table under a details has a border or a head of its own. */
+details + details, details + span:empty + details, details + pre,
+details + .scroll { margin-top: 4px; }
 details:target { border-color: var(--link); box-shadow: 0 0 0 1px var(--link); }
 details:target > summary { background: var(--hover); }
 summary { cursor: pointer; padding: 4px 8px; display: flex; flex-wrap: wrap;
