@@ -3,7 +3,13 @@
   "projects": {
     "linux": {
       "env": {
-        "make": ["ARCH", "LLVM", "CROSS_COMPILE", "KCFLAGS", "KBUILD_EXTRA_WARN"]
+        "make": ["ARCH", "LLVM", "CROSS_COMPILE", "KCFLAGS", "KBUILD_EXTRA_WARN"],
+        "kvcache-bench": [
+          "KVBENCH_SESSIONS",
+          "KVBENCH_WORKERS",
+          "KVBENCH_MAX_TOKENS",
+          "LMCACHE_MAX_LOCAL_CPU_SIZE"
+        ]
       },
       "commands": [
         {
@@ -156,6 +162,11 @@
         {
           "command": "fio JOB",
           "record": "fio/*/*.json",
+          "reads": "build"
+        },
+        {
+          "command": "kvcache-bench --preset PRESET",
+          "record": "kvcache-bench/*/*.json",
           "reads": "build"
         },
         {
