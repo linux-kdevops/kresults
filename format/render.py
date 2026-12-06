@@ -62,6 +62,7 @@ from record import (
     CONFIGS,
     DIRTY,
     ENOUGH,
+    JOBS,
     JOIN,
     KMSG,
     OBJECTS,
@@ -1751,7 +1752,7 @@ def commit_files(commit: Path) -> list[Path]:
     it to reuse a base, and its tests' own records show what it holds
     (designs/format.md).
     """
-    kept = (CONFIGS, OBJECTS, KMSG)
+    kept = (CONFIGS, OBJECTS, KMSG, JOBS)
     return [
         file
         for file in json_files(commit)

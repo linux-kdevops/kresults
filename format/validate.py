@@ -28,6 +28,7 @@ from jsonschema.protocols import Validator
 from record import (
     ARCHES,
     CONFIGS,
+    JOBS,
     JOIN,
     KMSG,
     OBJECTS,
@@ -120,6 +121,8 @@ GROUP_DEPTH = 2
 KEPT = re.compile(r"([0-9a-f]{64})\.config")
 # A kernel log kept under its commit, by the SHA-256 of what it holds.
 LOGGED = re.compile(r"([0-9a-f]{64})\.log")
+# A job file kept under its commit, by the SHA-256 of what it holds.
+RAN = re.compile(r"([0-9a-f]{64})\.job")
 # The longest name a directory takes, which a page's address makes of a
 # configuration (README.md).
 NAME_MAX = 255
@@ -229,7 +232,7 @@ class Place:
     @property
     def kept(self) -> bool:
         """Whether it lies in a directory of a commit that holds no record."""
-        kept = ((CONFIGS,), (OBJECTS,), (KMSG,))
+        kept = ((CONFIGS,), (OBJECTS,), (KMSG,), (JOBS,))
         return not self.series and self.below[:1] in kept
 
     @property
@@ -499,8 +502,10 @@ def check_kept(file: Path, place: Place) -> Iterator[str]:
     it by.
     """
     match place.below:
-        case (directory, name) if (directory == CONFIGS and KEPT.fullmatch(name)) or (
-            directory == KMSG and LOGGED.fullmatch(name)
+        case (directory, name) if (
+            (directory == CONFIGS and KEPT.fullmatch(name))
+            or (directory == KMSG and LOGGED.fullmatch(name))
+            or (directory == JOBS and RAN.fullmatch(name))
         ):
             if hashlib.sha256(file.read_bytes()).hexdigest() != name.partition(".")[0]:
                 yield "is not named for the SHA-256 of what it holds"

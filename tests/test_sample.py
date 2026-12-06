@@ -182,6 +182,7 @@ class SampleTest(unittest.TestCase):
         digest = hashlib.sha256(CONFIG.encode()).hexdigest()
         written = (
             ("config", f"{COMMIT}/config/{digest}.config"),
+            ("job", f"{COMMIT}/job/{hashlib.sha256(JOB.encode()).hexdigest()}.job"),
             ("record", f"{COMMIT}/{RECORD}"),
             ("record", f"{COMMIT}/series.json"),
         )

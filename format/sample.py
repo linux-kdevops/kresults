@@ -74,6 +74,7 @@ from record import (
     filed_from,
     installed,
     keep_config,
+    keep_job,
     line_of,
     machine_of,
     made_by,
@@ -175,6 +176,13 @@ def tools_for(args: argparse.Namespace, first: str) -> list[Json]:
     return tools
 
 
+def keep_files(directory: Path, settings: bytes, job: Path | None) -> None:
+    """Keep the .config and the job file an entry names, before its record."""
+    keep_config(directory, settings)
+    if job:
+        keep_job(directory, job.read_bytes())
+
+
 def file_sample(args: argparse.Namespace) -> None:
     """File the run the options name, or raise why it leaves no record."""
     lab, top, commit = filed_from()
@@ -227,7 +235,7 @@ def file_sample(args: argparse.Namespace) -> None:
         f"{filed} holds the run already",
         FiledAlreadyError,
     )
-    keep_config(directory, settings)
+    keep_files(directory, settings, job)
     write(filed, merged(filed, subject, entry))
     write_base(directory, subject["commit"], name)
     touch(args.records)

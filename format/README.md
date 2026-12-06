@@ -184,7 +184,7 @@ made is the `config` of the command that runs next.
 `job` is `sha256:` and the SHA-256 of the job file a benchmark ran, as
 `fio` takes one, absent for a command that takes none. A job changed
 under the same name measures something else, so its runs are another
-entry.
+entry. The commit keeps each job file an entry names (below).
 
 A benchmark's entry may have `shape`, as the run of a whole group has it
 (below): `sha256:` and the SHA-256 of what makes the machine under test.
@@ -443,6 +443,7 @@ linux/                                   the project
 │           ├── config/HEX.config        each .config an entry names
 │           ├── objects/HEX.json         what a .config compiles
 │           ├── kmsg/HEX.log             the kernel log of a timeout or a regression
+│           ├── job/HEX.job              each job file an entry names
 │           ├── checkpatch.pl.json       a tool that reads no build
 │           ├── make/
 │           │   ├── htmldocs/filesystems.json
@@ -543,6 +544,10 @@ qemu/                                    another project
   tool's directory under a commit is named `config` or `objects`.
   `kmsg/HEX.log` is the kernel log an invocation names as `kmsg`, HEX
   its SHA-256, and no tool's directory is named `kmsg` either.
+  `job/HEX.job` is the job file an entry names as `job`, HEX its
+  SHA-256, whatever name the file had where it ran, and no tool's
+  directory is named `job`. A commit filed before job files were kept
+  has none.
 - An entry of QEMU names no build: configure run with another
   `--target-list` is another entry of `configure.json`.
 - Under a commit or a series, a record is named for the tool

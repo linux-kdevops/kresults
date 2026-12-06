@@ -250,7 +250,10 @@ of its file, and a reader refuses a file of any other number.
 - A benchmark's verdict is whether it ran to the end. A threshold on a
   number is a choice of whoever reads it, and differs by machine.
 - An entry names its job file by hash, as `job`, the way it names its
-  `.config`. The file's name is in the command and its content is not:
+  `.config`, and the commit keeps the file the same way, as
+  `job/HEX.job`: a host may run a job the producer's tree does not
+  hold, as a server's configuration with one line of its own, and the
+  hash alone would not say what differed. The file's name is in the command and its content is not:
   the numbers of two jobs under one name must not be read as samples of
   one.
 - A benchmark's entry may name the `shape` of its machine, as a group's

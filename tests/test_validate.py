@@ -536,6 +536,16 @@ class Validate(unittest.TestCase):
         files[path] = log
         self.assert_problem(files, path, "is not a file the format names")
 
+    def test_job_file_named_for_its_hash(self) -> None:
+        job = "[merge]\nrw=write\n"
+        files = good()
+        files[f"{COMMIT}/job/{hashlib.sha256(job.encode()).hexdigest()}.job"] = job
+        self.assertEqual(problems(files), [])
+        path = f"{COMMIT}/job/{HEX}.job"
+        files[path] = job
+        problem = "is not named for the SHA-256 of what it holds"
+        self.assert_problem(files, path, problem)
+
     def test_objects_commit(self) -> None:
         files = good()
         at(files, OBJECTS)["commit"] = BASE

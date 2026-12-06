@@ -128,6 +128,9 @@ OBJECTS = "objects"
 # The directory under a commit that holds the kernel log of a run of its
 # series that regressed, named by its SHA-256.
 KMSG = "kmsg"
+# The directory under a commit that holds the job files its benchmarks ran,
+# each named by its SHA-256.
+JOBS = "job"
 # The file of a machine's facts that lists the tools it had as a run started,
 # one a line: name, build, url and the line printed of the version, with a
 # tab between them (README.md, "Tools").
@@ -1153,6 +1156,12 @@ def keep_config(directory: Path, settings: bytes) -> None:
     """
     name = f"{hashlib.sha256(settings).hexdigest()}.config"
     write(directory / CONFIGS / name, settings, "config")
+
+
+def keep_job(directory: Path, job: bytes) -> None:
+    """Keep a job file under its commit's directory, as a .config is kept."""
+    name = f"{hashlib.sha256(job).hexdigest()}.job"
+    write(directory / JOBS / name, job, "job")
 
 
 def file_run(args: argparse.Namespace) -> None:
