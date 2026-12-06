@@ -10,7 +10,8 @@ krecord run reads of its unit and its host given instead:
         --machine DIR --install DIR --config build/.config ...
 
 --machine names the facts of the machine under test: arch, cpuinfo and
-meminfo. --install names the directory the install of the command's tool
+meminfo, and lscpu, what lscpu printed there, where cpuinfo names no
+model. --install names the directory the install of the command's tool
 left: version, the `git describe` of its source, and url, where that
 source can be read. A tools file in --machine's directory, which lists
 the tools the machine had as the run started (README.md, "Tools"), names

@@ -905,11 +905,17 @@ def memory_of(meminfo: Path) -> int:
     return int(total or 0) * 1024
 
 
+def cpu_of(lscpu: str) -> str:
+    """Return the CPU as lscpu printed it: each Model name once, in its order."""
+    names = re.findall(r"^Model name:\s*(.+)$", lscpu, re.MULTILINE)
+    return ", ".join(dict.fromkeys(names))
+
+
 def machine() -> Json:
     """Return the machine this program runs on, as an invocation names one."""
     return {
         "arch": os.uname().machine,
-        "cpu": find(r"^Model name:\s*(.+)$", run("lscpu")),
+        "cpu": cpu_of(run("lscpu")),
         "cpus": len(os.sched_getaffinity(0)),
         "memory": memory_of(MEMINFO),
     }
@@ -920,9 +926,12 @@ def machine_of(facts: Path) -> Json:
     for fact in ("arch", "cpuinfo", "meminfo"):
         need((facts / fact).is_file(), f"{facts / fact} does not exist")
     cpuinfo = (facts / "cpuinfo").read_text("utf-8", errors="replace")
+    # An arm64 cpuinfo has no model name, only the numbers lscpu names it from.
+    lscpu = facts / "lscpu"
+    named = lscpu.read_text("utf-8", errors="replace") if lscpu.is_file() else ""
     found: Json = {
         "arch": (facts / "arch").read_text("utf-8").strip(),
-        "cpu": find(r"^model name\s*:\s*(.+)$", cpuinfo),
+        "cpu": find(r"^model name\s*:\s*(.+)$", cpuinfo) or cpu_of(named),
         "cpus": len(re.findall(r"^processor\s*:", cpuinfo, re.MULTILINE)),
         "memory": memory_of(facts / "meminfo"),
     }

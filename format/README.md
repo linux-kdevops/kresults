@@ -304,7 +304,8 @@ Each invocation carries every field:
   has none;
 - `machine`: what it ran on, never its name: `arch` as `uname --machine`
   gives it, `cpu` as lscpu's Model name, `cpus` as nproc counts them,
-  and `memory` in bytes. For a test, the machine under test.
+  and `memory` in bytes. For a test, the machine under test. A machine
+  with cores of several models names each once, with `, ` between them.
 
 A `machine` may also say whether it is `virtual`, a guest of a
 hypervisor: `true` or `false`, and absent where the producer does not

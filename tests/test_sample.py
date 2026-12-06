@@ -254,6 +254,22 @@ class SampleTest(unittest.TestCase):
         self.assertEqual([tool["name"] for tool in entry["tools"]], ["fio", "qemu"])
         self.assertTrue(entry["invocations"][0]["machine"]["virtual"])
 
+    def test_a_machine_whose_cpuinfo_names_no_model_is_named_by_lscpu(self) -> None:
+        # As arm64 prints them, with a model name for each kind of core.
+        cpuinfo = "".join(
+            f"processor\t: {cpu}\nCPU part\t: 0xd85\n\n" for cpu in range(2)
+        )
+        (self.facts / "cpuinfo").write_text(cpuinfo)
+        said = self.file()
+        self.assertIn("names no cpu of the machine under test", said)
+        models = ("Cortex-X925", "Cortex-X925", "Cortex-A725")
+        lscpu = "".join(f"Model name:    {model}\n" for model in models)
+        (self.facts / "lscpu").write_text(f"Architecture:  aarch64\n{lscpu}")
+        self.file()
+        (entry,) = self.read()["entries"]
+        machine = entry["invocations"][0]["machine"]
+        self.assertEqual(machine["cpu"], "Cortex-X925, Cortex-A725")
+
     def tools(self) -> list[Json]:
         (entry,) = self.read()["entries"]
         return entry["tools"]
