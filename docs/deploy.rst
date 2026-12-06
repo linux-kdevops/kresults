@@ -414,7 +414,8 @@ is, and one that lacks its ``series.json`` gets it.
 ``krecord sample`` files one run that a machine under test made earlier,
 as a benchmark run is. Run it at the top of the tree of the kernel that
 ran, with the build as ``krecord run`` takes it and what ``krecord run``
-reads of its unit given by options. One run of `fio`_ on a guest:
+reads of its unit given by options. It exits 1 for a run it could not
+file, and 0 for one filed already. One run of `fio`_ on a guest:
 
 .. code-block:: console
 

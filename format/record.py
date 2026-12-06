@@ -175,10 +175,14 @@ class NoRecordError(Exception):
     """Why a run leaves no record."""
 
 
-def need(holds: object, why: str) -> None:
+class FiledAlreadyError(NoRecordError):
+    """A run its record holds: a subcommand run again has nothing left to do."""
+
+
+def need(holds: object, why: str, error: type[NoRecordError] = NoRecordError) -> None:
     """Leave no record, and say why, unless a condition holds."""
     if not holds:
-        raise NoRecordError(why)
+        raise error(why)
 
 
 def unmoved(line: str) -> str:
@@ -1273,7 +1277,7 @@ def exit_of(work: Callable[[], None], kind: str = "record", *, fails: bool) -> i
         work()
     except NoRecordError as why:
         sys.stderr.write(f"no {kind}: {why}\n")
-        return int(fails)
+        return int(fails and not isinstance(why, FiledAlreadyError))
     except Exception as error:
         if fails:
             raise

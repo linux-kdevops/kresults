@@ -142,8 +142,12 @@ class SampleTest(unittest.TestCase):
             contextlib.chdir(self.tree),
             contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
-            self.assertEqual(sample.main(argv), 0)
-        return stderr.getvalue()
+            status = sample.main(argv)
+        said = stderr.getvalue()
+        # A run that could not be filed fails, and one filed already does not.
+        refused = said.startswith("no record:") and "already" not in said
+        self.assertEqual(status, int(refused), said)
+        return said
 
     def read(self) -> Json:
         self.assertEqual(list(validate.check(self.records)), [])

@@ -42,8 +42,10 @@ command's unit ran in, read once the unit ended: those RESOURCES of
 record.py names. The invocation keeps what they count as its resources,
 and a file that is not there leaves its figures out.
 
-Print each file written, or why the run leaves no record. Exit 0 either
-way, as krecord run does.
+Print each file written, or why the run leaves no record. Exit 1 for a
+run that could not be filed, unlike krecord run: this is its unit's own
+command, and a task that filed nothing has failed. A run filed already
+exits 0.
 """
 
 import argparse
@@ -57,6 +59,7 @@ from pathlib import Path
 from blktests import shape_of
 from record import (
     CAPTURED,
+    FiledAlreadyError,
     Json,
     NoRecordError,
     add_build,
@@ -219,7 +222,11 @@ def file_sample(args: argparse.Namespace) -> None:
     invocation |= {"metrics": metrics} if metrics else {}
     entry["invocations"] = [invocation | {"machine": machine}]
     filed = directory / args.output
-    need(not recorded(filed, subject, entry), f"{filed} holds the run already")
+    need(
+        not recorded(filed, subject, entry),
+        f"{filed} holds the run already",
+        FiledAlreadyError,
+    )
     keep_config(directory, settings)
     write(filed, merged(filed, subject, entry))
     write_base(directory, subject["commit"], name)
@@ -255,4 +262,4 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.install and not (args.machine / CAPTURED).is_file():
         parser.error(f"--install is required: --machine holds no {CAPTURED}")
-    return exit_of(lambda: file_sample(args), fails=False)
+    return exit_of(lambda: file_sample(args), fails=True)
