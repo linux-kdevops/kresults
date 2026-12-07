@@ -6499,6 +6499,11 @@ class Metrics(unittest.TestCase):
             head[1:3],
             ["fio aaaabbbbcccc monitor none", "fio eeeeffffgggg monitor 0.3"],
         )
+        # A tool is named once, and two builds of one name in an entry
+        # leave nothing to head a side by.
+        twice = beside([1], rebuilt, FIO, second=60)
+        self.assertEqual(render.reference_of([alone, twice]), [None, alone])
+        self.assertEqual(render.reference_html(twice, alone), "")
 
     def test_samples_of_the_reference_are_of_like_machines(self) -> None:
         other = MACHINE | {"cpus": 4}

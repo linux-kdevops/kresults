@@ -6257,12 +6257,14 @@ def reference_html(entry: Record, reference: Record | None) -> str:
     if reference is None:
         return ""
     rows = metric_rows(entry, samples(reference, entry.host))
-    if not rows:
-        return ""
     theirs, ours = (
         " ".join(f"{name} {value}" for name, value in side)
         for side in tools_unlike([reference, entry])
     )
+    # tools_unlike() names a tool once: two builds of one name in an entry
+    # can leave it no tool to head the sides by.
+    if not (rows and theirs):
+        return ""
     head = ["Metric", escape(theirs), escape(ours), "Change", ""]
     note = f"{escape(theirs)} and {escape(ours)}: {SPREAD}. {REFERENCE}"
     note += left_out(
