@@ -6231,16 +6231,19 @@ def reference_of(entries: Sequence[Record]) -> list[Record | None]:
     for entry in entries:
         if entry.measured:
             groups.setdefault((entry.ran, entry.config), []).append(entry)
-    found: list[Record | None] = []
-    for entry in entries:
-        group = groups.get((entry.ran, entry.config), ()) if entry.measured else ()
+    references: dict[Hashable, Record] = {}
+    for ran, group in groups.items():
         tools = [frozenset(one.named) for one in group]
-        least = [
+        least = (
             one
             for one, own in zip(group, tools, strict=True)
             if all(own <= other for other in tools)
-        ]
-        reference = (least or group or (None,))[0]
+        )
+        references[ran] = next(least, group[0])
+    found: list[Record | None] = []
+    for entry in entries:
+        key = (entry.ran, entry.config)
+        reference = references.get(key) if entry.measured else None
         # Entries of the same tools differ in what they printed, not in a tool.
         same = reference is None or set(reference.named) == set(entry.named)
         found.append(None if same else reference)
