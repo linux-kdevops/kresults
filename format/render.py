@@ -6424,9 +6424,8 @@ def entries_html(  # noqa: PLR0913
 
     shared is the line of tools its section gives once, which an entry of
     other tools does not go by, and differ the section's line of the tools
-    that differ from the base. Each of several has an id of its own, the
-    record's and its shape's short hash, and the record's id stands before
-    the first.
+    that differ from the base. Each of several has entry_anchor()'s id, and
+    the record's id stands before the first.
     """
     several = measured_entries(page.tree, key)
     if not several:
@@ -6459,9 +6458,16 @@ def entries_html(  # noqa: PLR0913
 
 
 def entry_anchor(anchor: str, several: Sequence[Record], entry: Record) -> str:
-    """The id of one of a record's several entries: by its shape, else its place."""
-    named = short(entry.shape) or str(several.index(entry) + 1)
-    return f"{anchor}-{named}"
+    """The id of one of a record's several entries: by its shape, else its place.
+
+    Entries of other tools share a shape: each after the first of a shape
+    adds its place among them, and the first keeps the id a link has.
+    """
+    place = several.index(entry)
+    if not entry.shape:
+        return f"{anchor}-{place + 1}"
+    before = sum(one.shape == entry.shape for one in several[:place])
+    return f"{anchor}-{short(entry.shape)}" + (f"-{before + 1}" if before else "")
 
 
 def own_comparison(page: Page, key: str, entry: Record) -> Comparison | None:

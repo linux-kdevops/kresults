@@ -6513,6 +6513,23 @@ class Metrics(unittest.TestCase):
             )
         )
 
+    def test_entries_of_one_shape_have_ids_of_their_own(self) -> None:
+        one, other = ({"shape": "sha256:" + digit * 64} for digit in "34")
+        alone = beside([1], FIO, extra=one)
+        watched = beside([1], FIO, MONITOR, second=10, extra=one)
+        apart = beside([1], FIO, second=20, extra=other)
+        several = [alone, watched, apart]
+        # The first of a shape keeps the id a base's page is linked by.
+        self.assertEqual(
+            [render.entry_anchor("r", several, entry) for entry in several],
+            ["r-333333333333", "r-333333333333-2", "r-444444444444"],
+        )
+        key = "fio/d/a"
+        mine = dataclasses.replace(tree({key: apart}), runs={key: several})
+        page = render.tree_page(render.Page(mine, None, None, {}), "")
+        ids = re.findall(r' id="([^"]*)"', page)
+        self.assertEqual(len(ids), len(set(ids)))
+
     def test_the_time_of_a_benchmarks_runs(self) -> None:
         def head(entry: render.Record) -> str:
             return re.sub(r"<[^>]+>", " ", render.entry_head("fio/d/a", entry, None))

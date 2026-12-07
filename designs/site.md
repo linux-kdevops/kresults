@@ -404,8 +404,11 @@ About is Octicons', under MIT.
   differently` and has no base samples, as a test does: a number
   measured is not dropped because a later run used a newer fio. The
   record is still one in the page's counts, and its id stands before
-  the first entry; each entry's id adds the short hash of its shape. A
-  head names that hash, the first 12 digits, and the device's `queue`
+  the first entry; each entry's id adds the short hash of its shape, and
+  after the first entry of a shape its place among them, as `-2`: entries
+  of other tools share a shape, and two elements of one id left a link
+  to the second at the first. A head names that hash, the first 12
+  digits, and the device's `queue`
   attributes the entries differ in with this entry's value, as
   `atomic_write_boundary_bytes 32768`: of the attributes that split the
   entries the same way, the first by name alone, since one setting of a
