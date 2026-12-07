@@ -948,6 +948,29 @@ def processors_of(lscpu: str, governors: str) -> Json:
     return found
 
 
+def gpu_of(query: str) -> Json:
+    """Return a machine's GPUs from what nvidia-smi --query --xml-format prints.
+
+    The models each once, how many GPUs, the driver and the CUDA release
+    the driver takes; nothing where the output names no GPU.
+    """
+
+    def said(tag: str) -> list[str]:
+        return [one.strip() for one in re.findall(rf"<{tag}>([^<]+)</{tag}>", query)]
+
+    models, drivers = said("product_name"), said("driver_version")
+    if not models or not drivers:
+        return {}
+    found: Json = {
+        "model": ", ".join(dict.fromkeys(models)),
+        "count": len(models),
+        "driver": drivers[0],
+    }
+    if cuda := said("cuda_version"):
+        found["cuda"] = cuda[0]
+    return {"gpu": found}
+
+
 def machine() -> Json:
     """Return the machine this program runs on, as an invocation names one."""
     lscpu = run("lscpu")
@@ -978,7 +1001,9 @@ def machine_of(facts: Path) -> Json:
         need(value, f"{facts} names no {fact} of the machine under test")
     governor = facts / "governor"
     governors = governor.read_text("utf-8") if governor.is_file() else ""
-    return found | processors_of(named, governors)
+    gpus = facts / "nvidia-smi"
+    query = gpus.read_text("utf-8", errors="replace") if gpus.is_file() else ""
+    return found | processors_of(named, governors) | gpu_of(query)
 
 
 def qemu_of(file: Path) -> Json:

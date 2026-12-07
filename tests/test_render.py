@@ -718,7 +718,19 @@ class Badges(unittest.TestCase):
             " governor performance, exit 0</p>",
             said,
         )
+        gpu = {"model": "NVIDIA GB10", "count": 1, "driver": "580.126.09"}
+        said = render.invocation_html(
+            render.parse_record(
+                record(machine=MACHINE | {"gpu": gpu | {"cuda": "13.0"}})
+            )
+        )
+        self.assertIn(", 1 GPU NVIDIA GB10, driver 580.126.09, CUDA 13.0, exit 0", said)
+        said = render.invocation_html(
+            render.parse_record(record(machine=MACHINE | {"gpu": gpu}))
+        )
+        self.assertIn(", 1 GPU NVIDIA GB10, driver 580.126.09, exit 0", said)
         for wrong, why in (
+            ({"gpu": {"model": "a", "count": 1}}, "no driver"),
             ({"smt": 1}, "smt is not a boolean"),
             ({"caches": {"L2": {"size": 1}}}, "no instances"),
         ):
@@ -6043,6 +6055,7 @@ class Metrics(unittest.TestCase):
             guest | {"numa_nodes": 2},
             guest | {"smt": True},
             guest | {"governor": "schedutil"},
+            guest | {"gpu": {"model": "NVIDIA GB10", "count": 1, "driver": "580.1"}},
         ):
             with self.subTest(unlike=unlike):
                 base = on({"iops": 100}, machine=unlike)

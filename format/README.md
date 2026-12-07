@@ -318,6 +318,17 @@ it:
 - `governor`: the cpufreq governor of the CPUs as the run started, each
   one once with `, ` between them. A guest has none.
 
+A `machine` whose producer kept what `nvidia-smi --query --xml-format`
+printed, as the file `nvidia-smi` beside its other facts, names its
+GPUs in `gpu`:
+
+- `model`: the product name of the GPUs, each one once with `, `
+  between them;
+- `count`: how many GPUs it has;
+- `driver`: the version of their driver;
+- `cuda`: the newest CUDA release that driver takes, where nvidia-smi
+  says it.
+
 A `machine` may also say whether it is `virtual`, a guest of a
 hypervisor: `true` or `false`, and absent where the producer does not
 say. `krecord sample` writes `true` for a run given the QEMU the machine

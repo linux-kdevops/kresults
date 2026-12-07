@@ -699,6 +699,8 @@ class Host:
     numa_nodes: int | None = None
     smt: bool | None = None
     governor: str | None = None
+    # Its GPUs' model, how many, their driver and the CUDA release it takes.
+    gpu: tuple[str, int, str, str | None] | None = None
 
     @property
     def label(self) -> str:
@@ -713,11 +715,11 @@ class Host:
         """
         device = self.device.hardware if self.device else None
         processors = self.caches, self.numa_nodes, self.smt, self.governor
-        return self.machine, self.label, self.virtual, device, processors
+        return self.machine, self.label, self.virtual, device, processors, self.gpu
 
     @property
     def processors(self) -> str:
-        """Its caches, NUMA nodes, SMT and governor, as what ends a line, or nothing."""
+        """Its caches, NUMA nodes, SMT, governor and GPUs, as what ends a line."""
         said = [
             f"{level} {bytes_text(size)} in {count}"
             for level, size, count in self.caches
@@ -728,6 +730,10 @@ class Host:
             said.append("SMT" if self.smt else "no SMT")
         if self.governor is not None:
             said.append(f"governor {self.governor}")
+        if self.gpu is not None:
+            model, count, driver, cuda = self.gpu
+            said.append(f"{plural(count, 'GPU')} {model}, driver {driver}")
+            said += [f"CUDA {cuda}"] if cuda else []
         return "".join(f", {one}" for one in said)
 
 
@@ -1403,6 +1409,19 @@ def parse_caches(machine: Mapping[str, object]) -> tuple[tuple[str, int, int], .
     return tuple(found)
 
 
+def parse_gpu(machine: Mapping[str, object]) -> tuple[str, int, str, str | None] | None:
+    """A machine's GPUs: model, count, driver and CUDA release, or None."""
+    if "gpu" not in machine:
+        return None
+    gpu = json_object(machine["gpu"], "gpu is no JSON object")
+    return (
+        want(gpu, "model", str, "a string"),
+        want(gpu, "count", int, "an integer"),
+        want(gpu, "driver", str, "a string"),
+        optional(gpu, "cuda", str, "a string"),
+    )
+
+
 def virtual_of(machine: Mapping[str, object], name: str = "virtual") -> bool | None:
     """Whether a machine is a guest, or has SMT; None where no producer says."""
     if name not in machine:
@@ -1436,6 +1455,7 @@ def parse_invocation(data: object) -> Invocation:
             numa_nodes=optional(machine, "numa_nodes", int, "an integer"),
             smt=virtual_of(machine, "smt"),
             governor=optional(machine, "governor", str, "a string"),
+            gpu=parse_gpu(machine),
         ),
         resources=parse_resources(fields, "resources"),
         server=parse_resources(fields, "server"),

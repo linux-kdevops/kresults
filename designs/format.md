@@ -289,6 +289,12 @@ of its file, and a reader refuses a file of any other number.
   sums and not each CPU's: a record says what tells two machines apart,
   not their topology. The governor is read as the run starts, by the
   producer on the machine under test, since nothing later tells it.
+- A `machine` names its GPUs, their driver and the CUDA release the
+  driver takes, and they take part in whether two runs were on like
+  machines: a server that computes on a GPU measures the driver as much
+  as the kernel. Only `krecord sample` writes them, from a query the
+  producer kept on the machine under test. krecord runs no `nvidia-smi`
+  itself: the one on its PATH need not be the driver's.
 - A benchmark's record is named for the model of its device, as a slug.
   A kernel's name, `nvme0n1`, moves between boots, and a link of
   `/dev/disk/by-id` holds the serial number and made a path of several

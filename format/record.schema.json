@@ -415,6 +415,38 @@
               "type": "string",
               "minLength": 1
             },
+            "gpu": {
+              "description": "The machine's GPUs, as nvidia-smi --query names them; absent where the producer kept no such query",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "model",
+                "count",
+                "driver"
+              ],
+              "properties": {
+                "model": {
+                  "description": "nvidia-smi's product name of the GPUs, each one once, with a comma and a space between them",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "count": {
+                  "description": "How many GPUs the machine has",
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "driver": {
+                  "description": "The version of the GPUs' driver",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "cuda": {
+                  "description": "The newest CUDA release the driver takes, nvidia-smi's CUDA Version",
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
             "virtual": {
               "description": "Whether the machine is a guest of a hypervisor; absent where the producer does not say",
               "type": "boolean"

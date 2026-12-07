@@ -275,6 +275,31 @@ class SampleTest(unittest.TestCase):
         machine = entry["invocations"][0]["machine"]
         self.assertEqual(machine["cpu"], "Cortex-X925, Cortex-A725")
 
+    def test_what_nvidia_smi_says_of_the_gpus(self) -> None:
+        (self.facts / "nvidia-smi").write_text(
+            "<nvidia_smi_log>\n\t<driver_version>580.126.09</driver_version>\n"
+            "\t<cuda_version>13.0</cuda_version>\n\t<attached_gpus>2</attached_gpus>\n"
+            '\t<gpu id="0">\n\t\t<product_name>NVIDIA GB10</product_name>\n\t</gpu>\n'
+            '\t<gpu id="1">\n\t\t<product_name>NVIDIA GB10</product_name>\n\t</gpu>\n'
+            "</nvidia_smi_log>\n"
+        )
+        self.file()
+        (entry,) = self.read()["entries"]
+        (run,) = entry["invocations"]
+        self.assertEqual(
+            run["machine"]["gpu"],
+            {
+                "model": "NVIDIA GB10",
+                "count": 2,
+                "driver": "580.126.09",
+                "cuda": "13.0",
+            },
+        )
+        (self.facts / "nvidia-smi").write_text("NVIDIA-SMI has failed\n")
+        self.file(started="2026-11-18T12:05:00Z")
+        (entry,) = self.read()["entries"]
+        self.assertNotIn("gpu", entry["invocations"][1]["machine"])
+
     def test_what_lscpu_and_cpufreq_say_of_the_cpus(self) -> None:
         self.file()
         (self.facts / "lscpu").write_text(
