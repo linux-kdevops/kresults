@@ -410,7 +410,11 @@ About is Octicons', under MIT.
   `atomic_write_boundary_bytes 32768`: of the attributes that split the
   entries the same way, the first by name alone, since one setting of a
   drive moved nine attributes together and nine in a head hide the
-  verdict. A line under the device gives them all. The output, its diff
+  verdict. A line under the device gives them all. A head also names
+  each tool the entries did not all run the same, by its version where
+  they differ in it and by the start of its build otherwise, as
+  `vllm rp5sang73s36`: two entries of one name with nothing between
+  them read as one run listed twice. The output, its diff
   and the kernel log stay with the latest entry: the text files beside
   the page are that entry's.
 - The head of an entry whose runs measured numbers gives how many ran

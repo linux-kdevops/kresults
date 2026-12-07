@@ -4130,7 +4130,7 @@ def controls_html(view: View | None, site: Site) -> str:
     )
     views = "".join(
         f'<a class="button{" active" if other is view else ""}"'
-        f'{' aria-current="page"' if other is view else ""}'
+        f"{' aria-current="page"' if other is view else ''}"
         f' href="{escape(url("", site.page(other.page)))}">{other.label}</a>'
         for other in View
     )
@@ -4429,7 +4429,7 @@ def stat_card(title: str, value: int) -> str:
 def stats_cells(tag: str, cells: Sequence[str], text: int) -> str:
     """A row of cells, the first text of them words and the rest numbers."""
     return "".join(
-        f'<{tag}{' class="num"' if n >= text else ""}>{cell}</{tag}>'
+        f"<{tag}{' class="num"' if n >= text else ''}>{cell}</{tag}>"
         for n, cell in enumerate(cells)
     )
 
@@ -6260,14 +6260,36 @@ def told_apart(entries: Sequence[Record]) -> list[tuple[Unlike, Unlike]]:
     ]
 
 
-def apart_html(entry: Record, named: Unlike) -> str:
+def tools_unlike(entries: Sequence[Record]) -> Sequence[Unlike]:
+    """Per entry: each tool that not every entry ran the same, as its head names it.
+
+    By the version the tool prints where the entries differ in it, and
+    otherwise by its build: the first 12 characters of the last part of
+    its path, which of a Nix store path is the start of its hash.
+    """
+    held = [{tool.name: tool for tool in entry.tools} for entry in entries]
+    found: list[list[tuple[str, str]]] = [[] for _ in entries]
+    for name in sorted({name for tools in held for name in tools}):
+        tools = [tools.get(name) for tools in held]
+        if len(set(tools)) == 1:
+            continue
+        versions = len({tool.version if tool else "" for tool in tools}) > 1
+        for said, tool in zip(found, tools, strict=True):
+            build = tool.build.rpartition("/")[2][:12] if tool else ""
+            said.append(
+                (name, (tool.version if versions else build) if tool else "none")
+            )
+    return found
+
+
+def apart_html(entry: Record, named: Unlike, tools: Unlike = ()) -> str:
     """What tells an entry from the others of its record, for its head.
 
     "shape" and the short hash of its shape, then the attributes
-    told_apart() names.
+    told_apart() names and the tools tools_unlike() does.
     """
     said = [f"shape {short(entry.shape)}"] if entry.shape else []
-    said += [f"{name} {value}" for name, value in named]
+    said += [f"{name} {value}" for name, value in (*named, *tools)]
     return f'<span class="muted">{" ".join(map(mono, said))}</span>' if said else ""
 
 
@@ -6310,7 +6332,8 @@ def entries_html(  # noqa: PLR0913
             differ=differ,
         )
     found = f'<span id="{escape(anchor)}"></span>'
-    for entry, told in zip(several, told_apart(several), strict=True):
+    ran = tools_unlike(several)
+    for entry, told, tools in zip(several, told_apart(several), ran, strict=True):
         found += entry_html(
             page,
             key,
@@ -6320,6 +6343,7 @@ def entries_html(  # noqa: PLR0913
             differ=differ,
             one=entry,
             apart=told,
+            ran=tools,
         )
     return found
 
@@ -6398,6 +6422,7 @@ def entry_html(  # noqa: PLR0913
     differ: str = "",
     one: Record | None = None,
     apart: tuple[Unlike, Unlike] = ((), ()),
+    ran: Unlike = (),
 ) -> str:
     """An entry of a build's page; tools is whether it names its own.
 
@@ -6433,7 +6458,7 @@ def entry_html(  # noqa: PLR0913
     else:
         body = '<p class="note muted">Only the base has this record.</p>'
     opened = " open" if prominent(page, key) and entry is latest else ""
-    told = apart_html(one, apart[1]) if one else ""
+    told = apart_html(one, apart[1], ran) if one else ""
     return (
         f'<details id="{escape(anchor)}"{opened}>'
         f"<summary>{entry_head(key, entry, comparison, told)}</summary>"

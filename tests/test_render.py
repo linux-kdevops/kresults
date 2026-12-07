@@ -4392,9 +4392,9 @@ class Projects(unittest.TestCase):
                         f'<option value="./{name}"{" selected" * (not prefix)}>'
                         "Linux kernel</option>"
                         f'<option value="./other-{name}"'
-                        f'{" selected" * (project == "other")}>other</option>'
+                        f"{' selected' * (project == 'other')}>other</option>"
                         f'<option value="./qemu-{name}"'
-                        f'{" selected" * (project == "qemu")}>QEMU</option>'
+                        f"{' selected' * (project == 'qemu')}>QEMU</option>"
                         '</select><select id="list"',
                         page,
                     )
@@ -4597,8 +4597,9 @@ class Site(unittest.TestCase):
 
     def test_cut_beside_its_base(self) -> None:
         output = "".join(f"line {n}\n" for n in range(render.CUT + 1))
-        base, tip = released(self.records, "p", "v1"), dated(
-            self.records, "p", "v1-1-gx"
+        base, tip = (
+            released(self.records, "p", "v1"),
+            dated(self.records, "p", "v1-1-gx"),
         )
         for directory in (base, tip):
             put_built(directory, "big.json", record("fail", output))
@@ -6271,6 +6272,31 @@ class Metrics(unittest.TestCase):
             ],
         )
         self.assertEqual(render.told_apart([sampled({"iops": 1})] * 2), [([], [])] * 2)
+
+    def test_tools_tell_the_entries_of_a_record_apart(self) -> None:
+        def ran(*tools: Mapping[str, str]) -> render.Record:
+            found = entry(command="fio a.fio", tools=list(tools))
+            return render.parse_entry(found)
+
+        store = "/nix/store/"
+        fio = {
+            "name": "fio",
+            "version": "3.41",
+            "build": store + "aaaabbbbccccdddd-fio",
+        }
+        other = fio | {"build": store + "eeeeffffgggghhhh-fio"}
+        newer = fio | {"version": "3.42", "build": store + "iiiijjjjkkkkllll-fio"}
+        self.assertEqual(
+            render.tools_unlike([ran(CLANG, fio), ran(CLANG, other)]),
+            [[("fio", "aaaabbbbcccc")], [("fio", "eeeeffffgggg")]],
+        )
+        self.assertEqual(
+            render.tools_unlike([ran(CLANG, fio), ran(CLANG, newer), ran(CLANG)]),
+            [[("fio", "3.41")], [("fio", "3.42")], [("fio", "none")]],
+        )
+        self.assertEqual(render.tools_unlike([ran(fio), ran(fio)]), [[], []])
+        head = render.apart_html(ran(fio), (), [("fio", "aaaabbbbcccc")])
+        self.assertIn("fio aaaabbbbcccc", head)
 
     def test_the_time_of_a_benchmarks_runs(self) -> None:
         def head(entry: render.Record) -> str:
