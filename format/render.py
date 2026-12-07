@@ -6247,12 +6247,14 @@ def reference_of(entries: Sequence[Record]) -> list[Record | None]:
     return found
 
 
-def reference_html(entry: Record, reference: Record | None) -> str:
+def reference_html(entry: Record, reference: Record | None, anchor: str) -> str:
     """An entry's samples set against those of reference_of()'s entry, or "".
 
     The table of metrics_html(), of two entries of one commit: each side is
     named by the tools the two differ in, as a head names them, and the
-    samples of both are of machines like the entry's latest run.
+    samples of both are of machines like the entry's latest run. Those
+    tools can name a third entry as well, and anchor is the id of the
+    reference, which the line over the table links.
     """
     if reference is None:
         return ""
@@ -6272,8 +6274,9 @@ def reference_html(entry: Record, reference: Record | None) -> str:
         len(reference.measured) - len(like(reference, entry.host)),
         "on the reference",
     )
+    link = f'<a href="#{escape(anchor)}">{mono(theirs)}</a>'
     return (
-        f'<p class="note text-muted-sm">Set against the entry {mono(theirs)} on this'
+        f'<p class="note text-muted-sm">Set against the entry {link} on this'
         " page, the reference: it ran the same job with other tools.</p>"
         f'{stats_table(head, rows)}<p class="note text-muted-sm">{note}</p>'
     )
@@ -6444,6 +6447,7 @@ def entries_html(  # noqa: PLR0913
     for entry, told, tools, reference in zip(
         several, told_apart(several), ran, reference_of(several), strict=True
     ):
+        where = entry_anchor(anchor, several, reference) if reference else ""
         found += entry_html(
             page,
             key,
@@ -6454,7 +6458,7 @@ def entries_html(  # noqa: PLR0913
             one=entry,
             apart=told,
             ran=tools,
-            reference=reference,
+            reference=reference_html(entry, reference, where),
         )
     return found
 
@@ -6541,7 +6545,7 @@ def entry_html(  # noqa: PLR0913
     one: Record | None = None,
     apart: tuple[Unlike, Unlike] = ((), ()),
     ran: Unlike = (),
-    reference: Record | None = None,
+    reference: str = "",
 ) -> str:
     """An entry of a build's page; tools is whether it names its own.
 
@@ -6549,9 +6553,9 @@ def entry_html(  # noqa: PLR0913
     from the base, which an entry with that line does not repeat.
 
     The record's latest entry, or one of its several, with what tells it
-    apart and reference_of()'s entry for it. The output, its diff and the
-    kernel log are the latest entry's alone, as the files beside the page
-    are.
+    apart and reference_html()'s table for it. The output, its diff and
+    the kernel log are the latest entry's alone, as the files beside the
+    page are.
     """
     root = "../" * len(page.tree.parts)
     latest = page.tree.records.get(key)
@@ -6566,7 +6570,7 @@ def entry_html(  # noqa: PLR0913
         body += differing if differing != differ else ""
         body += apart_note(apart[0]) + queue_html(comparison)
         body += metrics_html(entry, comparison, series=page.series is not None)
-        body += reference_html(entry, reference)
+        body += reference
         base = base_href(page, key, root, base_ids, one)
         if entry is latest:
             body += outputs_of(page, key, comparison, anchor, base)

@@ -434,10 +434,13 @@ About is Octicons', under MIT.
   page, the one that started first: a later run then never changes what
   the others are set against. Entries of the same tools differ in what
   they printed and are set against none of their own; the first of them
-  is the reference where their tools make it one. A line over the table
-  names the reference by the tools the two differ in, as a head names
-  them, and each column of samples is headed by its side's tools, as
-  `monitor none` and `monitor 0.3`. Neither is headed Base or Series: on
+  is the reference where their tools make it one. Each column of samples
+  is headed by its side's tools that the two differ in, as a head names
+  them: `monitor none` and `monitor 0.3`. A line over the table names
+  the reference the same way and links its entry, since of three entries
+  those tools can name two: a head has every tool the three differ in,
+  and `monitor none` is in the head of each entry without the monitor.
+  Neither column is headed Base or Series: on
   a series' page both sides are the series' runs, and the table against
   the base comes first and is as it was. The reference has no second
   table, and run time is no row of it, since that row is of a series

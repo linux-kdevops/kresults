@@ -6365,7 +6365,7 @@ class Metrics(unittest.TestCase):
         self.assertEqual(render.reference_of([alone, watched]), [None, alone])
         worse = '<span class="badge fail">worse</span>'
         self.assertEqual(
-            rows_of(render.reference_html(watched, alone)),
+            rows_of(render.reference_html(watched, alone, "r")),
             [
                 ["Metric", "monitor none", "monitor 0.3", "Change", ""],
                 [
@@ -6402,7 +6402,9 @@ class Metrics(unittest.TestCase):
         page = render.tree_page(render.Page(mine, SERIES, base, found), "")
         second = page.split("<details id=")[2]
         against = render.metrics_html(watched, found[key], series=True)
-        self.assertIn(against + render.reference_html(watched, alone), second)
+        self.assertIn(
+            against + render.reference_html(watched, alone, "r-fio-d-a-1"), second
+        )
         self.assertIn('<th class="num">Base</th><th class="num">Series</th>', against)
 
     def test_entries_that_ran_something_else_are_not_set_against(self) -> None:
@@ -6434,7 +6436,7 @@ class Metrics(unittest.TestCase):
         self.assertEqual(render.reference_of([bare, watched]), [None, None])
         # One entry has no other, and its page is as it was.
         self.assertEqual(render.reference_of([alone]), [None])
-        self.assertEqual(render.reference_html(alone, None), "")
+        self.assertEqual(render.reference_html(alone, None, ""), "")
 
     def test_entries_of_two_builds_are_not_set_against(self) -> None:
         def put_runs(build: str) -> str:
@@ -6462,11 +6464,11 @@ class Metrics(unittest.TestCase):
         alone = beside(range(106, 111), FIO)
         watched = beside(range(101, 105), FIO, MONITOR, second=10)
         row = ["iops (1/s)", "108 (106..110, 5)", "102.5 (101..104, 4)", "-5.1%", few]
-        self.assertEqual(rows_of(render.reference_html(watched, alone))[1], row)
+        self.assertEqual(rows_of(render.reference_html(watched, alone, "r"))[1], row)
         alone = beside(range(106, 110), FIO)
         watched = beside(range(101, 106), FIO, MONITOR, second=10)
         row = ["iops (1/s)", "107.5 (106..109, 4)", "103 (101..105, 5)", "-4.2%", few]
-        self.assertEqual(rows_of(render.reference_html(watched, alone))[1], row)
+        self.assertEqual(rows_of(render.reference_html(watched, alone, "r"))[1], row)
 
     def test_the_reference_entry(self) -> None:
         other = {"name": "bpftrace", "version": "0.24", "build": "/nix/store/q-b"}
@@ -6494,7 +6496,7 @@ class Metrics(unittest.TestCase):
             render.reference_of([alone, printed, watched]), [None, None, alone]
         )
         # Each side is named by the tools the two differ in.
-        head = rows_of(render.reference_html(both, alone))[0]
+        head = rows_of(render.reference_html(both, alone, "r"))[0]
         self.assertEqual(
             head[1:3],
             ["fio aaaabbbbcccc monitor none", "fio eeeeffffgggg monitor 0.3"],
@@ -6503,13 +6505,13 @@ class Metrics(unittest.TestCase):
         # leave nothing to head a side by.
         twice = beside([1], rebuilt, FIO, second=60)
         self.assertEqual(render.reference_of([alone, twice]), [None, alone])
-        self.assertEqual(render.reference_html(twice, alone), "")
+        self.assertEqual(render.reference_html(twice, alone, "r"), "")
 
     def test_samples_of_the_reference_are_of_like_machines(self) -> None:
         other = MACHINE | {"cpus": 4}
         alone = beside([9, 5, 7], FIO, machines=(other, MACHINE, MACHINE))
         watched = beside([1, 2, 3], FIO, MONITOR, machines=(other, other, MACHINE))
-        table = render.reference_html(watched, alone)
+        table = render.reference_html(watched, alone, "r")
         self.assertEqual(rows_of(table)[1][1:3], ["6 (5..7, 2)", "3 (3..3, 1)"])
         self.assertTrue(
             table.endswith(
@@ -6517,6 +6519,35 @@ class Metrics(unittest.TestCase):
                 " 2 here and 1 on the reference.</p>"
             )
         )
+
+    def test_the_reference_is_linked(self) -> None:
+        other = {"name": "bpftrace", "version": "0.24", "build": "/nix/store/q-b"}
+        alone = beside([1], FIO)
+        watched = beside([1], FIO, MONITOR, second=10)
+        traced = beside([1], FIO, other, second=20)
+        key = "fio/d/a"
+        mine = dataclasses.replace(
+            tree({key: traced}), runs={key: (alone, watched, traced)}
+        )
+        page = render.tree_page(render.Page(mine, None, None, {}), "")
+        blocks = page.split("<details id=")[1:]
+        self.assertTrue(blocks[0].startswith('"r-fio-d-a-1">'))
+        # The tools two entries differ in name a third as well: a head has
+        # every tool the entries differ in, and "monitor none" is in two.
+        heads = [
+            re.sub(r"<[^>]+>", "", block.partition("</summary>")[0]) for block in blocks
+        ]
+        self.assertEqual(
+            ["monitor none" in head for head in heads], [True, False, True]
+        )
+        for block, named in zip(
+            blocks[1:], ("monitor none", "bpftrace none"), strict=True
+        ):
+            self.assertIn(
+                'Set against the entry <a href="#r-fio-d-a-1"><span class="mono">'
+                f"{named}</span></a> on this page, the reference",
+                block,
+            )
 
     def test_entries_of_one_shape_have_ids_of_their_own(self) -> None:
         one, other = ({"shape": "sha256:" + digit * 64} for digit in "34")
