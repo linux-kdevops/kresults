@@ -275,6 +275,30 @@ class SampleTest(unittest.TestCase):
         machine = entry["invocations"][0]["machine"]
         self.assertEqual(machine["cpu"], "Cortex-X925, Cortex-A725")
 
+    def test_what_lscpu_and_cpufreq_say_of_the_cpus(self) -> None:
+        self.file()
+        (self.facts / "lscpu").write_text(
+            "Thread(s) per core:   1\nThread(s) per core:   2\n"
+            "L1d cache:            256 KiB (8 instances)\n"
+            "L3 cache:             1.5 MiB (1 instance)\n"
+            "NUMA node(s):         2\nNUMA node0 CPU(s):    0-7\n"
+        )
+        (self.facts / "governor").write_text("schedutil\nperformance\n")
+        self.file(started="2026-11-18T12:05:00Z")
+        (entry,) = self.read()["entries"]
+        bare, said = (run["machine"] for run in entry["invocations"])
+        self.assertEqual(bare.keys(), {"arch", "cpu", "cpus", "memory", "virtual"})
+        self.assertEqual(
+            said["caches"],
+            {
+                "L1d": {"size": 2**18, "instances": 8},
+                "L3": {"size": 3 * 2**19, "instances": 1},
+            },
+        )
+        self.assertEqual(said["numa_nodes"], 2)
+        self.assertTrue(said["smt"])
+        self.assertEqual(said["governor"], "performance, schedutil")
+
     def tools(self) -> list[Json]:
         (entry,) = self.read()["entries"]
         return entry["tools"]

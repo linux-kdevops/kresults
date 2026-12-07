@@ -701,6 +701,29 @@ class Badges(unittest.TestCase):
 
     def test_exit_status_in_the_entry(self) -> None:
         self.assertIn(", exit 1</p>", render.invocation_html(parsed("fail")))
+        cpus = {
+            "caches": {
+                "L1d": {"size": 2**18, "instances": 8},
+                "L3": {"size": 2**24, "instances": 1},
+            },
+            "numa_nodes": 1,
+            "smt": False,
+            "governor": "performance",
+        }
+        said = render.invocation_html(
+            render.parse_record(record(machine=MACHINE | cpus))
+        )
+        self.assertIn(
+            ", L1d 256.0 KiB in 8, L3 16.0 MiB in 1, 1 NUMA node, no SMT,"
+            " governor performance, exit 0</p>",
+            said,
+        )
+        for wrong, why in (
+            ({"smt": 1}, "smt is not a boolean"),
+            ({"caches": {"L2": {"size": 1}}}, "no instances"),
+        ):
+            with self.assertRaisesRegex(render.RecordError, why):
+                render.parse_record(record(machine=MACHINE | wrong))
         bare = render.Record(render.Status.FAILED, exit=2, output="", command="make")
         self.assertEqual(
             render.invocation_html(bare), '<p class="note text-muted-sm">Exit 2</p>'
@@ -6015,6 +6038,10 @@ class Metrics(unittest.TestCase):
             guest | {"device": DEVICE | {"transport": "tcp"}},
             guest | {"device": DEVICE | {"size": 2**31}},
             guest | {"device": DEVICE | {"nvme": {"nsfeat": 0}}},
+            guest | {"caches": {"L3": {"size": 2**24, "instances": 1}}},
+            guest | {"numa_nodes": 2},
+            guest | {"smt": True},
+            guest | {"governor": "schedutil"},
         ):
             with self.subTest(unlike=unlike):
                 base = on({"iops": 100}, machine=unlike)

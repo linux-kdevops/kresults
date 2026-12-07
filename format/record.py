@@ -47,6 +47,9 @@ OS_RELEASE = Path("/etc/os-release")
 MEMINFO = Path("/proc/meminfo")
 SELF_CGROUP = Path("/proc/self/cgroup")
 CGROUPS = Path("/sys/fs/cgroup")
+CPUS = Path("/sys/devices/system/cpu")
+# The units lscpu gives a cache's size in.
+BINARY = {"KiB": 2**10, "MiB": 2**20, "GiB": 2**30}
 # An invocation's resources: each value by the file of the cgroup that holds
 # it and the pattern of its number there, summed over the lines that match.
 ONLY = r"^(\d+)$"
@@ -920,14 +923,41 @@ def cpu_of(lscpu: str) -> str:
     return ", ".join(dict.fromkeys(names))
 
 
+def processors_of(lscpu: str, governors: str) -> Json:
+    """Return what else lscpu and cpufreq say of a machine's CPUs, each where said.
+
+    The caches are lscpu's sums over the machine, and governors is each
+    CPU's scaling_governor, a line each.
+    """
+    caches = {
+        level: {"size": int(float(size) * BINARY[unit]), "instances": int(count)}
+        for level, size, unit, count in re.findall(
+            r"^(L\d[di]?) cache:\s*([\d.]+) (KiB|MiB|GiB) \((\d+) instances?\)$",
+            lscpu,
+            re.MULTILINE,
+        )
+    }
+    threads = re.findall(r"^Thread\(s\) per core:\s*(\d+)$", lscpu, re.MULTILINE)
+    found: Json = {"caches": caches} if caches else {}
+    if nodes := find(r"^NUMA node\(s\):\s*(\d+)$", lscpu):
+        found["numa_nodes"] = int(nodes)
+    if threads:
+        found["smt"] = max(map(int, threads)) > 1
+    if names := sorted(set(governors.split())):
+        found["governor"] = ", ".join(names)
+    return found
+
+
 def machine() -> Json:
     """Return the machine this program runs on, as an invocation names one."""
+    lscpu = run("lscpu")
+    governors = CPUS.glob("cpu[0-9]*/cpufreq/scaling_governor")
     return {
         "arch": os.uname().machine,
-        "cpu": cpu_of(run("lscpu")),
+        "cpu": cpu_of(lscpu),
         "cpus": len(os.sched_getaffinity(0)),
         "memory": memory_of(MEMINFO),
-    }
+    } | processors_of(lscpu, "".join(file.read_text("utf-8") for file in governors))
 
 
 def machine_of(facts: Path) -> Json:
@@ -946,7 +976,9 @@ def machine_of(facts: Path) -> Json:
     }
     for fact, value in found.items():
         need(value, f"{facts} names no {fact} of the machine under test")
-    return found
+    governor = facts / "governor"
+    governors = governor.read_text("utf-8") if governor.is_file() else ""
+    return found | processors_of(named, governors)
 
 
 def qemu_of(file: Path) -> Json:

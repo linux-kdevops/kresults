@@ -281,6 +281,14 @@ of its file, and a reader refuses a file of any other number.
   the device reports of itself does. `krecord sample` alone writes
   `virtual`, from whether it was given a QEMU; the suites' subcommands
   leave it out.
+- A `machine` names its caches, its NUMA nodes, whether its cores run
+  several threads and its cpufreq governor, and each takes part in
+  whether two runs were on like machines. A benchmark's numbers move
+  with the governor and with SMT, and the model, the count and the
+  memory of two such hosts are the same. The caches are lscpu's
+  sums and not each CPU's: a record says what tells two machines apart,
+  not their topology. The governor is read as the run starts, by the
+  producer on the machine under test, since nothing later tells it.
 - A benchmark's record is named for the model of its device, as a slug.
   A kernel's name, `nvme0n1`, moves between boots, and a link of
   `/dev/disk/by-id` holds the serial number and made a path of several

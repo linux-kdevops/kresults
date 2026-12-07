@@ -307,6 +307,17 @@ Each invocation carries every field:
   and `memory` in bytes. For a test, the machine under test. A machine
   with cores of several models names each once, with `, ` between them.
 
+A `machine` may also say more of its CPUs, each where the machine gives
+it:
+
+- `caches`: each level as lscpu names it, `L1d`, `L1i`, `L2` and `L3`,
+  with the `size` of its caches together in bytes and how many
+  `instances` it has, as lscpu sums them over the machine;
+- `numa_nodes`: lscpu's count of NUMA nodes;
+- `smt`: whether a core runs more than one thread;
+- `governor`: the cpufreq governor of the CPUs as the run started, each
+  one once with `, ` between them. A guest has none.
+
 A `machine` may also say whether it is `virtual`, a guest of a
 hypervisor: `true` or `false`, and absent where the producer does not
 say. `krecord sample` writes `true` for a run given the QEMU the machine

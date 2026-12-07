@@ -692,6 +692,13 @@ class Host:
     # Whether it is a guest, or None where its producer does not say.
     virtual: bool | None = None
     device: Device | None = None
+    # Each level of cache with its size in bytes and how many it has, the
+    # NUMA nodes, whether cores run several threads and the cpufreq
+    # governor, each where its producer says.
+    caches: tuple[tuple[str, int, int], ...] = ()
+    numa_nodes: int | None = None
+    smt: bool | None = None
+    governor: str | None = None
 
     @property
     def label(self) -> str:
@@ -705,7 +712,23 @@ class Host:
         The device's queue is no part: a series changes it (designs/site.md).
         """
         device = self.device.hardware if self.device else None
-        return self.machine, self.label, self.virtual, device
+        processors = self.caches, self.numa_nodes, self.smt, self.governor
+        return self.machine, self.label, self.virtual, device, processors
+
+    @property
+    def processors(self) -> str:
+        """Its caches, NUMA nodes, SMT and governor, as what ends a line, or nothing."""
+        said = [
+            f"{level} {bytes_text(size)} in {count}"
+            for level, size, count in self.caches
+        ]
+        if self.numa_nodes is not None:
+            said.append(plural(self.numa_nodes, "NUMA node"))
+        if self.smt is not None:
+            said.append("SMT" if self.smt else "no SMT")
+        if self.governor is not None:
+            said.append(f"governor {self.governor}")
+        return "".join(f", {one}" for one in said)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1368,12 +1391,24 @@ def parse_device(data: object) -> Device:
     )
 
 
-def virtual_of(machine: Mapping[str, object]) -> bool | None:
-    """Whether a machine is a guest; None where its producer does not say."""
-    if "virtual" not in machine:
+def parse_caches(machine: Mapping[str, object]) -> tuple[tuple[str, int, int], ...]:
+    """A machine's caches: each level with its size and how many it has."""
+    if "caches" not in machine:
+        return ()
+    found: list[tuple[str, int, int]] = []
+    for level, of in json_object(machine["caches"], "caches is no JSON object").items():
+        cache = json_object(of, f"caches: {level} is not a JSON object")
+        size = want(cache, "size", int, "an integer")
+        found.append((level, size, want(cache, "instances", int, "an integer")))
+    return tuple(found)
+
+
+def virtual_of(machine: Mapping[str, object], name: str = "virtual") -> bool | None:
+    """Whether a machine is a guest, or has SMT; None where no producer says."""
+    if name not in machine:
         return None
-    if not isinstance(virtual := machine["virtual"], bool):
-        raise RecordError("virtual is not a boolean")
+    if not isinstance(virtual := machine[name], bool):
+        raise RecordError(f"{name} is not a boolean")
     return virtual
 
 
@@ -1397,6 +1432,10 @@ def parse_invocation(data: object) -> Invocation:
             memory=want(machine, "memory", int, "an integer"),
             virtual=virtual_of(machine),
             device=parse_device(machine["device"]) if "device" in machine else None,
+            caches=parse_caches(machine),
+            numa_nodes=optional(machine, "numa_nodes", int, "an integer"),
+            smt=virtual_of(machine, "smt"),
+            governor=optional(machine, "governor", str, "a string"),
         ),
         resources=parse_resources(fields, "resources"),
         server=parse_resources(fields, "server"),
@@ -5754,7 +5793,7 @@ def invocation_html(record: Record) -> str:
     if record.seconds is not None:
         said += f", {lasting(record.seconds)}"
     if record.host:
-        said += f" on {escape(record.host.label)}"
+        said += f" on {escape(record.host.label + record.host.processors)}"
         if not record.host.device:
             said += virtual_text(record.host)
     if record.test is None:

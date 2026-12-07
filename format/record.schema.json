@@ -374,6 +374,47 @@
               "type": "integer",
               "minimum": 1
             },
+            "caches": {
+              "description": "The CPUs' caches, summed over the machine as lscpu sums them, by lscpu's name of each level; absent where lscpu names none",
+              "type": "object",
+              "additionalProperties": false,
+              "patternProperties": {
+                "^L[0-9][di]?$": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "size",
+                    "instances"
+                  ],
+                  "properties": {
+                    "size": {
+                      "description": "The size of the level's caches together, in bytes",
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "instances": {
+                      "description": "How many caches the level has",
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            },
+            "numa_nodes": {
+              "description": "lscpu's NUMA node(s)",
+              "type": "integer",
+              "minimum": 1
+            },
+            "smt": {
+              "description": "Whether a core runs more than one thread, by lscpu's Thread(s) per core",
+              "type": "boolean"
+            },
+            "governor": {
+              "description": "The CPUs' cpufreq governor as the run started, each one once, sorted, with a comma and a space between them; absent on a machine without cpufreq",
+              "type": "string",
+              "minLength": 1
+            },
             "virtual": {
               "description": "Whether the machine is a guest of a hypervisor; absent where the producer does not say",
               "type": "boolean"
