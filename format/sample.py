@@ -40,7 +40,9 @@ its address at the commit that ran it, which the invocation keeps.
 --resources names a directory with a copy of the files of the cgroup the
 command's unit ran in, read once the unit ended: those RESOURCES of
 record.py names. The invocation keeps what they count as its resources,
-and a file that is not there leaves its figures out.
+and a file that is not there leaves its figures out. --server names such
+a directory for the unit of the server the command ran against, read as
+the command ended, which the invocation keeps as its server.
 
 Print each file written, or why the run leaves no record. Exit 1 for a
 run that could not be filed, unlike krecord run: this is its unit's own
@@ -226,7 +228,7 @@ def file_sample(args: argparse.Namespace) -> None:
     if args.line and args.line.is_file() and (line := line_of(args.line.read_text())):
         invocation["line"] = line
     invocation |= {"job_url": args.job_url} if args.job_url else {}
-    invocation |= resources_in(args.resources) if args.resources else {}
+    invocation |= resources_in(args.resources) | resources_in(args.server, "server")
     invocation |= {"metrics": metrics} if metrics else {}
     entry["invocations"] = [invocation | {"machine": machine}]
     filed = directory / args.output
@@ -267,6 +269,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--shape", metavar="HEX")
     parser.add_argument("--device", type=Path, metavar="FILE")
     parser.add_argument("--resources", type=Path, metavar="DIR")
+    parser.add_argument("--server", type=Path, metavar="DIR")
     args = parser.parse_args(argv)
     if not args.install and not (args.machine / CAPTURED).is_file():
         parser.error(f"--install is required: --machine holds no {CAPTURED}")

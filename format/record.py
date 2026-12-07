@@ -887,16 +887,18 @@ def cgroup() -> str:
     return find(r"^0::(/.*)$", own)
 
 
-def resources_in(directory: Path) -> Json:
+def resources_in(directory: Path | None, field: str = "resources") -> Json:
     """Return what the kernel counted in the files of a cgroup, or of a copy."""
     used: Json = {}
+    if directory is None:
+        return used
     for group, members in RESOURCES.items():
         for member, (file, pattern) in members.items():
             if (total := counted(directory / file, pattern)) is not None:
                 seconds = member.endswith("seconds")
                 value = round(total / 10**6, 3) if seconds else total
                 used.setdefault(group, {})[member] = value
-    return {"resources": used} if used else {}
+    return {field: used} if used else {}
 
 
 def resources() -> Json:

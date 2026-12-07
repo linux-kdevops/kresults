@@ -463,7 +463,9 @@ ended: ``cpu.stat``, ``cpu.pressure``, ``memory.peak``,
 ``memory.swap.peak``, ``memory.pressure``, ``memory.events``,
 ``memory.stat``, ``io.pressure``, ``io.stat`` and ``pids.peak``. The
 invocation keeps what they count as its ``resources``, and a file the
-copy lacks leaves its figures out.
+copy lacks leaves its figures out. ``--server`` names such a directory
+for the unit of a server the command ran against, copied as the command
+ended, and the invocation keeps it as its ``server``.
 
 ``--job`` names the job file the command ran, which the entry names by
 its hash. Each further run is one more invocation of the same entry, and

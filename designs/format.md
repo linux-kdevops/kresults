@@ -247,6 +247,12 @@ of its file, and a reader refuses a file of any other number.
   out, and a directory that is not there leaves them all out: a host
   that delegates no io controller writes no `io.stat`, and the run is
   filed all the same.
+- A benchmark that loads a server has two units, and the work under
+  test is the server's: a replay's own unit counts the client. The
+  invocation keeps the server's figures as `server`, a second object of
+  the shape of `resources`, and not as metrics: a metric has a better
+  way and is compared, and a figure of a cgroup has none. One object
+  with both units summed would hide which of them took the memory.
 - A benchmark's verdict is whether it ran to the end. A threshold on a
   number is a choice of whoever reads it, and differs by machine.
 - An entry names its job file by hash, as `job`, the way it names its

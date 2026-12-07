@@ -372,6 +372,12 @@ machine under test, from a copy of its cgroup's files, those named
 above, that the producer made as the unit ended and gives `krecord
 sample` as `--resources`.
 
+A benchmark that ran against a server may carry `server` too: the same
+figures for the server's unit, which is not the command's, from a copy
+the producer made as the command ended, given as `--server`. The server
+may have run before the command and may run after it, so its totals are
+of the server's whole life until then.
+
 An invocation of a test whose kernel log the producer read, as blktests'
 from the console of the machine under test, carries `fingerprint`: the
 kinds of warning the log held, from the test's start to the next test's,

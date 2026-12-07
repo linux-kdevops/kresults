@@ -329,6 +329,7 @@ class SampleTest(unittest.TestCase):
         }
         (entry,) = self.read()["entries"]
         self.assertEqual(entry["invocations"][0]["resources"], took)
+        self.assertNotIn("server", entry["invocations"][0])
         # What a run took makes it no other entry, and a directory with none
         # of the files, or that is not there, gives none.
         (copied / "cpu.stat").write_text("usage_usec 9000000\n")
@@ -341,6 +342,18 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(
             ["resources" in run for run in runs], [True, True, False, False]
         )
+
+    def test_the_server_of_a_run(self) -> None:
+        for name, peak in (("cgroup", 4096), ("server", 8192)):
+            (self.home / name).mkdir()
+            (self.home / name / "memory.peak").write_text(f"{peak}\n")
+        self.file(
+            f"--resources={self.home / 'cgroup'}", f"--server={self.home / 'server'}"
+        )
+        (entry,) = self.read()["entries"]
+        (run,) = entry["invocations"]
+        self.assertEqual(run["resources"], {"memory": {"peak": 4096}})
+        self.assertEqual(run["server"], {"memory": {"peak": 8192}})
 
     def device(self, held: object) -> str:
         """Return why a device's file leaves no record, less the file's name."""

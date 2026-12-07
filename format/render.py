@@ -866,8 +866,10 @@ class Invocation:
     # How long it ran, where its tool or its service manager said.
     seconds: float | None
     host: Host
-    # What the run took, as its resources give it, in the schema's order.
+    # What the run took, as its resources give it, in the schema's order,
+    # and what the server it ran against took.
     resources: tuple[Figure, ...] = ()
+    server: tuple[Figure, ...] = ()
     metrics: tuple[Metric, ...] = ()
     # The kinds of warning its kernel log held, or None where none was read.
     fingerprint: tuple[str, ...] | None = None
@@ -918,11 +920,12 @@ class Record:
     first: str = ""
     producer: Producer | None = None
     host: Host | None = None
-    # The lab of its latest invocation, the producer's name of that run, and
-    # what the run took.
+    # The lab of its latest invocation, the producer's name of that run,
+    # what the run took and what its server did.
     origin: str = ""
     run: str = ""
     resources: tuple[Figure, ...] = ()
+    server: tuple[Figure, ...] = ()
     # The file or object its subject names, for a check of one, the test,
     # and the range of commits a check of the series read.
     file: str | None = None
@@ -1279,36 +1282,40 @@ def parse_env(data: object) -> tuple[tuple[str, str], ...]:
     return found
 
 
-def parse_figure(group: str, name: str, value: object) -> Figure:
+def parse_figure(field: str, group: str, name: str, value: object) -> Figure:
     """One member of a group of resources, or RecordError for one unknown."""
     label, members = RESOURCES[group]
     if name not in members:
-        raise RecordError(f"resources: {group} has no {name}")
+        raise RecordError(f"{field}: {group} has no {name}")
     word, measure = members[name]
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise RecordError(f"resources: {group} {name} is not a number")
+        raise RecordError(f"{field}: {group} {name} is not a number")
     # Seconds may have a fraction; bytes and counts are whole.
     if isinstance(value, float) and measure is not Measure.SECONDS:
-        raise RecordError(f"resources: {group} {name} is not an integer")
+        raise RecordError(f"{field}: {group} {name} is not an integer")
     if value < 0:
-        raise RecordError(f"resources: {group} {name} is negative")
+        raise RecordError(f"{field}: {group} {name} is negative")
     return Figure(label, word, measure, value)
 
 
-def parse_resources(data: object) -> tuple[Figure, ...]:
-    """What a run took, each figure it gives, in the schema's order."""
-    fields = json_object(data, "resources is not a JSON object")
+def parse_resources(invocation: Mapping[str, object], field: str) -> tuple[Figure, ...]:
+    """What field holds of an invocation, resources or server, in the schema's order."""
+    if field not in invocation:
+        return ()
+    fields = json_object(invocation[field], f"{field} is not a JSON object")
     if unknown := sorted(fields.keys() - RESOURCES.keys()):
-        raise RecordError(f"resources has no {unknown[0]}")
+        raise RecordError(f"{field} has no {unknown[0]}")
     found: list[Figure] = []
     for group, (_, members) in RESOURCES.items():
         if group not in fields:
             continue
-        given = json_object(fields[group], f"resources: {group} is not a JSON object")
+        given = json_object(fields[group], f"{field}: {group} is not a JSON object")
         if unknown := sorted(given.keys() - members.keys()):
-            raise RecordError(f"resources: {group} has no {unknown[0]}")
+            raise RecordError(f"{field}: {group} has no {unknown[0]}")
         found += [
-            parse_figure(group, name, given[name]) for name in members if name in given
+            parse_figure(field, group, name, given[name])
+            for name in members
+            if name in given
         ]
     return tuple(found)
 
@@ -1391,7 +1398,8 @@ def parse_invocation(data: object) -> Invocation:
             virtual=virtual_of(machine),
             device=parse_device(machine["device"]) if "device" in machine else None,
         ),
-        resources=parse_resources(fields["resources"]) if "resources" in fields else (),
+        resources=parse_resources(fields, "resources"),
+        server=parse_resources(fields, "server"),
         metrics=(
             tuple(map(parse_metric, items(fields, "metrics")))
             if "metrics" in fields
@@ -1521,6 +1529,7 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
         origin=last.origin,
         run=last.run,
         resources=last.resources,
+        server=last.server,
         file=subject.file if subject else None,
         test=subject.test if subject else None,
         range=subject.range if subject else None,
@@ -2298,8 +2307,10 @@ class Comparison:
     queue: tuple[tuple[str, str | None, str | None], ...] = ()
     # The device of the base's entry, as its latest run names it, or None.
     device: Device | None = None
-    # What the runs of the base's entry took, as taken() gathers them.
+    # What the runs of the base's entry took, and what their servers did,
+    # as taken() gathers them.
     resources: tuple[tuple[Figure, ...], ...] = ()
+    server: tuple[tuple[Figure, ...], ...] = ()
     # Of an UNSTABLE one: how the runs compare_entry() counts passed and
     # failed, the series', then the base's.
     sides: tuple[PassFail, PassFail] = (PassFail(), PassFail())
@@ -2612,6 +2623,7 @@ def compare_entry(
         queue=requeued(now.host, then.host),
         device=then.host.device if then.host else None,
         resources=taken(then, now.host),
+        server=taken(then, now.host, "server"),
     )
     counted = now.test is not None
     found = unsteady(found, pass_fail(ours), pass_fail(theirs), test=counted)
@@ -2641,15 +2653,16 @@ def samples(entry: Record, host: Host | None) -> tuple[Metric, ...]:
     return tuple(metric for run in like(entry, host) for metric in run.metrics)
 
 
-def taken(entry: Record, host: Host | None) -> tuple[tuple[Figure, ...], ...]:
-    """What each run of an entry took, of the runs that recorded it.
+def taken(
+    entry: Record, host: Host | None, field: str = "resources"
+) -> tuple[tuple[Figure, ...], ...]:
+    """What each run of an entry took, or its server, of the runs that recorded it.
 
     Of a benchmark's samples, the runs samples() takes; of any other entry,
     its latest run alone.
     """
-    if entry.repeated:
-        return tuple(run.resources for run in like(entry, host) if run.resources)
-    return (entry.resources,) if entry.resources else ()
+    runs = like(entry, host) if entry.repeated else (entry,)
+    return tuple(found for run in runs if (found := getattr(run, field)))
 
 
 def requeued(
@@ -5173,6 +5186,7 @@ def unapplied_page(item: Unapplied, marks: Marks, site: Site) -> str:
         whole = url("", *output_file(item.key))
         shown = command_html(record) + tools_html(record)
         shown += invocation_html(record) + resources_html(record, None)
+        shown += resources_html(record, None, "server")
         shown += output_html(record, whole)
     else:
         shown = f'<p class="note">{mono(f"{record.path}: {record.reason}")}</p>'
@@ -5804,16 +5818,24 @@ def figure_spread(
     return f"{middle} ({low}..{high}, {len(values)})"
 
 
-def resources_html(record: Record, comparison: Comparison | None) -> str:
+# What opens each table of resources_html(), by the invocation's field.
+TITLES = {"resources": "Resource usage", "server": "Server's resource usage"}
+
+
+def resources_html(
+    record: Record, comparison: Comparison | None, field: str = "resources"
+) -> str:
     """What a record's run took, closed: the figures of FIRST, then a table of all.
+
+    With "server" as field, what the server the run ran against took.
 
     Of a benchmark's samples each cell is the median of the runs taken()
     gathers. The base's entry stands beside where it recorded any. No row is
     marked: a figure of the cgroup has no better way (designs/site.md).
     """
-    if not (ours := figures_of(taken(record, record.host))):
+    if not (ours := figures_of(taken(record, record.host, field))):
         return ""
-    base = comparison.resources if comparison else ()
+    base = getattr(comparison, field) if comparison else ()
     theirs = figures_of(base)
     several = record.repeated or len(base) > 1
     recorded = [label for label in FIGURES if label in ours]
@@ -5837,7 +5859,7 @@ def resources_html(record: Record, comparison: Comparison | None) -> str:
     ]
     note = f'<p class="note text-muted-sm">{" and ".join(sides)}: {SPREAD}.</p>'
     return (
-        f'<details class="resources"><summary class="text-muted-sm">Resource usage:'
+        f'<details class="resources"><summary class="text-muted-sm">{TITLES[field]}:'
         f" {said}</summary>{pairs_table(['Resource', *sides], rows)}"
         f"{note if several else ''}</details>"
     )
@@ -6354,6 +6376,7 @@ def entry_html(  # noqa: PLR0913
     if isinstance(entry, Record):
         body = command_html(entry) + (tools_html(entry) if tools else "")
         body += invocation_html(entry) + resources_html(entry, comparison)
+        body += resources_html(entry, comparison, "server")
         body += device_html(entry, comparison)
         differing = tools_differ_html(comparison)
         body += differing if differing != differ else ""

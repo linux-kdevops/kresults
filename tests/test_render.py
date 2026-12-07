@@ -65,6 +65,7 @@ INVOKED = frozenset(
         "seconds",
         "machine",
         "resources",
+        "server",
         "metrics",
         "fingerprint",
         "kmsg",
@@ -2196,6 +2197,11 @@ class Parse(unittest.TestCase):
             (record(run=7), "entry 1: run is not a string"),
             (record(resources=[]), "entry 1: resources is not a JSON object"),
             (record(resources={"gpu": {}}), "entry 1: resources has no gpu"),
+            (record(server={"gpu": {}}), "entry 1: server has no gpu"),
+            (
+                record(server={"io": {"read_bytes": -1}}),
+                "entry 1: server: io read_bytes is negative",
+            ),
             (
                 record(resources={"cpu": {"idle_seconds": 1}}),
                 "entry 1: resources: cpu has no idle_seconds",
@@ -5444,6 +5450,31 @@ class Resources(unittest.TestCase):
         # A base that recorded none is no column.
         bare = render.compare_entry(took, render.parse_record(record()))
         self.assertEqual(render.resources_html(took, bare), shown)
+
+    def test_the_server_of_a_run(self) -> None:
+        server = {"memory": {"peak": 2**32}, "io": {"write_bytes": 2**20}}
+        took = render.parse_record(record(resources=RESOURCES, server=server))
+        shown = render.resources_html(took, None, "server")
+        self.assertTrue(
+            shown.startswith(
+                '<details class="resources"><summary class="text-muted-sm">Server\'s'
+                " resource usage: memory peak 4.0 GiB, written 1.0 MiB</summary>"
+            )
+        )
+        self.assertEqual(
+            cells(shown),
+            [
+                ["Resource", "Value"],
+                ["memory peak", "4.0 GiB"],
+                ["I/O written", "1.0 MiB"],
+            ],
+        )
+        # The base's server stands beside it, and a run without one has no table.
+        base = render.parse_record(record(server={"memory": {"peak": 2**31}}))
+        beside = render.resources_html(took, render.compare_entry(took, base), "server")
+        self.assertIn(["memory peak", "2.0 GiB", "4.0 GiB"], cells(beside))
+        bare = render.parse_record(record(resources=RESOURCES))
+        self.assertEqual(render.resources_html(bare, None, "server"), "")
 
     def test_one_run_beside_its_base(self) -> None:
         ours = {"cpu": {"seconds": 2, "user_seconds": 1}, "tasks": {"peak": 3}}

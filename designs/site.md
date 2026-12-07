@@ -390,7 +390,10 @@ About is Octicons', under MIT.
   those of every run. A test's entry gives its latest run's, as its time
   is. No row is marked, as better, as worse or as unlike the base's: a
   figure of the cgroup has no better way. For that they are no rows of
-  the metrics' table either, where a row is judged.
+  the metrics' table either, where a row is judged. A run that recorded
+  its `server` has a second such table under the first, opened by
+  "Server's resource usage": the two units are two tables, since a
+  reader asks which of them took the memory.
 - A record with more than one entry whose runs measured numbers shows
   each on its own, the first to start first: its run, its device and
   its table, set against the base's entry that ran the same, shape
