@@ -585,7 +585,11 @@ qemu/                                    another project
     a QEMU NVMe Ctrl. The model is in lower case, each run of characters
     other than `a` to `z` and `0` to `9` one `-`, with none at either
     end. A kernel's name for a device, `nvme0n1`, can change with a boot,
-    and a link of `/dev/disk/by-id` holds the serial number.
+    and a link of `/dev/disk/by-id` holds the serial number. A benchmark
+    of a server is named by the server's configuration and its preset,
+    `kvcache-bench/lmcache/swebench-realistic.json`, with the model of
+    the device between them where the configuration keeps its cache on
+    one.
 
   The same tool run with other flags is another entry of the same
   record, as `checkpatch.pl` is with and without `--strict`.

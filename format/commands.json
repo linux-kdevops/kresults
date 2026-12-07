@@ -166,7 +166,7 @@
         },
         {
           "command": "kvcache-bench --preset PRESET",
-          "record": "kvcache-bench/*/*.json",
+          "record": "kvcache-bench/*/**.json",
           "reads": "build"
         },
         {
