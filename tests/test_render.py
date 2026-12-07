@@ -6481,6 +6481,12 @@ class Metrics(unittest.TestCase):
             render.reference_of([watched, traced, alone]), [alone, alone, None]
         )
         self.assertEqual(render.reference_of([watched, traced]), [None, watched])
+        # The order an entry lists its tools in is no difference of tools.
+        turned = beside([1], MONITOR, FIO, second=5)
+        self.assertEqual(
+            render.reference_of([alone, watched, turned]), [None, alone, alone]
+        )
+        self.assertEqual(render.reference_of([watched, turned]), [None, None])
         # No entry's tools are in every other's: the first, as the page has them.
         again = beside([1], rebuilt, second=30)
         both = beside([1], rebuilt, MONITOR, second=40)
@@ -6519,6 +6525,30 @@ class Metrics(unittest.TestCase):
                 " 2 here and 1 on the reference.</p>"
             )
         )
+
+    def test_a_metric_of_one_entry_of_two(self) -> None:
+        few = '<span class="badge none">too few samples</span>'
+        none = '<span class="muted">none</span>'
+        alone = dataclasses.replace(
+            on({"iops": 2, "gone": 1}), tools=beside([1], FIO).tools
+        )
+        watched = dataclasses.replace(
+            on({"iops": 1, "new": 3}, second=10), tools=beside([1], FIO, MONITOR).tools
+        )
+        self.assertEqual(render.reference_of([alone, watched]), [None, alone])
+        # A row is of a metric the entry measured, as a series' row is.
+        self.assertEqual(
+            rows_of(render.reference_html(watched, alone, "r"))[1:],
+            [
+                ["iops (1/s)", "2 (2..2, 1)", "1 (1..1, 1)", "-50.0%", few],
+                ["new (1/s)", none, "3 (3..3, 1)", "", few],
+            ],
+        )
+        # A reference with no run on a machine like the entry's has no samples.
+        apart = beside([9], FIO, machines=[MACHINE | {"cpus": 4}])
+        table = render.reference_html(beside([1], FIO, MONITOR, second=10), apart, "r")
+        self.assertEqual(rows_of(table)[1][1:], [none, "1 (1..1, 1)", "", few])
+        self.assertIn("left out: 1 on the reference.</p>", table)
 
     def test_the_reference_is_linked(self) -> None:
         other = {"name": "bpftrace", "version": "0.24", "build": "/nix/store/q-b"}
