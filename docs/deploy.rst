@@ -530,6 +530,13 @@ that reads the same with no script:
 Rendering again into the same ``--output`` replaces the site. Its About
 page says how to read it.
 
+Where the runs of an entry measured numbers, its page has a table of them, and
+the note under a table says what its cells hold. An entry of a series is set
+against the entry of the base that ran the same. Entries of one record that
+ran the same job and differ in their tools alone, as a benchmark alone and
+beside a monitor, are set against one of them in a second table: the entry
+whose tools every other ran too, or else the first that started.
+
 ``--list`` in place of ``--output`` prints the :term:`series <Series>` of
 one project instead, a line each and the newest first, and writes nothing:
 

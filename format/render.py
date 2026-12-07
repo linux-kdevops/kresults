@@ -6004,16 +6004,24 @@ def spread(values: Sequence[float]) -> str:
 JUDGED = 5
 TAIL = 40
 EXACT = 50
-# What a Change cell holds and when a row is judged, for the note under its table.
-INTERVAL = (
-    "Change: difference of the series median from the base median, then the"
-    " 95% confidence interval of the shift between the base runs and the series"
-    " runs, computed from the ranks of their differences (Hodges-Lehmann,"
-    " Mann-Whitney). Both are in percent of the base median or, where the base"
-    " median is 0, with no % as a difference in the metric's unit. A row says"
-    " better or worse only where the interval excludes zero and each side has"
-    f" {JUDGED} runs or more."
-)
+
+
+def interval_note(base: str, own: str) -> str:
+    """What a Change cell holds and when a row is judged, by the sides' names."""
+    return (
+        f"Change: difference of the {own} median from the {base} median, then the"
+        f" 95% confidence interval of the shift between the {base} runs and the"
+        f" {own} runs, computed from the ranks of their differences"
+        f" (Hodges-Lehmann, Mann-Whitney). Both are in percent of the {base}"
+        f" median or, where the {base} median is 0, with no % as a difference in"
+        " the metric's unit. A row says better or worse only where the interval"
+        f" excludes zero and each side has {JUDGED} runs or more."
+    )
+
+
+# The note under a series' table, and under one of two entries of other tools.
+INTERVAL = interval_note("base", "series")
+REFERENCE = interval_note("reference", "entry")
 
 
 @functools.cache
@@ -6145,12 +6153,11 @@ def compared_row(
     return [escape(name), spread(base), spread(own), change, mark]
 
 
-def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) -> str:
-    """The numbers an entry's runs measured, a series' beside its base's.
+def metric_rows(entry: Record, against: Sequence[Metric] | None) -> list[list[str]]:
+    """A row for each metric of an entry's samples, set against those of against.
 
-    No verdict comes of them: a record's status says whether its benchmark
-    ran, and the page's counts are of that. A series' run time is a row
-    where each side has ENOUGH runs and its head gives the base's.
+    Judged as moved() says. With None they are set against nothing, and a
+    row is the entry's samples alone.
     """
     found: dict[str, list[Metric]] = {}
     for metric in samples(entry, entry.host):
@@ -6159,14 +6166,42 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     for name, held in found.items():
         last, own = held[-1], [metric.value for metric in held]
         label = f"{name} ({last.unit})" if last.unit else name
-        if series:
-            against = comparison.against if comparison else ()
-            base = [metric.value for metric in against if metric.name == name]
-            ends = shift(base, own)
-            mark = moved(ends, higher=last.higher)
-            rows.append(compared_row(label, base, own, mark, ends))
-        else:
+        if against is None:
             rows.append([escape(label), spread(own)])
+            continue
+        base = [metric.value for metric in against if metric.name == name]
+        ends = shift(base, own)
+        rows.append(
+            compared_row(label, base, own, moved(ends, higher=last.higher), ends)
+        )
+    return rows
+
+
+def left_out(entry: Record, theirs: int, where: str) -> str:
+    """The note of the runs with numbers that samples() leaves out, or "".
+
+    Those of the entry on a machine unlike its latest run's, and theirs of
+    the side named by where. Samples of two types of machine are not one
+    spread (designs/site.md).
+    """
+    left = [(len(entry.measured) - len(like(entry, entry.host)), "here")]
+    left.append((theirs, where))
+    counts = " and ".join(f"{count} {where}" for count, where in left if count)
+    if not counts:
+        return ""
+    return f" Runs on another machine type than the latest run are left out: {counts}."
+
+
+def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) -> str:
+    """The numbers an entry's runs measured, a series' beside its base's.
+
+    No verdict comes of them: a record's status says whether its benchmark
+    ran, and the page's counts are of that. A series' run time is a row
+    where each side has ENOUGH runs and its head gives the base's.
+    """
+    against = (comparison.against if comparison else ()) if series else None
+    rows = metric_rows(entry, against)
+    found = bool(rows)
     if series and comparison and comparison.sampled and comparison.medians:
         ours, theirs = comparison.took
         # The head's badge, not a benchmark's better or worse (designs/site.md).
@@ -6178,16 +6213,68 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     note = f"{' and '.join(sides)}: {SPREAD}."
     if series and found:
         note += f" {INTERVAL}"
-    # Samples of two types of machine are not one spread (designs/site.md).
-    unlike = len(entry.measured) - len(like(entry, entry.host))
-    theirs_unlike = comparison.unlike if series and comparison else 0
-    if unlike or theirs_unlike:
-        left = [(unlike, "here"), (theirs_unlike, "on the base")]
-        counts = " and ".join(f"{count} {where}" for count, where in left if count)
-        note += (
-            f" Runs on another machine type than the latest run are left out: {counts}."
-        )
+    note += left_out(
+        entry, comparison.unlike if series and comparison else 0, "on the base"
+    )
     return stats_table(head, rows) + f'<p class="note text-muted-sm">{note}</p>'
+
+
+def reference_of(entries: Sequence[Record]) -> list[Record | None]:
+    """Per entry: the entry of other tools its samples are set against, or None.
+
+    Entries with numbers that ran the same under one .config, and so differ
+    in their tools alone, are set against one of them, which has None: the
+    one whose tools every other ran too, as a benchmark alone is to the
+    same benchmark beside a monitor, and else the first (designs/site.md).
+    """
+    groups: dict[Hashable, list[Record]] = {}
+    for entry in entries:
+        if entry.measured:
+            groups.setdefault((entry.ran, entry.config), []).append(entry)
+    found: list[Record | None] = []
+    for entry in entries:
+        group = groups.get((entry.ran, entry.config), ()) if entry.measured else ()
+        tools = [frozenset(one.named) for one in group]
+        least = [
+            one
+            for one, own in zip(group, tools, strict=True)
+            if all(own <= other for other in tools)
+        ]
+        reference = (least or group or (None,))[0]
+        # Entries of the same tools differ in what they printed, not in a tool.
+        same = reference is None or set(reference.named) == set(entry.named)
+        found.append(None if same else reference)
+    return found
+
+
+def reference_html(entry: Record, reference: Record | None) -> str:
+    """An entry's samples set against those of reference_of()'s entry, or "".
+
+    The table of metrics_html(), of two entries of one commit: each side is
+    named by the tools the two differ in, as a head names them, and the
+    samples of both are of machines like the entry's latest run.
+    """
+    if reference is None:
+        return ""
+    rows = metric_rows(entry, samples(reference, entry.host))
+    if not rows:
+        return ""
+    theirs, ours = (
+        " ".join(f"{name} {value}" for name, value in side)
+        for side in tools_unlike([reference, entry])
+    )
+    head = ["Metric", escape(theirs), escape(ours), "Change", ""]
+    note = f"{escape(theirs)} and {escape(ours)}: {SPREAD}. {REFERENCE}"
+    note += left_out(
+        entry,
+        len(reference.measured) - len(like(reference, entry.host)),
+        "on the reference",
+    )
+    return (
+        f'<p class="note text-muted-sm">Set against the entry {mono(theirs)} on this'
+        " page, the reference: it ran the same job with other tools.</p>"
+        f'{stats_table(head, rows)}<p class="note text-muted-sm">{note}</p>'
+    )
 
 
 def kmsg_html(page: Page, key: str) -> str:
@@ -6353,7 +6440,9 @@ def entries_html(  # noqa: PLR0913
         )
     found = f'<span id="{escape(anchor)}"></span>'
     ran = tools_unlike(several)
-    for entry, told, tools in zip(several, told_apart(several), ran, strict=True):
+    for entry, told, tools, reference in zip(
+        several, told_apart(several), ran, reference_of(several), strict=True
+    ):
         found += entry_html(
             page,
             key,
@@ -6364,6 +6453,7 @@ def entries_html(  # noqa: PLR0913
             one=entry,
             apart=told,
             ran=tools,
+            reference=reference,
         )
     return found
 
@@ -6443,6 +6533,7 @@ def entry_html(  # noqa: PLR0913
     one: Record | None = None,
     apart: tuple[Unlike, Unlike] = ((), ()),
     ran: Unlike = (),
+    reference: Record | None = None,
 ) -> str:
     """An entry of a build's page; tools is whether it names its own.
 
@@ -6450,8 +6541,9 @@ def entry_html(  # noqa: PLR0913
     from the base, which an entry with that line does not repeat.
 
     The record's latest entry, or one of its several, with what tells it
-    apart. The output, its diff and the kernel log are the latest entry's
-    alone, as the files beside the page are.
+    apart and reference_of()'s entry for it. The output, its diff and the
+    kernel log are the latest entry's alone, as the files beside the page
+    are.
     """
     root = "../" * len(page.tree.parts)
     latest = page.tree.records.get(key)
@@ -6466,6 +6558,7 @@ def entry_html(  # noqa: PLR0913
         body += differing if differing != differ else ""
         body += apart_note(apart[0]) + queue_html(comparison)
         body += metrics_html(entry, comparison, series=page.series is not None)
+        body += reference_html(entry, reference)
         base = base_href(page, key, root, base_ids, one)
         if entry is latest:
             body += outputs_of(page, key, comparison, anchor, base)

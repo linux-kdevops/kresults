@@ -5740,6 +5740,54 @@ def on(
     return render.parse_entry(found)
 
 
+# A benchmark's tool, and a monitor that runs beside it.
+FIO = {"name": "fio", "version": "3.41", "build": "/nix/store/aaaabbbbccccdddd-fio"}
+MONITOR = {"name": "monitor", "version": "0.3", "build": "/nix/store/m-monitor"}
+
+
+def measured(
+    values: Sequence[float],
+    machines: Sequence[Mapping[str, object]] = (),
+    second: int = 0,
+) -> list[dict[str, object]]:
+    """An invocation per value of iops, each a second after the one before."""
+    return [
+        invocation(
+            started=f"2026-11-10T09:12:{second + number:02}Z",
+            machine=machines[number] if machines else MACHINE,
+            metrics=[
+                {"name": "iops", "value": value, "unit": "1/s", "better": "higher"}
+            ],
+        )
+        for number, value in enumerate(values)
+    ]
+
+
+def beside(
+    values: Sequence[float],
+    *tools: Mapping[str, str],
+    machines: Sequence[Mapping[str, object]] = (),
+    second: int = 0,
+    extra: Mapping[str, object] | None = None,
+) -> render.Record:
+    """A benchmark's entry of tools, with a run for each value of iops.
+
+    extra sets its other fields.
+    """
+    found = entry()
+    found.update({"command": "fio a.fio", "tools": list(tools), **(extra or {})})
+    found["invocations"] = measured(values, machines, second)
+    return render.parse_entry(found)
+
+
+def rows_of(table: str) -> list[list[str]]:
+    """The cells of a table's rows as they are written, its head first."""
+    return [
+        re.findall(r"<t[hd](?: [^>]*)?>(.*?)</t[hd]>", row)
+        for row in table.partition("</table>")[0].split("</tr>")[:-1]
+    ]
+
+
 class Metrics(unittest.TestCase):
     def rows(self, now: render.Record, then: render.Record | None) -> list[list[str]]:
         """The cells of each row of the table of now, a series', set against then."""
@@ -6310,6 +6358,160 @@ class Metrics(unittest.TestCase):
         self.assertEqual(render.tools_unlike([ran(fio), ran(fio)]), [[], []])
         head = render.apart_html(ran(fio), (), [("fio", "aaaabbbbcccc")])
         self.assertIn("fio aaaabbbbcccc", head)
+
+    def test_entries_of_other_tools_are_set_against_one(self) -> None:
+        alone = beside(range(106, 111), FIO)
+        watched = beside(range(101, 106), FIO, MONITOR, second=10)
+        self.assertEqual(render.reference_of([alone, watched]), [None, alone])
+        worse = '<span class="badge fail">worse</span>'
+        self.assertEqual(
+            rows_of(render.reference_html(watched, alone)),
+            [
+                ["Metric", "monitor none", "monitor 0.3", "Change", ""],
+                [
+                    "iops (1/s)",
+                    "108 (106..110, 5)",
+                    "103 (101..105, 5)",
+                    "-4.6% (-7.4% to -1.9%)",
+                    worse,
+                ],
+            ],
+        )
+        key = "fio/d/a"
+        mine = dataclasses.replace(tree({key: watched}), runs={key: (alone, watched)})
+        page = render.tree_page(render.Page(mine, None, None, {}), "")
+        self.assertEqual(page, render.tree_page(render.Page(mine, None, None, {}), ""))
+        first, second = page.split("<details id=")[1:]
+        self.assertNotIn("Set against", first)
+        said = re.sub(r"<[^>]+>", "", second)
+        self.assertIn(
+            "Set against the entry monitor none on this page, the reference: it"
+            " ran the same job with other tools.",
+            said,
+        )
+        self.assertIn(
+            "monitor none and monitor 0.3: median of the runs (lowest..highest,"
+            " number of runs). Change: difference of the entry median from the"
+            " reference median, then the 95% confidence interval of the shift"
+            " between the reference runs and the entry runs,",
+            said,
+        )
+        # A series' entry keeps its table against the base's, and that comes first.
+        base = dataclasses.replace(tree({key: alone}, "b"), runs={key: (alone,)})
+        found = render.compare(mine, base)
+        page = render.tree_page(render.Page(mine, SERIES, base, found), "")
+        second = page.split("<details id=")[2]
+        against = render.metrics_html(watched, found[key], series=True)
+        self.assertIn(against + render.reference_html(watched, alone), second)
+        self.assertIn('<th class="num">Base</th><th class="num">Series</th>', against)
+
+    def test_entries_that_ran_something_else_are_not_set_against(self) -> None:
+        alone = beside(range(106, 111), FIO)
+        others: tuple[dict[str, object], ...] = (
+            {"job": "sha256:" + "1" * 64},
+            {"env": {"A": "1"}},
+            {"config": "sha256:" + "2" * 64},
+            {"command": "fio b.fio"},
+            {"shape": "sha256:" + "3" * 64},
+        )
+        for extra in others:
+            with self.subTest(extra=extra):
+                other = beside(range(101, 106), FIO, MONITOR, second=10, extra=extra)
+                self.assertEqual(render.reference_of([alone, other]), [None, None])
+                key = "fio/d/a"
+                mine = dataclasses.replace(
+                    tree({key: other}), runs={key: (alone, other)}
+                )
+                page = render.tree_page(render.Page(mine, None, None, {}), "")
+                self.assertEqual(page.count("<details id="), 2)
+                self.assertNotIn("Set against", page)
+        # Entries of the same tools differ in what they printed.
+        again = beside(range(101, 106), FIO, second=10, extra={"output": "b"})
+        self.assertEqual(render.reference_of([alone, again]), [None, None])
+        # An entry with no numbers has no samples to set against.
+        bare = dataclasses.replace(alone, invocations=())
+        watched = beside(range(101, 106), FIO, MONITOR, second=10)
+        self.assertEqual(render.reference_of([bare, watched]), [None, None])
+        # One entry has no other, and its page is as it was.
+        self.assertEqual(render.reference_of([alone]), [None])
+        self.assertEqual(render.reference_html(alone, None), "")
+
+    def test_entries_of_two_builds_are_not_set_against(self) -> None:
+        def put_runs(build: str) -> str:
+            with tempfile.TemporaryDirectory() as tmp:
+                records, output = Path(tmp, "records"), Path(tmp, "site")
+                commit = released(records, "p", "v1")
+                runs = (
+                    ([FIO], range(106, 111), B),
+                    ([FIO, MONITOR], range(1, 6), build),
+                )
+                for tools, values, built in runs:
+                    one = entry(command="fio a.fio", tools=tools)
+                    one["invocations"] = measured(values, second=len(tools) * 10)
+                    data = {**record(commit="v1"), "entries": [one]}
+                    put_built(commit, "fio/d/a.json", data, built)
+                render.make_site(records, output)
+                pages = sorted(output.glob("p/v1/*/x86_64/*/index.html"))
+                return "".join(page.read_text(encoding="utf-8") for page in pages)
+
+        self.assertIn("Set against the entry", put_runs(B))
+        self.assertNotIn("Set against the entry", put_runs("b/x86_64/gcc"))
+
+    def test_fewer_than_five_samples_of_either_tools_are_too_few(self) -> None:
+        few = '<span class="badge none">too few samples</span>'
+        alone = beside(range(106, 111), FIO)
+        watched = beside(range(101, 105), FIO, MONITOR, second=10)
+        row = ["iops (1/s)", "108 (106..110, 5)", "102.5 (101..104, 4)", "-5.1%", few]
+        self.assertEqual(rows_of(render.reference_html(watched, alone))[1], row)
+        alone = beside(range(106, 110), FIO)
+        watched = beside(range(101, 106), FIO, MONITOR, second=10)
+        row = ["iops (1/s)", "107.5 (106..109, 4)", "103 (101..105, 5)", "-4.2%", few]
+        self.assertEqual(rows_of(render.reference_html(watched, alone))[1], row)
+
+    def test_the_reference_entry(self) -> None:
+        other = {"name": "bpftrace", "version": "0.24", "build": "/nix/store/q-b"}
+        rebuilt = FIO | {"build": "/nix/store/eeeeffffgggghhhh-fio"}
+        alone = beside([1], FIO, second=20)
+        watched = beside([1], FIO, MONITOR)
+        traced = beside([1], FIO, MONITOR, other, second=10)
+        # The entry whose tools every other ran too, wherever it stands.
+        self.assertEqual(
+            render.reference_of([watched, traced, alone]), [alone, alone, None]
+        )
+        self.assertEqual(render.reference_of([watched, traced]), [None, watched])
+        # No entry's tools are in every other's: the first, as the page has them.
+        again = beside([1], rebuilt, second=30)
+        both = beside([1], rebuilt, MONITOR, second=40)
+        self.assertEqual(render.reference_of([watched, again]), [None, watched])
+        self.assertEqual(render.reference_of([again, watched]), [None, again])
+        self.assertEqual(
+            render.reference_of([alone, watched, again]), [None, alone, alone]
+        )
+        # Its entries of the same tools are set against none, and the first
+        # of them is the reference.
+        printed = beside([1], FIO, second=50, extra={"output": "b"})
+        self.assertEqual(
+            render.reference_of([alone, printed, watched]), [None, None, alone]
+        )
+        # Each side is named by the tools the two differ in.
+        head = rows_of(render.reference_html(both, alone))[0]
+        self.assertEqual(
+            head[1:3],
+            ["fio aaaabbbbcccc monitor none", "fio eeeeffffgggg monitor 0.3"],
+        )
+
+    def test_samples_of_the_reference_are_of_like_machines(self) -> None:
+        other = MACHINE | {"cpus": 4}
+        alone = beside([9, 5, 7], FIO, machines=(other, MACHINE, MACHINE))
+        watched = beside([1, 2, 3], FIO, MONITOR, machines=(other, other, MACHINE))
+        table = render.reference_html(watched, alone)
+        self.assertEqual(rows_of(table)[1][1:3], ["6 (5..7, 2)", "3 (3..3, 1)"])
+        self.assertTrue(
+            table.endswith(
+                " Runs on another machine type than the latest run are left out:"
+                " 2 here and 1 on the reference.</p>"
+            )
+        )
 
     def test_the_time_of_a_benchmarks_runs(self) -> None:
         def head(entry: render.Record) -> str:

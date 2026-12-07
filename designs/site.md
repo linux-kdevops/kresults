@@ -417,6 +417,30 @@ About is Octicons', under MIT.
   them read as one run listed twice. The output, its diff
   and the kernel log stay with the latest entry: the text files beside
   the page are that entry's.
+- Entries of one record that ran the same under one `.config`, the
+  command, environment, job and shape, and differ in their tools alone
+  have a second table each, set against one of them, the reference. A
+  benchmark run alone and beside a monitor makes such entries, and one
+  under another they left the reader to subtract what the monitor costs.
+  The table is the one a series has against its base, from the same
+  functions: the reference's samples where the base's are, the same
+  interval, five samples a side, and both sides' samples of machines
+  like the entry's latest run. The reference is the entry whose tools
+  every other of them ran too, the run without the monitor. Where none
+  is, as between two builds of one tool, it is the first of them on the
+  page, the one that started first: a later run then never changes what
+  the others are set against. Entries of the same tools differ in what
+  they printed and are set against none of their own; the first of them
+  is the reference where their tools make it one. A line over the table
+  names the reference by the tools the two differ in, as a head names
+  them, and each column of samples is headed by its side's tools, as
+  `monitor none` and `monitor 0.3`. Neither is headed Base or Series: on
+  a series' page both sides are the series' runs, and the table against
+  the base comes first and is as it was. The reference has no second
+  table, and run time is no row of it, since that row is of a series
+  and its base. Two entries of kvcache-bench that the build of vLLM
+  alone set apart had one run each, and every row reads `too few
+  samples`.
 - The head of an entry whose runs measured numbers gives how many ran
   and their time together, `10 runs, 300 s total`, where they are more
   than one, and the run's line says `latest of 10 runs` before that
