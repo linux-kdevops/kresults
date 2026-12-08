@@ -67,6 +67,7 @@ INVOKED = frozenset(
         "resources",
         "server",
         "metrics",
+        "histograms",
         "fingerprint",
         "kmsg",
     }
@@ -6741,6 +6742,154 @@ def contrast(one: str, other: str) -> float:
         shades.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
     dark, light = sorted(shades)
     return (light + 0.05) / (dark + 0.05)
+
+
+def counted(*runs: Sequence[Mapping[str, object]], **extra: object) -> render.Record:
+    """A benchmark's entry with an invocation per run, each its histograms."""
+    found = entry(command="fio a.fio")
+    found["invocations"] = [
+        invocation(
+            started=f"2026-11-10T09:12:{second:02}Z",
+            **({"histograms": list(held)} if held else {}),
+            **extra,
+        )
+        for second, held in enumerate(runs)
+    ]
+    return render.parse_entry(found)
+
+
+def histogram(name: str, unit: str, *buckets: tuple[int, ...]) -> dict[str, object]:
+    """A histogram of buckets, each its start, its end if any, and its count."""
+    return {
+        "name": name,
+        "unit": unit,
+        "buckets": [
+            {"from": start, **dict.fromkeys(["to"] * len(ends), *ends), "count": count}
+            for start, *ends, count in buckets
+        ],
+    }
+
+
+class Histograms(unittest.TestCase):
+    def rows(self, html: str) -> list[list[str]]:
+        """Each row of a histogram's table: its bucket, count, share and bar."""
+        found = re.findall(
+            r"<tr><td[^>]*>(.*?)</td><td class=\"num\">(.*?)</td>"
+            r"<td class=\"num\">(.*?)</td><td class=\"bar\">.*?<rect"
+            r" width=\"(.*?)\"",
+            html,
+        )
+        return [list(row) for row in found]
+
+    def test_an_entry_without_histograms_has_none(self) -> None:
+        self.assertEqual(render.histograms_html(parsed()), "")
+        self.assertEqual(render.histograms_html(counted([], [])), "")
+
+    def test_one_run(self) -> None:
+        sizes = histogram("read_size", "B", (4096, 3), (65536, 131072, 1))
+        html = render.histograms_html(counted([sizes]))
+        self.assertTrue(
+            html.startswith(
+                '<details class="histograms"><summary class="text-muted-sm">'
+                "Histograms: 1, of 1 run</summary>"
+            )
+        )
+        self.assertIn(
+            '<details><summary class="text-muted-sm"><span class="mono">'
+            "read_size (B)</span> 4 in 2 buckets</summary>",
+            html,
+        )
+        expected = [
+            ["4 KiB", "3", "75.0%", "100"],
+            ["[64 KiB, 128 KiB)", "1", "25.0%", "33.3"],
+        ]
+        self.assertEqual(self.rows(html), expected)
+        self.assertIn('<td title="[65536, 131072) B">', html)
+
+    def test_the_counts_of_the_runs_are_added(self) -> None:
+        first = histogram("latency", "ns", (1024, 2048, 5), (2048, 4096, 1))
+        # Another run counted by other bounds: those buckets stay its own.
+        second = histogram("latency", "ns", (0, 1024, 2), (1024, 2048, 5), (1024, 1))
+        other = histogram("align", "", (512, 1))
+        html = render.histograms_html(counted([first], [second, other], []))
+        self.assertIn("Histograms: 2, of 2 runs</summary>", html)
+        latency, align = html.split("<details>")[1:]
+        expected = [
+            ["[0 ns, 1.02 \u00b5s)", "2", "14.3%", "20"],
+            ["1.02 \u00b5s", "1", "7.1%", "10"],
+            ["[1.02 \u00b5s, 2.05 \u00b5s)", "10", "71.4%", "100"],
+            ["[2.05 \u00b5s, 4.1 \u00b5s)", "1", "7.1%", "10"],
+        ]
+        self.assertEqual(self.rows(latency), expected)
+        self.assertIn("latency (ns)</span> 14 in 4 buckets", latency)
+        # A plain number has no unit, and its cell no title.
+        self.assertIn('<span class="mono">align</span> 1 in 1 bucket', align)
+        self.assertIn("<tr><td>512</td>", align)
+
+    def test_a_share_too_small_to_round(self) -> None:
+        sizes = histogram("size", "B", (4096, 70479594), (65536, 131072, 12))
+        _, few = self.rows(render.histograms_html(counted([sizes])))
+        self.assertEqual(few[1:], ["12", "&lt;0.1%", "0"])
+
+    def test_runs_on_another_machine_are_left_out(self) -> None:
+        sizes = histogram("size", "B", (4096, 1))
+        found = entry(command="fio a.fio")
+        found["invocations"] = [
+            invocation(histograms=[sizes], machine={**MACHINE, "cpus": 2}),
+            invocation(histograms=[sizes], started="2026-11-11T00:00:00Z"),
+        ]
+        html = render.histograms_html(render.parse_entry(found))
+        self.assertIn("Histograms: 1, of 1 run</summary>", html)
+        self.assertIn("than the latest run are left out: 1.</p>", html)
+        self.assertEqual(self.rows(html), [["4 KiB", "1", "100.0%", "100"]])
+
+    def test_a_name_is_escaped(self) -> None:
+        html = render.histograms_html(counted([histogram("<b>", "<i>", (1, 1))]))
+        self.assertIn("&lt;b&gt; (&lt;i&gt;)", html)
+        self.assertNotIn("<b>", html)
+
+    def test_bounds(self) -> None:
+        for value, unit, text in (
+            (0, "B", "0 B"),
+            (512, "B", "512 B"),
+            (1536, "B", "1536 B"),
+            (2**20, "B", "1 MiB"),
+            (3 * 2**30, "B", "3 GiB"),
+            (999, "ns", "999 ns"),
+            (999999, "ns", "1000 \u00b5s"),
+            (2**30, "ns", "1.07 s"),
+            (7, "pages", "7"),
+        ):
+            with self.subTest(value=value, unit=unit):
+                self.assertEqual(render.bound_text(value, unit), text)
+
+    def test_a_histogram_that_cannot_be_read(self) -> None:
+        good = histogram("size", "B", (4096, 1))
+        broken: tuple[tuple[object, str], ...] = (
+            ("size", "a histogram is not a JSON object"),
+            ({**good, "name": 1}, "name is not a string"),
+            ({**good, "buckets": []}, "buckets is empty"),
+            ({**good, "buckets": [{"from": 1}]}, "no count"),
+            (
+                {**good, "buckets": [{"from": 1.5, "count": 1}]},
+                "from is not an integer",
+            ),
+            ({**good, "buckets": [{"from": 1, "to": "2", "count": 1}]}, "to is not"),
+        )
+        for held, why in broken:
+            with self.subTest(why=why), self.assertRaisesRegex(render.RecordError, why):
+                render.parse_entry(entry(histograms=[held]))
+
+    def test_on_a_page(self) -> None:
+        sizes = histogram("size", "B", (4096, 1))
+        found = render.parse_record(record(histograms=[sizes], metrics=[IOPS]))
+        page = render.Page(tree({"fio/a": found}), None, None, {})
+        html = render.tree_page(page, "")
+        self.assertIn('</table></div><p class="note text-muted-sm">Samples:', html)
+        self.assertIn('<details class="histograms">', html)
+
+
+IOPS = {"name": "iops", "value": 1, "unit": "1/s", "better": "higher"}
 
 
 class KernelLog(unittest.TestCase):

@@ -448,6 +448,35 @@ About is Octicons', under MIT.
   has no row of run time, which a series has against its base. Two
   entries of kvcache-bench that the build of vLLM alone set apart had
   one run each, and every row reads `too few samples`.
+- An entry whose runs counted histograms has them under its tables of
+  metrics, closed, as its device and its resources are: a monitor
+  beside one benchmark counts some 30, a latency and a size for each
+  class of command and an alignment for each size, and open they are
+  several screens before the output. The line that opens them says how
+  many they are and of how many runs. Each histogram inside is closed
+  too, under its name, its unit and its total, with a row for each
+  bucket: its values, its count, its share of the total in percent and a
+  bar. They are not grouped: a name is the producer's, and a prefix
+  read out of it would follow one producer's own. The counts are added
+  over the runs on machines like the latest run's, the runs a metric's
+  samples are of, and the note counts those left out. Buckets of two
+  runs are one where both bounds are the same; a run that counted by
+  other bounds keeps its buckets, in their place by where they start. A
+  median of each bucket would give counts that add up to no run's total.
+  A bucket of one value reads as the value, and any other as
+  `[4 KiB, 8 KiB)`, which says that the end is not counted. Bytes are in
+  the largest binary unit that holds a bound whole, so none is rounded,
+  and nanoseconds in the largest unit they fill, to three digits: a
+  log2 bound, 1048576 ns, is a round number in no unit, and the cell's
+  title keeps it as recorded. A share under 0.05% reads `<0.1%`, since
+  12 of 70 million read as `0.0%`, a bucket that counted nothing. A bar
+  is as long as its count is to the largest count of its histogram, as
+  bpftrace draws one: against the total, the bars of a histogram spread
+  over twenty buckets are all short. The content security policy
+  allows no `style` attribute, so a bar is the `rect` of an SVG, as the
+  charts' marks are. Nothing sets the histograms of a series against
+  its base's, or an entry's against its reference's: a distribution has
+  no better way (`designs/format.md`), and each entry shows its own.
 - The head of an entry whose runs measured numbers gives how many ran
   and their time together, `10 runs, 300 s total`, where they are more
   than one, and the run's line says `latest of 10 runs` before that

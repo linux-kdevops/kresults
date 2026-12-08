@@ -323,6 +323,11 @@ td.num, th.num { text-align: right; }
 .error { color: var(--status-error); }
 /* A queue attribute a series' kernel made otherwise than its base's. */
 tr.unlike td { color: var(--warn-text); font-weight: 600; }
+/* The policy allows no style attribute, so a histogram's bar is the rect
+   of an SVG, stretched over its cell. */
+td.bar { width: 40%; vertical-align: middle; }
+svg.bar { display: block; width: 100%; height: 10px; }
+.histograms details { margin: 4px 8px; }
 .suite { white-space: nowrap; margin-right: 8px; }
 .nowrap { white-space: nowrap; }
 dl { display: grid; grid-template-columns: 120px 1fr; gap: 4px 8px; margin: 0; }
@@ -883,6 +888,22 @@ class Metric:
     higher: bool
 
 
+# A bucket of a histogram by its bounds: its start, and its end or None.
+type Bucket = tuple[int, int | None]
+
+
+@dataclass(frozen=True, slots=True)
+class Histogram:
+    """A distribution a run counted: each bucket's start, end and count.
+
+    A bucket of one value has no end.
+    """
+
+    name: str
+    unit: str
+    buckets: tuple[tuple[int, int | None, int], ...]
+
+
 @dataclass(frozen=True, slots=True)
 class Invocation:
     """Who ran an entry's command, where, when, for how long and on what."""
@@ -900,6 +921,7 @@ class Invocation:
     resources: tuple[Figure, ...] = ()
     server: tuple[Figure, ...] = ()
     metrics: tuple[Metric, ...] = ()
+    histograms: tuple[Histogram, ...] = ()
     # The kinds of warning its kernel log held, or None where none was read.
     fingerprint: tuple[str, ...] | None = None
     # "sha256:" and the hash of its kernel log, kept for a run of a series
@@ -1349,6 +1371,10 @@ def parse_resources(invocation: Mapping[str, object], field: str) -> tuple[Figur
     return tuple(found)
 
 
+# What every bucket of a histogram has.
+COUNTED = ("from", "count")
+
+
 def parse_metric(data: object) -> Metric:
     fields = json_object(data, "a metric is not a JSON object")
     value = member(fields, "value")
@@ -1363,6 +1389,17 @@ def parse_metric(data: object) -> Metric:
         raise RecordError("a metric's better is neither higher nor lower")
     name, unit = (want(fields, field, str, "a string") for field in ("name", "unit"))
     return Metric(name, number, unit, better == "higher")
+
+
+def parse_histogram(data: object) -> Histogram:
+    fields = json_object(data, "a histogram is not a JSON object")
+    name, unit = (want(fields, field, str, "a string") for field in ("name", "unit"))
+    buckets: list[tuple[int, int | None, int]] = []
+    for one in items(fields, "buckets", empty=False):
+        bucket = json_object(one, "a bucket is not a JSON object")
+        start, count = (want(bucket, field, int, "an integer") for field in COUNTED)
+        buckets.append((start, optional(bucket, "to", int, "an integer"), count))
+    return Histogram(name, unit, tuple(buckets))
 
 
 def parse_pairs(
@@ -1462,6 +1499,11 @@ def parse_invocation(data: object) -> Invocation:
         metrics=(
             tuple(map(parse_metric, items(fields, "metrics")))
             if "metrics" in fields
+            else ()
+        ),
+        histograms=(
+            tuple(map(parse_histogram, items(fields, "histograms")))
+            if "histograms" in fields
             else ()
         ),
         fingerprint=(
@@ -6285,6 +6327,124 @@ def reference_html(entry: Record, reference: Record | None, anchor: str) -> str:
     )
 
 
+TIME_UNITS = ("\u00b5s", "ms", "s")
+# The units bound_text() gives a bound in a larger one of.
+SCALED = frozenset({"B", "ns"})
+# The width of a bar in its viewBox, which the stylesheet stretches to its cell.
+BAR = 100
+
+
+def bound_text(value: int, unit: str) -> str:
+    """A bucket's bound as a cell gives it, with its unit where it has one.
+
+    Bytes are in the largest binary unit that holds them whole, so that no
+    bound is rounded: 4 KiB, and 4097 B. Nanoseconds are in the largest
+    unit they fill, to three digits. A number of any other unit is as it
+    is, and its histogram's line names the unit.
+    """
+    if unit == "B":
+        named = "B"
+        for larger in BYTE_UNITS:
+            if not value or value % 2**10:
+                break
+            value, named = value // 2**10, larger
+        return f"{value} {named}"
+    if unit == "ns":
+        time, named = float(value), "ns"
+        for larger in TIME_UNITS:
+            if abs(time) < 10**3:
+                break
+            time, named = time / 10**3, larger
+        return f"{float(f'{time:.3g}'):g} {named}"
+    return str(value)
+
+
+def bucket_text(start: int, end: int | None, unit: str) -> str:
+    """A bucket's values: the one it counts, or [start, end) of those it does."""
+    if end is None:
+        return bound_text(start, unit)
+    return f"[{bound_text(start, unit)}, {bound_text(end, unit)})"
+
+
+def summed(runs: Iterable[Invocation]) -> dict[tuple[str, str], Counter[Bucket]]:
+    """The histograms of runs by name and unit, each bucket's counts added.
+
+    Buckets are one where both bounds are the same, and any other stays
+    as its run counted it (README.md).
+    """
+    found: dict[tuple[str, str], Counter[Bucket]] = {}
+    for run in runs:
+        for histogram in run.histograms:
+            counts = found.setdefault((histogram.name, histogram.unit), Counter())
+            for start, end, count in histogram.buckets:
+                counts[start, end] += count
+    return found
+
+
+def histogram_html(name: str, unit: str, counts: Mapping[Bucket, int]) -> str:
+    """One histogram, closed: a row for each bucket with its count, share and bar.
+
+    A bar is as long as its bucket's count is to the largest of them.
+    """
+    total, most = sum(counts.values()), max(counts.values())
+    rows = ""
+    # A bucket of one value comes before a range that starts at it.
+    ordered = sorted(counts, key=lambda bucket: (bucket[0], bucket[1] or bucket[0]))
+    for start, end in ordered:
+        count = counts[start, end]
+        # A bound given in a larger unit keeps the number its record has.
+        exact = f"{bucket_text(start, end, '')} {unit}"
+        title = f' title="{exact}"' if unit in SCALED else ""
+        share = f"{100 * count / total:.1f}%"
+        rows += (
+            f"<tr><td{title}>{bucket_text(start, end, unit)}</td>"
+            f'<td class="num">{count}</td>'
+            f'<td class="num">{"&lt;0.1%" if share == "0.0%" else share}</td>'
+            f'<td class="bar"><svg class="bar s1" viewBox="0 0 {BAR} 1"'
+            ' preserveAspectRatio="none" aria-hidden="true">'
+            f'<rect width="{num(BAR * count / most)}" height="1"/></svg></td></tr>'
+        )
+    label = f"{name} ({unit})" if unit else name
+    head = stats_cells("th", ["Bucket", "Count", "Share", ""], 1)
+    return (
+        f'<details><summary class="text-muted-sm">{mono(label)}'
+        f" {total} in {plural(len(counts), 'bucket')}</summary>"
+        f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
+        f"<tbody>{rows}</tbody></table></div></details>"
+    )
+
+
+def histograms_html(entry: Record) -> str:
+    """The histograms an entry's runs counted, closed, each one closed inside.
+
+    The counts are added over the runs on machines like the latest run's,
+    as a metric's samples are those runs'. Nothing is set against a base
+    or a reference: a distribution has no better way (designs/site.md).
+    """
+    counted = [run for run in entry.invocations if run.histograms]
+    runs = [run for run in counted if entry.host and run.host.kind == entry.host.kind]
+    if not (found := summed(runs)):
+        return ""
+    note = (
+        "Counts are added over the runs. [a, b) counts a value from a up to b,"
+        " and not b. A bar is as long as its count is to the largest of its"
+        " histogram."
+    )
+    if left := len(counted) - len(runs):
+        note += (
+            f" Runs on another machine type than the latest run are left out: {left}."
+        )
+    return (
+        '<details class="histograms"><summary class="text-muted-sm">Histograms:'
+        f" {len(found)}, of {plural(len(runs), 'run')}</summary>"
+        f'<p class="note text-muted-sm">{note}</p>'
+        + "".join(
+            histogram_html(name, unit, counts) for (name, unit), counts in found.items()
+        )
+        + "</details>"
+    )
+
+
 def kmsg_html(page: Page, key: str) -> str:
     """The kernel log of the series' latest run that regressed, with its new kinds.
 
@@ -6573,7 +6733,7 @@ def entry_html(  # noqa: PLR0913
         body += differing if differing != differ else ""
         body += apart_note(apart[0]) + queue_html(comparison)
         body += metrics_html(entry, comparison, series=page.series is not None)
-        body += reference
+        body += reference + histograms_html(entry)
         base = base_href(page, key, root, base_ids, one)
         if entry is latest:
             body += outputs_of(page, key, comparison, anchor, base)

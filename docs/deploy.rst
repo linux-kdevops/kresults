@@ -552,6 +552,10 @@ ran the same job and differ in their tools alone, as a benchmark alone and
 beside a monitor, are set against one of them in a second table: the entry
 whose tools every other ran too, or else the first that started.
 
+Where the runs counted histograms, the entry has them under its tables, closed:
+each with the counts of the runs added, and a row for each bucket with its
+count, its share of the histogram and a bar.
+
 ``--list`` in place of ``--output`` prints the :term:`series <Series>` of
 one project instead, a line each and the newest first, and writes nothing:
 
