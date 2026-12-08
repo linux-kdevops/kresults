@@ -1014,6 +1014,69 @@ class RecordTest(unittest.TestCase):
         only = {"io": {"stalled_seconds": 2.5}}
         self.assertEqual(invocation["resources"], RESOURCES | only)
 
+    def test_a_run_filed_later_holds_the_status_of_the_tool_it_wrapped(self) -> None:
+        left = (
+            "machine.arch:riscv64",
+            "machine.cpus:2",
+            "machine.cpuinfo:model name\t: Example CPU",
+            "machine.meminfo:MemTotal:        2048 kB",
+            "ExecMainStartTimestamp=@1700000000",
+            "ExecMainStartTimestampMonotonic=1000000",
+            "ExecMainExitTimestampMonotonic=3500000",
+            "ExecStart={ path=/t/sparse ; argv[]=/t/sparse ; ignore_errors=no }",
+            "EXIT_CODE=exited",
+            "EXIT_STATUS=0",
+        )
+        lines = [b"$ cd /home/a/linux\n", b"$$ nproc\n"]
+        lines += [b"example.c:1: warning: example\n", b"tool: EXIT_STATUS=2\n"]
+        lines += [f"unit: {line}\n".encode() for line in left]
+        self.make(f"--unit={self.printed}", *lines, EXIT_STATUS="0")
+        (entry,) = self.entries()
+        self.assertEqual((entry["status"], entry["exit"]), ("fail", 2))
+        self.assertNotIn("tool: ", json.dumps(entry))
+        # Bash's trace names the tree's path, which is no line of the tool.
+        self.assertNotIn("/home/a/linux", json.dumps(entry))
+        self.assertNotIn("nproc", json.dumps(entry))
+        self.assertIn("example.c:1: warning: example", json.dumps(entry))
+
+    def test_a_run_filed_later_is_read_from_what_its_unit_left(self) -> None:
+        left = (
+            "cpu.stat:usage_usec 1500000",
+            "memory.peak:4096",
+            "machine.arch:riscv64",
+            "machine.cpus:2",
+            "machine.cpuinfo:model name\t: Example CPU",
+            "machine.meminfo:MemTotal:        2048 kB",
+            "ExecMainStartTimestamp=@1700000000",
+            "ExecMainStartTimestampMonotonic=1000000",
+            "ExecMainExitTimestampMonotonic=3500000",
+            (
+                "ExecStart={ path=/usr/bin/make ; argv[]=/usr/bin/make -s"
+                " ; ignore_errors=no ; start_time=[@1700000000] }"
+            ),
+            "Environment=PATH=/usr/bin KCFLAGS=-O3",
+            "EXIT_CODE=exited",
+            "EXIT_STATUS=2",
+        )
+        lines = [b"example.c:1: error: example\n"]
+        lines += [f"unit: {line}\n".encode() for line in left]
+        # The environment says another run passed: the file is this run's.
+        self.make(f"--unit={self.printed}", *lines, EXIT_STATUS="0")
+        (entry,) = self.entries()
+        (invocation,) = entry["invocations"]
+        self.assertEqual((entry["status"], entry["exit"]), ("fail", 2))
+        self.assertEqual(entry["env"], {"KCFLAGS": "-O3"})
+        self.assertNotIn("unit: ", json.dumps(entry))
+        self.assertEqual(invocation["started"], "2023-11-14T22:13:20Z")
+        self.assertEqual(invocation["seconds"], 2.5)
+        self.assertEqual(invocation["line"], "/usr/bin/make -s")
+        self.assertEqual(invocation["resources"]["cpu"], {"seconds": 1.5})
+        self.assertEqual(invocation["resources"]["memory"], {"peak": 4096})
+        self.assertEqual(
+            invocation["machine"],
+            {"arch": "riscv64", "cpu": "Example CPU", "cpus": 2, "memory": 2097152},
+        )
+
     def test_no_resources_without_a_cgroup(self) -> None:
         self.make()
         (invocation,) = self.entries()[0]["invocations"]

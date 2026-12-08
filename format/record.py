@@ -14,6 +14,16 @@ from.
     systemd-run --user --unit=NAME --wait -p StandardError=append:FILE \
         -p ExecStopPost='krecord --output-file FILE ...' make
 
+--unit FILE files a run after its unit is gone. The unit's ExecStopPost=
+printed to FILE, each line after "unit: ", what this program otherwise
+reads of the unit while it stops: the lines of its cgroup's files as
+FILE:LINE, the machine's as machine.NAME:LINE, what `systemctl show` says
+of ExecStart, Environment and the three ExecMain timestamps as NAME=VALUE,
+and EXIT_CODE and EXIT_STATUS. FILE is usually an --output-file too, and
+the marked lines are in no record's output. Where the unit's command wraps
+a tool and exits with whether the tool ran, it prints the tool's own status
+as "tool: EXIT_STATUS=N", and the record holds that one.
+
 --skip REGEX files a run whose output holds a line the expression matches
 as a skip, with the first such line alone as its output: the line a tool
 prints where it did none of its work, whatever its exit status.
@@ -47,6 +57,18 @@ OS_RELEASE = Path("/etc/os-release")
 MEMINFO = Path("/proc/meminfo")
 SELF_CGROUP = Path("/proc/self/cgroup")
 CGROUPS = Path("/sys/fs/cgroup")
+# A run that is filed later: the file, where --unit names one, that holds
+# what the unit's ExecStopPost= printed of it, each line after MARK. A
+# line is one of the manager's show, EXIT_CODE or EXIT_STATUS, as
+# NAME=VALUE, or one of a file of the unit's cgroup or of the machine, as
+# FILE:LINE.
+UNIT: list[Path] = []
+MARK = "unit: "
+# What the unit's command printed of the tool it wraps, in the same file.
+TOOL = "tool: "
+# A line Bash traced of the unit's command, which names the tree's path:
+# two runs of one tool then differ by it and by nothing the tool printed.
+TRACE = re.compile(r"\$+ ")
 CPUS = Path("/sys/devices/system/cpu")
 # The units lscpu gives a cache's size in.
 BINARY = {"KiB": 2**10, "MiB": 2**20, "GiB": 2**30}
@@ -723,7 +745,11 @@ def env_of(args: argparse.Namespace, first: str) -> dict[str, str]:
     --env's.
     """
     names = dict.fromkeys([*listed(args.project)["env"].get(first, []), *args.env])
-    return {name: os.environ[name] for name in names if os.environ.get(name)}
+    environ: Mapping[str, str] = os.environ
+    if UNIT:
+        # The unit's variables, as the manager shows them in one line.
+        environ = dict(word.split("=", 1) for word in shown("Environment").split())
+    return {name: environ[name] for name in names if environ.get(name)}
 
 
 def ran(args: argparse.Namespace, command: str, top: str) -> Json:
@@ -770,12 +796,27 @@ def printed_in(files: Sequence[Path]) -> list[str]:
     return printed
 
 
+def left() -> list[str]:
+    """Return the lines the unit left of its run, without their mark."""
+    if not UNIT:
+        return []
+    said = UNIT[0].read_text("utf-8", errors="replace").splitlines()
+    return [line.removeprefix(MARK) for line in said if line.startswith(MARK)]
+
+
+def shown(name: str, *options: str) -> str:
+    """Return a property of the unit: from what it left, or from the manager."""
+    if UNIT:
+        return find(rf"^{name}=(.*)$", "\n".join(left()))
+    unit = Path(cgroup()).name
+    show = ("systemctl", "--user", "show", "--value", *options)
+    return unit and run(*show, f"--property={name}", "--", unit)
+
+
 def started_at() -> int:
     """Return when the unit's command started, in seconds since the epoch."""
     # The cgroup's last part is the unit's name.
-    name = Path(cgroup()).name
-    show = ("systemctl", "--user", "show", "--value", "--timestamp=unix")
-    at = name and run(*show, "--property=ExecMainStartTimestamp", "--", name)
+    at = shown("ExecMainStartTimestamp", "--timestamp=unix")
     started = find(r"^@(\d+)$", at)
     need(started, "the service manager does not say when the command started")
     return int(started)
@@ -787,12 +828,7 @@ def lasted() -> float | None:
     The manager stamps its start and its exit on the clock that never
     steps, in microseconds.
     """
-    name = Path(cgroup()).name
-    show = ("systemctl", "--user", "show", "--value")
-    stamps = [
-        name and run(*show, f"--property=ExecMain{end}TimestampMonotonic", "--", name)
-        for end in ("Start", "Exit")
-    ]
+    stamps = [shown(f"ExecMain{end}TimestampMonotonic") for end in ("Start", "Exit")]
     if not all(stamp.isdigit() and int(stamp) for stamp in stamps):
         return None
     return max(0.0, round((int(stamps[1]) - int(stamps[0])) / 10**6, 3))
@@ -925,6 +961,14 @@ def resources_in(directory: Path | None, field: str = "resources") -> Json:
 
 def resources() -> Json:
     """Return what the kernel counted of this process's cgroup: the unit's."""
+    if UNIT:
+        # The files of the cgroup again, from the lines the unit left.
+        with tempfile.TemporaryDirectory() as copy:
+            for line in left():
+                if found := re.match(r"([a-z]+\.[a-z.]+):(.*)$", line):
+                    with (Path(copy) / found[1]).open("a", encoding="utf-8") as file:
+                        file.write(found[2] + "\n")
+            return resources_in(Path(copy))
     # Without a cgroup v2 path, CGROUPS alone would be the whole machine's.
     directory = f"{CGROUPS}{cgroup()}"
     return resources_in(Path(directory)) if directory != str(CGROUPS) else {}
@@ -1029,6 +1073,18 @@ def os_of(text: str) -> Json:
 
 def machine() -> Json:
     """Return the machine this program runs on, as an invocation names one."""
+    if UNIT:
+        # The machine the unit ran on, which is not always this one.
+        said = "\n".join(left())
+        named = "\n".join(re.findall(r"^machine\.lscpu:(.*)$", said, re.MULTILINE))
+        model = find(r"^machine\.cpuinfo:model name\s*:\s*(.+)$", said)
+        memory = find(r"^machine\.meminfo:MemTotal:\s*(\d+) kB$", said)
+        return {
+            "arch": find(r"^machine\.arch:(.*)$", said),
+            "cpu": model or cpu_of(named),
+            "cpus": int(find(r"^machine\.cpus:(\d+)$", said) or 0),
+            "memory": int(memory or 0) * 1024,
+        } | processors_of(named, "")
     lscpu = run("lscpu")
     governors = CPUS.glob("cpu[0-9]*/cpufreq/scaling_governor")
     return {
@@ -1087,9 +1143,7 @@ def line_of(shown: str) -> str:
 
 def ran_as(top: str) -> str:
     """Return the command line the manager ran in the unit, or "" where none says."""
-    name = Path(cgroup()).name
-    show = ("systemctl", "--user", "show", "--value", "--property=ExecStart")
-    line = line_of(name and run(*show, "--", name))
+    line = line_of(shown("ExecStart"))
     return output_of([line], top).rstrip("\n") if line else ""
 
 
@@ -1280,12 +1334,32 @@ def keep_job(directory: Path, job: bytes) -> None:
     write(directory / JOBS / name, job, "job")
 
 
+def ended(unit: Path | None) -> Mapping[str, str]:
+    """Return how the run ended, as the manager says it to an ExecStopPost=.
+
+    From the file that --unit names where it names one, which every later
+    reading of the unit then takes too, else from the environment.
+    """
+    UNIT[:] = [unit] if unit else []
+    if not UNIT:
+        return os.environ
+    how = {name: shown(name) for name in ("EXIT_CODE", "EXIT_STATUS")}
+    said = UNIT[0].read_text("utf-8", errors="replace").splitlines()
+    told = [line.removeprefix(TOOL) for line in said if line.startswith(TOOL)]
+    status = find(r"^EXIT_STATUS=(.*)$", "\n".join(told))
+    return how | ({"EXIT_STATUS": status} if status else {})
+
+
 def file_run(args: argparse.Namespace) -> None:
     """File the run the environment names, or raise why it leaves no record."""
-    environ = os.environ
+    environ = ended(args.unit)
     # The files take what this program prints too, as it inherits the unit's
     # standard output and error: read them before anything is printed.
-    printed = printed_in(args.output_file)
+    printed = [
+        line
+        for line in printed_in(args.output_file)
+        if not line.startswith((MARK, TOOL)) and not (args.unit and TRACE.match(line))
+    ]
     started = started_at()
     lab, top, commit = filed_from()
     config: Path | None = args.config
@@ -1430,6 +1504,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--output-file", type=Path, action="append", default=[], metavar="FILE"
     )
     parser.add_argument("--skip", action="append", default=[], metavar="REGEX")
+    parser.add_argument("--unit", type=Path, metavar="FILE")
     args = parser.parse_args(argv)
     if args.config and not (args.configuration or args.configuration_file):
         parser.error("--config needs --configuration or --configuration-file")

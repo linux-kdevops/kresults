@@ -78,6 +78,30 @@ stay when the unit ends: remove them before the unit runs again, or
 file again before ``ExecStopPost=`` runs, and leaves ``krecord`` nothing to
 read.
 
+A producer can file a run later, once the unit is gone, with
+``--unit FILE``. The unit's own ``ExecStopPost=`` then prints to ``FILE``
+what ``krecord`` would read of the unit, each line after ``unit:`` and a
+space:
+
+- a line of a file of the unit's cgroup, as ``cpu.stat:usage_usec 1500000``;
+- the machine, as ``machine.arch:x86_64``, ``machine.cpus:16``,
+  ``machine.cpuinfo:`` with the ``model name`` line of ``/proc/cpuinfo``,
+  ``machine.meminfo:`` with its ``MemTotal`` line, and ``machine.lscpu:``
+  with each line that ``lscpu`` prints;
+- ``ExecStart``, ``Environment``, ``ExecMainStartTimestamp`` and the two
+  ``ExecMain...TimestampMonotonic`` properties, as
+  ``systemctl show --timestamp=unix`` prints them;
+- ``EXIT_CODE`` and ``EXIT_STATUS``, as systemd gives them to
+  ``ExecStopPost=``.
+
+``krecord`` takes the run's times, command line, variables, exit status,
+resource usage and machine from those lines, so it may run on another
+machine than the unit did. The marked lines are left out of the record's
+output where ``FILE`` is an ``--output-file`` too. So is each line that
+Bash traced of the unit's command, which starts with ``$`` and a space:
+a trace names the tree's path, and two runs of one tool would differ by
+it alone.
+
 Records go to ``~/.local/state/krecords`` unless ``--records`` names
 another tree, and the run is ``manual`` unless ``--run`` names it. The
 record's name comes from the line of :src:`format/commands.json` whose
