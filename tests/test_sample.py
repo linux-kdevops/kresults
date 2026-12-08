@@ -500,6 +500,72 @@ class SampleTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.metrics(text), why)
 
+    def histograms(self, text: str) -> str:
+        """Return what filing a run with a histograms file said."""
+        (self.home / "histograms").write_text(text)
+        return self.file(f"--histograms={self.home / 'histograms'}")
+
+    def test_a_run_with_its_histograms(self) -> None:
+        # Lines of one name in any order, and a slot that counted nothing.
+        self.histograms(
+            "size\tB\t65536\t131072\t12\n"
+            "latency\tns\t1024\t2048\t5\n"
+            "size\tB\t4096\t\t70479594\n"
+            "size\tB\t8192\t\t0\n"
+            "empty\t\t0\t1\t0\n"
+        )
+        (entry,) = self.read()["entries"]
+        expected = [
+            {
+                "name": "size",
+                "unit": "B",
+                "buckets": [
+                    {"from": 4096, "count": 70479594},
+                    {"from": 65536, "to": 131072, "count": 12},
+                ],
+            },
+            {
+                "name": "latency",
+                "unit": "ns",
+                "buckets": [{"from": 1024, "to": 2048, "count": 5}],
+            },
+        ]
+        self.assertEqual(entry["invocations"][0]["histograms"], expected)
+        self.assertEqual(list(validate.check(self.records)), [])
+
+    def test_a_run_whose_histograms_counted_nothing_has_none(self) -> None:
+        self.histograms("size\tB\t4096\t\t0\n")
+        (entry,) = self.read()["entries"]
+        self.assertNotIn("histograms", entry["invocations"][0])
+
+    def test_a_histograms_file_that_cannot_be_read_leaves_no_record(self) -> None:
+        for text, why in (
+            ("size\tB\t1\t2\n", "1 is not five fields between tabs\n"),
+            ("\tB\t1\t2\t3\n", "1 names no histogram\n"),
+            ("size\tB\t1.5\t2\t3\n", "1: '1.5' is no integer\n"),
+            ("size\tB\t1\tmore\t3\n", "1: 'more' is no integer\n"),
+            ("size\tB\t1\t2\t-3\n", "1: '-3' is no count\n"),
+            ("size\tB\t1\t2\t\n", "1: '' is no count\n"),
+            ("size\tB\t2\t2\t0\n", "1: a bucket from 2 ends at 2\n"),
+            (
+                "size\tB\t1\t2\t3\nsize\tns\t2\t4\t3\n",
+                "2 gives size in 'ns', and it is in 'B'\n",
+            ),
+            (
+                "size\tB\t4\t8\t3\nsize\tB\t1\t5\t3\n",
+                "1: a bucket from 4 starts before 5, where the one before ends\n",
+            ),
+            (
+                "size\tB\t4\t\t3\nsize\tB\t4\t\t3\n",
+                "2: a bucket from 4 follows the bucket from 4\n",
+            ),
+        ):
+            with self.subTest(text=text):
+                said = self.histograms(text)
+                self.assertFalse(self.records.exists())
+                where = f"no record: {self.home / 'histograms'}:"
+                self.assertEqual(said.removeprefix(where), why)
+
     def test_what_is_not_given_right_leaves_no_record(self) -> None:
         said = self.file(started="yesterday")
         self.assertIn("--started yesterday is no time in UTC", said)

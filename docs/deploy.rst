@@ -426,6 +426,7 @@ file, and 0 for one filed already. One run of `fio`_ on a guest:
        --qemu ~/.local/bin/qemu-system-x86_64 --shape HEX \
        --device results/device.json \
        --metrics results/atomic-merge.metrics --job atomic-merge.fio \
+       --histograms results/atomic-merge.histograms \
        --resources results/atomic-merge.cgroup \
        --output-file results/atomic-merge.stderr \
        --config build/.config --configuration defconfig \
@@ -456,6 +457,20 @@ value improves, with a tab between them. A count has an empty unit:
    iops	12000	1/s	higher
    write_merges	3		higher
    clat_p99	850000	ns	lower
+
+``--histograms`` names a file of the distributions the run counted, one
+bucket a line: the name of its histogram, the unit of its bounds, where it
+starts, where it ends, and its count, with a tab between them. A bucket of
+one value has an empty end. The lines of one name make one histogram, in
+any order, and a line with a count of 0 is left out of the record:
+
+.. code-block:: text
+   :caption: results/atomic-merge.histograms
+
+   nvme_write_size	B	4096		70479594
+   nvme_write_size	B	65536	131072	12
+   nvme_write_latency	ns	8192	16384	0
+   nvme_write_latency	ns	16384	32768	70479606
 
 ``--resources`` names a directory with a copy of the files of the cgroup
 the command's unit ran in, made on the machine under test as the unit

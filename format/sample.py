@@ -37,6 +37,14 @@ name, its value, its unit and higher or lower, the way it improves, with
 a tab between them. --job names the job file the command ran, and --job-url
 its address at the commit that ran it, which the invocation keeps.
 
+--histograms names a file of the distributions the run counted, one
+bucket a line: its histogram's name, the unit of its bounds, where it
+starts, where it ends, which is empty for a bucket of one value, and its
+count, with a tab between them. The lines of one name make one histogram,
+in any order, each with the same unit. A line with a count of 0 is left
+out of the record, so a tool's histogram can be given slot by slot as
+the tool keeps it.
+
 --resources names a directory with a copy of the files of the cgroup the
 command's unit ran in, read once the unit ended: those RESOURCES of
 record.py names. The invocation keeps what they count as its resources,
@@ -81,6 +89,7 @@ from record import (
     machine_of,
     made_by,
     merged,
+    misplaced,
     need,
     output_of,
     parser_of,
@@ -100,6 +109,9 @@ NUMBER = re.compile(r"-?\d+(\.\d+)?([eE][-+]?\d+)?")
 BETTER = ("higher", "lower")
 # A line of --metrics: a name, a value, a unit and a way.
 FIELDS = 4
+# A line of --histograms: a name, a unit, both bounds and a count.
+BUCKET = 5
+WHOLE = re.compile(r"-?\d+")
 # What a device's file may hold. Nothing that names one device apart from
 # another of its model is among them, as a serial number is: a record is
 # published (README.md).
@@ -126,6 +138,51 @@ def metrics_in(file: Path) -> list[Json]:
         need(better in BETTER, f"{where}: {better!r} is neither higher nor lower")
         metrics[name] = {"name": name, "value": value, "unit": unit, "better": better}
     return list(metrics.values())
+
+
+def histograms_in(file: Path) -> list[Json]:
+    """Return the buckets a file holds, as an invocation's histograms."""
+    need(file.is_file(), f"{file} does not exist")
+    units: dict[str, str] = {}
+    counted: dict[str, list[tuple[int, Json]]] = {}
+    for number, line in enumerate(file.read_text("utf-8").splitlines(), 1):
+        where = f"{file}:{number}"
+        fields = line.split("\t")
+        need(len(fields) == BUCKET, f"{where} is not five fields between tabs")
+        name, unit, start, end, count = fields
+        need(name, f"{where} names no histogram")
+        first = units.setdefault(name, unit)
+        need(unit == first, f"{where} gives {name} in {unit!r}, and it is in {first!r}")
+        for text in (start, end or start):
+            need(WHOLE.fullmatch(text), f"{where}: {text!r} is no integer")
+        need(count.isascii() and count.isdigit(), f"{where}: {count!r} is no count")
+        bucket = {"from": int(start)} | ({"to": int(end)} if end else {})
+        why = misplaced(bucket, None)
+        need(not why, f"{where}: {why}")
+        if int(count):
+            counted.setdefault(name, []).append(
+                (number, bucket | {"count": int(count)})
+            )
+    histograms: list[Json] = []
+    for name, held in counted.items():
+        held.sort(key=lambda numbered: numbered[1]["from"])
+        buckets = [bucket for _, bucket in held]
+        for (number, bucket), before in zip(held, [None, *buckets], strict=False):
+            why = misplaced(bucket, before)
+            need(not why, f"{file}:{number}: {why}")
+        histograms.append({"name": name, "unit": units[name], "buckets": buckets})
+    return histograms
+
+
+def counted_in(args: argparse.Namespace) -> Json:
+    """Return the metrics and the histograms of the files the options name."""
+    files = (
+        ("metrics", args.metrics, metrics_in),
+        ("histograms", args.histograms, histograms_in),
+    )
+    return {
+        field: found for field, file, read in files if file and (found := read(file))
+    }
 
 
 def device_slug(model: str) -> str:
@@ -217,7 +274,7 @@ def file_sample(args: argparse.Namespace) -> None:
     printed = printed_in(args.output_file)
     if any(printed):
         entry["output"] = output_of(printed, top)
-    metrics = metrics_in(args.metrics) if args.metrics else []
+    counted = counted_in(args)
     machine = machine_of(args.machine) | {"virtual": args.qemu is not None}
     if args.device:
         machine["device"] = device = device_in(args.device)
@@ -229,7 +286,7 @@ def file_sample(args: argparse.Namespace) -> None:
         invocation["line"] = line
     invocation |= {"job_url": args.job_url} if args.job_url else {}
     invocation |= resources_in(args.resources) | resources_in(args.server, "server")
-    invocation |= {"metrics": metrics} if metrics else {}
+    invocation |= counted
     entry["invocations"] = [invocation | {"machine": machine}]
     filed = directory / args.output
     need(
@@ -264,6 +321,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--line", type=Path, metavar="FILE")
     parser.add_argument("--metrics", type=Path, metavar="FILE")
+    parser.add_argument("--histograms", type=Path, metavar="FILE")
     parser.add_argument("--job", type=Path, metavar="FILE")
     parser.add_argument("--job-url", metavar="URL")
     parser.add_argument("--shape", metavar="HEX")
