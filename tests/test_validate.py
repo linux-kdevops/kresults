@@ -1175,6 +1175,61 @@ class Validate(unittest.TestCase):
         first_entry(files, TEST)["invocations"][0]["metrics"] = [count]
         self.assert_problem(files, TEST, "'better' is a required property")
 
+    def test_histograms(self) -> None:
+        files = good()
+        exact, ranged = {"from": 4096, "count": 7}, {
+            "from": 8192,
+            "to": 16384,
+            "count": 1,
+        }
+        sizes: Json = {"name": "read_size", "unit": "B", "buckets": [exact, ranged]}
+        run = first_entry(files, TEST)["invocations"][0]
+        run["histograms"] = [sizes, {**sizes, "name": "latency", "unit": "ns"}]
+        self.assertEqual(problems(files), [])
+        broken: tuple[tuple[list[Json], str], ...] = (
+            ([], "should be non-empty"),
+            ([{**sizes, "name": ""}], "should be non-empty"),
+            ([{**sizes, "unit": None}], "is not of type 'string'"),
+            ([{**sizes, "better": "lower"}], "'better' was unexpected"),
+            ([{**sizes, "buckets": []}], "should be non-empty"),
+            ([{**sizes, "buckets": [{"from": 1}]}], "'count' is a required property"),
+            ([{**sizes, "buckets": [{**exact, "count": 0}]}], "less than the minimum"),
+            ([{**sizes, "buckets": [{**exact, "from": 0.5}]}], "not of type 'integer'"),
+            (
+                [{**sizes, "buckets": [{**ranged, "to": 8192}]}],
+                "from 8192 ends at 8192",
+            ),
+            (
+                [{**sizes, "buckets": [ranged, exact]}],
+                "a bucket from 4096 follows the bucket from 8192",
+            ),
+            (
+                [{**sizes, "buckets": [exact, exact]}],
+                "a bucket from 4096 follows the bucket from 4096",
+            ),
+            (
+                [{**sizes, "buckets": [ranged, {"from": 16383, "count": 1}]}],
+                "a bucket from 16383 starts before 16384",
+            ),
+            ([sizes, sizes], "has the histogram read_size twice in one invocation"),
+        )
+        for held, problem in broken:
+            with self.subTest(problem=problem):
+                run["histograms"] = held
+                self.assert_problem(files, TEST, problem)
+        run["histograms"] = [
+            {**sizes, "buckets": [ranged, {"from": 16384, "count": 1}]}
+        ]
+        self.assertEqual(problems(files), [])
+
+    def test_same_run_with_other_histograms(self) -> None:
+        files = good()
+        entries = at(files, SPARSE)["entries"]
+        entries.append({**entries[0], "invocations": [invocation()]})
+        counted = {"name": "size", "unit": "B", "buckets": [{"from": 1, "count": 2}]}
+        entries[1]["invocations"][0]["histograms"] = [counted]
+        self.assertEqual(problems(files), SAME_RUN)
+
     def test_job(self) -> None:
         files = good()
         first_entry(files, TEST)["job"] = CONFIG

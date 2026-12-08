@@ -239,6 +239,24 @@ of its file, and a reader refuses a file of any other number.
   samples, and nothing stores their spread: a figure kept beside them
   could disagree with them. The producer extracts the numbers, since a
   format that read fio's output would follow each tool's own.
+- A distribution a run counted is one of the invocation's `histograms`,
+  beside its `metrics`, and like them takes no part in whether two runs
+  are equal. It is no metric. A metric is one number with a better way,
+  which a reader sets against the base's, and a histogram of 30 buckets
+  kept as 30 metrics would be judged bucket by bucket. A distribution
+  has no better way, so a histogram has no `better`. A bucket names both
+  its bounds, `from` and `to`, and has no slot number: the monitors of
+  one benchmark count latencies by powers of two and I/O sizes by their
+  exact value, and a format of log2 slots would follow one tool's own,
+  as one that read fio's output would. A bucket without `to` is of the
+  one value. A bucket that counted nothing is not written: a log2
+  histogram of 64 slots fills a few of them, and a reader that adds two
+  runs matches their buckets by the bounds, which takes no empty one.
+  The bounds are integers, since two buckets are one where their bounds
+  are equal, and two fractions are equal or not by how each producer
+  printed them. A producer takes a unit small enough, as `ns`.
+  `validate` checks what no schema says: a name once in an invocation,
+  and each bucket after the one before it.
 - A benchmark's `resources` are those of its unit on the machine under
   test, which `krecord sample` reads from a copy of the unit's cgroup
   files, as `krecord blktests` reads a test's. `krecord sample` runs

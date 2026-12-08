@@ -19,7 +19,7 @@ import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from itertools import groupby
+from itertools import chain, groupby
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 
@@ -38,6 +38,7 @@ from record import (
     is_commit_in,
     is_message,
     known,
+    misplaced,
     names_of,
     release_of,
     run_of,
@@ -429,6 +430,25 @@ def check_logs(file: Path, place: Place, record: Record) -> Iterator[str]:
                 yield f"entry {number} names {KMSG}/{found[1]}.log, which is missing"
 
 
+def check_histograms(entry: Entry) -> Iterator[str]:
+    """Yield what the histograms of an entry's invocations break.
+
+    No schema says that a name is given once, nor how a bucket lies to
+    the bucket before it.
+    """
+    for one in entry["invocations"]:
+        named: set[str] = set()
+        for histogram in cast("list[dict[str, Any]]", one.get("histograms", [])):
+            name: str = histogram["name"]
+            if name in named:
+                yield f"has the histogram {name} twice in one invocation"
+            named.add(name)
+            buckets: list[dict[str, Any]] = histogram["buckets"]
+            for before, bucket in zip([None, *buckets], buckets, strict=False):
+                if why := misplaced(bucket, before):
+                    yield f"has in the histogram {name} {why}"
+
+
 def check_entries(place: Place, entries: list[Entry]) -> Iterator[str]:
     runs: dict[str, int] = {}
     # A series is read before any build of it.
@@ -436,7 +456,7 @@ def check_entries(place: Place, entries: list[Entry]) -> Iterator[str]:
     for number, entry in enumerate(entries, 1):
         if (first := runs.setdefault(run_of(entry), number)) != number:
             yield f"entry {number} is the run of entry {first}; add to its invocations"
-        for problem in check_entry(entry, built=built):
+        for problem in chain(check_entry(entry, built=built), check_histograms(entry)):
             yield f"entry {number} {problem}"
 
 

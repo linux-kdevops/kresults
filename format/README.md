@@ -445,6 +445,35 @@ else keeps how they spread: a reader computes what it shows from them,
 and sets samples against each other only where they are of like machines
 (above).
 
+An invocation may carry `histograms` too, the distributions that run
+counted, as a monitor beside a benchmark counts the size of each I/O.
+Each has:
+
+- `name`: what was counted, as the producer names it, once in an
+  invocation: `nvme_read_size`;
+- `unit`: the unit of its buckets' bounds, `ns` or `B`, and empty for a
+  plain number;
+- `buckets`: at least one, each with `from`, the lowest value it counts,
+  `to`, the value it ends before, and `count`, how many values it
+  counted. A bucket without `to` counts the one value `from`, as an
+  exact I/O size.
+
+```json
+{"name": "nvme_read_size", "unit": "B",
+ "buckets": [{"from": 4096, "count": 70479594},
+             {"from": 65536, "to": 131072, "count": 12}]}
+```
+
+Both bounds are integers, and `to` is greater than `from`. The buckets
+ascend by `from` and none overlaps another: each starts after the start
+of the bucket before it, and not before that bucket's `to`. A bucket
+that counted nothing is not written, so a `count` is 1 or more. The
+buckets need not be of one width, nor powers of two: the producer writes
+the bounds its tool counted by. A histogram has no `better`, since a
+distribution is read and not judged. Like `metrics`, histograms take no
+part in whether two runs are equal. A reader adds the counts of two
+runs' buckets where both bounds are the same.
+
 Invocations are kept oldest first.
 
 ## Record paths

@@ -207,6 +207,25 @@ def run_of(entry: Mapping[str, object]) -> str:
     return json.dumps({**entry, "output": output, "invocations": []}, sort_keys=True)
 
 
+def misplaced(bucket: Json, before: Json | None) -> str | None:
+    """Return why a histogram cannot hold bucket after before, or None.
+
+    A bucket ends after it starts. It starts after the start of the bucket
+    before it, and not before that bucket's end (README.md).
+    """
+    start = bucket["from"]
+    if "to" in bucket and bucket["to"] <= start:
+        return f"a bucket from {start} ends at {bucket['to']}"
+    if before is None:
+        return None
+    if start <= before["from"]:
+        return f"a bucket from {start} follows the bucket from {before['from']}"
+    if start < before.get("to", start):
+        end = before["to"]
+        return f"a bucket from {start} starts before {end}, where the one before ends"
+    return None
+
+
 def ran_of(entry: Mapping[str, object]) -> str:
     """Return what an entry ran, less all it reported and who ran it."""
     ran = {key: value for key, value in entry.items() if key not in REPORTED}
