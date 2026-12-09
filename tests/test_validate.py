@@ -506,6 +506,32 @@ class Validate(unittest.TestCase):
         first_entry(files, TEST)["invocations"][0]["machine"]["virtual"] = "yes"
         self.assert_problem(files, TEST, "is not of type 'boolean'")
 
+    def test_the_distribution_and_the_command_line_of_a_machine(self) -> None:
+        for held, problem in (
+            ({"os": {"id": "debian", "version": "13"}}, None),
+            ({"os": {"id": "nixos"}}, None),
+            ({"os": {"version": "13"}}, "'id' is a required property"),
+            ({"os": {"id": "debian", "version": 13}}, "is not of type 'string'"),
+            ({"os": {"id": "debian", "name": "Debian"}}, "Additional properties"),
+            ({"cmdline": "root=/dev/nvme0n1p2 rw mitigations=off"}, None),
+            ({"cmdline": "rw kernel.hostname=a"}, None),
+            ({"cmdline": ""}, "should be non-empty"),
+            ({"cmdline": "BOOT_IMAGE=/vmlinuz rw"}, "should not be valid"),
+            ({"cmdline": 'rw "BOOT_IMAGE=/a b"'}, "should not be valid"),
+            ({"cmdline": "rw root=PARTUUID=0a1b"}, "should not be valid"),
+            ({"cmdline": "root=LABEL=root"}, "should not be valid"),
+            ({"cmdline": "root=/dev/disk/by-id/nvme-S4EW"}, "should not be valid"),
+            ({"cmdline": "rw systemd.hostname=fio-1"}, "should not be valid"),
+            ({"cmdline": "hostname=fio-1"}, "should not be valid"),
+        ):
+            with self.subTest(held=held):
+                files = good()
+                first_entry(files, TEST)["invocations"][0]["machine"] |= held
+                if problem is None:
+                    self.assertEqual(problems(files), [])
+                else:
+                    self.assert_problem(files, TEST, problem)
+
     def test_a_run_names_the_kernel_log_its_commit_keeps(self) -> None:
         log = "[    1.000000] WARNING: at block/blk-core.c:1\n"
         digest = hashlib.sha256(log.encode()).hexdigest()

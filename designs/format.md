@@ -313,6 +313,29 @@ of its file, and a reader refuses a file of any other number.
   as the kernel. Only `krecord sample` writes them, from a query the
   producer kept on the machine under test. krecord runs no `nvidia-smi`
   itself: the one on its PATH need not be the driver's.
+- A `machine` names its distribution, as `os`, and its kernel command
+  line, as `cmdline`, and both take part in whether two runs were on
+  like machines. `mitigations=off`, `isolcpus` and a count of huge pages
+  move a benchmark's numbers, as a distribution's libraries and services
+  do, and no other fact of two such machines differs. `os` holds the
+  `ID` and the `VERSION_ID` of os-release alone: the file's other names
+  say the same for people. The command line is one string and no map of
+  parameters, since a parameter may come twice and some have no value.
+  The producer copies the two files and `krecord` reads them, as it does
+  `cpuinfo`: the words a published record leaves out are then one rule
+  for every producer, and the schema refuses a command line that holds
+  one. A word is left out by the rule on a device's serial number. A
+  UUID or a label of a file system and a link of `/dev/disk/by-id` name
+  one installation, and a host name is the machine's name, which a
+  `machine` never holds. `BOOT_IMAGE=` names the kernel's version, which
+  the commit gives, and with it no series would be on a machine like its
+  base's. A device by the kernel's name stays, as `root=/dev/nvme0n1p2`:
+  it names no serial number, and where the root lies is part of what
+  ran. The cost is that a boot that numbers its drives otherwise is
+  unlike the one before it. Any other path stays too, as the `init=` of
+  a NixOS system, a store path: two systems are two machines.
+  `krecord run` records neither fact of the host it runs on: its runs
+  are builds and checks, and none has a metric to set against another.
 - A benchmark's record is named for the model of its device, as a slug.
   A kernel's name, `nvme0n1`, moves between boots, and a link of
   `/dev/disk/by-id` holds the serial number and made a path of several

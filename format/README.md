@@ -329,6 +329,29 @@ GPUs in `gpu`:
 - `cuda`: the newest CUDA release that driver takes, where nvidia-smi
   says it.
 
+A `machine` whose producer kept its `/etc/os-release`, as the file
+`os-release` beside its other facts, names its distribution in `os`:
+
+- `id`: the file's `ID`, as `debian`;
+- `version`: its `VERSION_ID`, as `13`, left out where the file has
+  none, as that of a rolling release.
+
+A `machine` whose producer kept its `/proc/cmdline`, as the file
+`cmdline`, has the kernel command line in `cmdline`: the words of the
+file with one space between them. The records are published, so a word
+that names the machine, or one installation or device apart from
+another, is left out:
+
+- one that starts with `BOOT_IMAGE=`, whose path names the kernel's
+  version, which the record has, and on some systems a UUID;
+- one that starts with `hostname=` or `systemd.hostname=`;
+- one that holds `UUID=`, `LABEL=` or `/dev/disk/by-`, as a
+  `root=PARTUUID=` and a `resume=/dev/disk/by-uuid/` do.
+
+Words in double quotes are one word, as the kernel reads them. A device
+by the kernel's name stays, as `root=/dev/nvme0n1p2`: it holds no serial
+number. A command line with no word left is not recorded.
+
 A `machine` may also say whether it is `virtual`, a guest of a
 hypervisor: `true` or `false`, and absent where the producer does not
 say. `krecord sample` writes `true` for a run given the QEMU the machine

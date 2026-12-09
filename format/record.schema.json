@@ -455,6 +455,34 @@
                 }
               }
             },
+            "os": {
+              "description": "The distribution the machine ran, as its /etc/os-release names it; absent where the producer kept no such file",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "id": {
+                  "description": "os-release's ID, such as debian",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "version": {
+                  "description": "os-release's VERSION_ID, such as 13; absent where the file has none, as a rolling release's",
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "cmdline": {
+              "description": "The kernel command line, /proc/cmdline, its words with one space between them, less each word that names the machine, or one installation or device apart from another: one that starts with BOOT_IMAGE=, hostname= or systemd.hostname=, and one that holds UUID=, LABEL= or /dev/disk/by-; absent where the producer kept no command line",
+              "type": "string",
+              "minLength": 1,
+              "not": {
+                "pattern": "(^| )\"?(BOOT_IMAGE|hostname|systemd\\.hostname)=|UUID=|LABEL=|/dev/disk/by-"
+              }
+            },
             "virtual": {
               "description": "Whether the machine is a guest of a hypervisor; absent where the producer does not say",
               "type": "boolean"
