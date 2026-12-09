@@ -366,7 +366,10 @@ test, as the producer read it on the machine:
  "queue": {"logical_block_size": "4096",
            "atomic_write_max_bytes": "65536",
            "scheduler": "[none] mq-deadline"},
- "nvme": {"nsfeat": 118, "nawun": 15, "awupf": 15, "mdts": 7}}
+ "nvme": {"nsfeat": 118, "nawun": 15, "awupf": 15, "mdts": 7},
+ "smart": {"critical_warning": 0, "percent_used": 3,
+           "data_units_written": 81234567},
+ "filesystem": {"type": "ext4", "options": ["rw", "noatime"]}}
 ```
 
 - `model`: the model the device reports;
@@ -377,14 +380,24 @@ test, as the producer read it on the machine:
   each name with the string sysfs prints;
 - `nvme`: fields of the NVMe Identify Controller and Identify Namespace
   structures that the block layer does not show, each by its name there,
-  with its number or its text.
+  with its number or its text;
+- `smart`: fields of the device's SMART / Health Information log as the
+  producer read it before the run started, each by its name there, with
+  its integer;
+- `filesystem`: the file system the benchmark's files lay on, where it
+  ran on a file system and not on the device itself: its `type`, as
+  `ext4`, and its mount `options`, each as the kernel lists it and in
+  the kernel's order.
 
-A name in `queue` or `nvme` is of lowercase letters, digits and `_`. A
-device has no other field. The records are published, so nothing that
-tells one device from another of its model is recorded: no serial
-number, wwid, uuid, nguid or eui. The producer assembles the object, as
-it extracts the metrics. `queue` is what the kernel under test makes of
-the device, so a series may change it, and it takes no part in whether
+A name in `queue`, `nvme` or `smart` is of lowercase letters, digits and
+`_`. An integer of `smart` has no bound: the NVMe log counts data units
+and commands in 128 bits, and a reader that keeps a JSON number as a
+double has a count past 2^53 rounded. A device has no other field. The
+records are published, so nothing that tells one device from another of
+its model is recorded: no serial number, wwid, uuid, nguid or eui. The
+producer assembles the object, as it extracts the metrics. `queue` is
+what the kernel under test makes of the device, so a series may change
+it, and `smart` changes with every run. Neither takes part in whether
 two runs were on like machines; every other field of a `machine` does.
 
 An invocation may also carry `resources`, the resource usage of the run,

@@ -494,6 +494,33 @@ class Validate(unittest.TestCase):
             (device | {"queue": {"Scheduler": "none"}}, "does not match"),
             (device | {"nvme": {"mdts": 7.5}}, "is not of type 'integer', 'string'"),
             (device | {"nvme": {"MDTS": 7}}, "does not match"),
+            (device | {"smart": {"percent_used": 3, "data_units_read": 2**70}}, None),
+            (device | {"smart": {"percent_used": "3"}}, "is not of type 'integer'"),
+            (device | {"smart": {"percent_used": 2.5}}, "is not of type 'integer'"),
+            (device | {"smart": {"Percent-Used": 3}}, "does not match"),
+            (device | {"filesystem": {"type": "xfs", "options": ["rw"]}}, None),
+            (device | {"filesystem": {"type": "xfs", "options": list[str]()}}, None),
+            (device | {"filesystem": {"type": "xfs"}}, "'options' is a required"),
+            (device | {"filesystem": {"options": ["rw"]}}, "'type' is a required"),
+            (
+                device | {"filesystem": {"type": "xfs", "options": "rw,noatime"}},
+                "is not of type 'array'",
+            ),
+            (
+                device | {"filesystem": {"type": "xfs", "options": ["rw", ""]}},
+                "should be non-empty",
+            ),
+            (
+                device
+                | {
+                    "filesystem": {
+                        "type": "xfs",
+                        "options": list[str](),
+                        "uuid": "0a1b",
+                    }
+                },
+                "Additional properties are not allowed",
+            ),
         ):
             with self.subTest(held=held):
                 files = good()

@@ -666,6 +666,40 @@
               "string"
             ]
           }
+        },
+        "smart": {
+          "description": "Fields of the device's SMART / Health Information log as the producer read it before the run started, each by its name there, such as percent_used. A count has no bound, and one past 2^53 is not exact in a reader that keeps a number as a double",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "filesystem": {
+          "description": "The file system the benchmark's files lay on; absent for a run on the device itself",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "options"
+          ],
+          "properties": {
+            "type": {
+              "description": "The file system's type as the kernel names it, such as ext4",
+              "type": "string",
+              "minLength": 1
+            },
+            "options": {
+              "description": "The mount options, each as the kernel lists it and in its order, such as rw and noatime",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
         }
       }
     },

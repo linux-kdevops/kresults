@@ -336,6 +336,26 @@ of its file, and a reader refuses a file of any other number.
   a NixOS system, a store path: two systems are two machines.
   `krecord run` records neither fact of the host it runs on: its runs
   are builds and checks, and none has a metric to set against another.
+- A `device` names the `filesystem` a benchmark's files lay on, by its
+  type and its mount options. A job on a file measures the file system
+  as much as the drive, and `noatime` or a journal's mode moves its
+  numbers. It takes part in whether two runs were on like machines, as
+  what the device reports of itself does. The options are a list as the
+  kernel prints them, in its order: two mounts are alike where the lists
+  are equal, and nothing sorts them or reads a value in one. The cost is
+  that a series whose kernel lists another option for the same mount is
+  on no machine like its base's.
+- A `device` keeps fields of its SMART log, as `smart`, read before the
+  run started: a drive at a critical warning, hot, or near the end of
+  its spare blocks explains a number that nothing else does. The log
+  takes no part in whether two runs were on like machines, as `queue`
+  takes none: its counts move with every run, and no two runs would be
+  alike. It is a map of names to integers as `nvme` is, and the producer
+  picks the fields. An integer has no bound. NVMe counts data units and
+  commands in 128 bits, and a bound of 2^53 or 2^64 would refuse what a
+  drive may report. JSON and Python hold such a count exactly. A reader
+  in JavaScript, or one that reads a number as a double, rounds one past
+  2^53, which is 4.6 ZB of data units and beyond what a drive writes.
 - A benchmark's record is named for the model of its device, as a slug.
   A kernel's name, `nvme0n1`, moves between boots, and a link of
   `/dev/disk/by-id` holds the serial number and made a path of several
