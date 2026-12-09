@@ -328,13 +328,30 @@ tr.unlike td { color: var(--warn-text); font-weight: 600; }
 td.bar { width: 40%; vertical-align: middle; }
 svg.bar { display: block; width: 100%; height: 10px; }
 .histograms details { margin: 4px 8px; }
+.apart { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
+.chip { display: inline-block; font-size: .85em; padding: 0 5px;
+  border-radius: 3px; border: 1px solid var(--border);
+  background: var(--code-bg); color: var(--text); white-space: nowrap; }
 .suite { white-space: nowrap; margin-right: 8px; }
 .nowrap { white-space: nowrap; }
 dl { display: grid; grid-template-columns: 120px 1fr; gap: 4px 8px; margin: 0; }
 dt { font-weight: 600; color: var(--text-muted); }
 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+dl.meta { padding: 6px 8px; grid-template-columns: 80px 1fr; gap: 3px 10px;
+  font-size: .85em; color: var(--text-muted); }
+dl.meta dt { font-weight: 600; color: var(--text-dim); }
+dl.meta dd { color: var(--text); }
+dl.meta + dl.meta { padding-top: 0; }
+section > dl.meta { padding: 2px 0 6px; }
+ul.tools { list-style: none; margin: 0; padding: 0; }
+ul.tools li + li { margin-top: 2px; }
+.sep { color: var(--text-dim); padding: 0 4px; }
 details { background: var(--card-bg); border: 1px solid var(--border-light);
   border-radius: 4px; }
+details details { margin: 6px 8px; }
+details details > summary { background: var(--code-bg); border-radius: 3px; }
+details details[open] > summary { border-bottom: 1px solid var(--border-light);
+  border-radius: 3px 3px 0 0; }
 /* The anchor of a record of several entries stands between two details;
    an output or a table under a details has a border or a head of its own. */
 details + details, details + span:empty + details, details + pre,
@@ -343,8 +360,13 @@ details:target { border-color: var(--link); box-shadow: 0 0 0 1px var(--link); }
 details:target > summary { background: var(--hover); }
 summary { cursor: pointer; padding: 4px 8px; display: flex; flex-wrap: wrap;
   gap: 4px 12px; align-items: baseline; }
-.note, .step { padding: 4px 8px; overflow-wrap: anywhere; }
-.step, summary + .note { border-top: 1px solid var(--border-light); }
+.note { padding: 4px 8px; overflow-wrap: anywhere; }
+.step { padding: 6px 8px; background: var(--code-bg);
+  border-top: 1px solid var(--border-light);
+  border-bottom: 1px solid var(--border-light); overflow-wrap: anywhere; }
+.prompt { color: var(--text-dim); user-select: none; }
+.code-line { padding: 6px 8px; overflow-wrap: anywhere; }
+summary + .note { border-top: 1px solid var(--border-light); }
 .toggle { position: absolute; opacity: 0; pointer-events: none; }
 .toggles label, .toggles a { display: inline-block; padding: 0 6px; margin-right: 6px;
   border: 1px solid var(--border); border-radius: 3px; cursor: pointer; }
@@ -734,27 +756,6 @@ class Host:
         processors = self.caches, self.numa_nodes, self.smt, self.governor
         said = self.machine, self.label, self.virtual, device, processors, self.gpu
         return *said, self.os, self.cmdline
-
-    @property
-    def processors(self) -> str:
-        """Its caches, NUMA nodes, SMT, governor, GPUs and OS, as what ends a line."""
-        said = [
-            f"{level} {bytes_text(size)} in {count}"
-            for level, size, count in self.caches
-        ]
-        if self.numa_nodes is not None:
-            said.append(plural(self.numa_nodes, "NUMA node"))
-        if self.smt is not None:
-            said.append("SMT" if self.smt else "no SMT")
-        if self.governor is not None:
-            said.append(f"governor {self.governor}")
-        if self.gpu is not None:
-            model, count, driver, cuda = self.gpu
-            said.append(f"{plural(count, 'GPU')} {model}, driver {driver}")
-            said += [f"CUDA {cuda}"] if cuda else []
-        if self.os is not None:
-            said.append(" ".join(filter(None, self.os)))
-        return "".join(f", {one}" for one in said)
 
 
 @dataclass(frozen=True, slots=True)
@@ -5817,13 +5818,19 @@ def tool_html(tool: Tool) -> str:
     build = escape(tool.build)
     if href := web_link(tool.url):
         build = f'<a href="{escape(href)}">{build}</a>'
-    return f"{escape(tool.named)} ({build})"
+    return f'{escape(tool.named)} <span class="muted">({build})</span>'
 
 
 def tools_html(record: Record) -> str:
-    """A record's tools on one line."""
-    tools = ", ".join(map(tool_html, record.tools))
-    return f'<p class="note text-muted-sm">Tools: {tools}</p>'
+    """A record's tools as a metadata row, one per line where there are several."""
+    items = [tool_html(tool) for tool in record.tools]
+    if len(items) == 1:
+        body = items[0]
+    else:
+        body = (
+            '<ul class="tools">' + "".join(f"<li>{one}</li>" for one in items) + "</ul>"
+        )
+    return f'<dl class="meta"><dt>Tools</dt><dd>{body}</dd></dl>'
 
 
 def tools_differ_html(comparison: Comparison | None) -> str:
@@ -5852,50 +5859,97 @@ def command_html(record: Record) -> str:
     The second is the service manager's own, where an invocation kept it:
     the command with every flag and variable its producer gave it.
     """
-    shown = f'<p class="step muted mono">$ {escape(record.command_line)}</p>'
+    shown = (
+        '<p class="step mono"><span class="prompt">$</span> '
+        f"{escape(record.command_line)}</p>"
+    )
     if record.job_url:
         url, name = escape(record.job_url), escape(record.job_url.rpartition("/")[2])
         shown += (
             f'<p class="note text-muted-sm">Job file <a href="{url}">{name}</a></p>'
         )
     if record.line:
-        shown += '<details class="note text-muted-sm"><summary>Full command line'
-        shown += f'</summary><p class="mono">{escape(record.line)}</p></details>'
+        shown += '<details class="sub"><summary class="text-muted-sm">'
+        shown += "Full command line</summary>"
+        shown += f'<p class="code-line mono">{escape(record.line)}</p></details>'
     return shown
 
 
+def joined_parts(parts: Sequence[str]) -> str:
+    """Metadata items joined by a dimmed middle dot."""
+    return '<span class="sep">\N{MIDDLE DOT}</span>'.join(parts)
+
+
+def machine_rows(host: Host) -> list[tuple[str, str]]:
+    """A machine's facts grouped into rows: host, caches and GPUs."""
+    parts = [
+        escape(host.cpu),
+        plural(host.cpus, "CPU"),
+        f"{round(host.memory / 2**30)} GiB",
+    ]
+    if host.numa_nodes is not None:
+        parts.append(plural(host.numa_nodes, "NUMA node"))
+    if host.smt is not None:
+        parts.append("SMT" if host.smt else "no SMT")
+    if host.governor is not None:
+        parts.append(f"governor {escape(host.governor)}")
+    if host.os is not None:
+        parts.append(escape(" ".join(filter(None, host.os))))
+    if not host.device and host.virtual is not None:
+        parts.append("virtual" if host.virtual else "not virtual")
+    rows = [("Machine", joined_parts(parts))]
+    if host.caches:
+        caches = [
+            f"{escape(level)} {bytes_text(size)} in {count}"
+            for level, size, count in host.caches
+        ]
+        rows.append(("Caches", joined_parts(caches)))
+    if host.gpu is not None:
+        model, count, driver, cuda = host.gpu
+        gpu = [f"{plural(count, 'GPU')} {escape(model)}", f"driver {escape(driver)}"]
+        if cuda:
+            gpu.append(f"CUDA {escape(cuda)}")
+        rows.append(("GPU", joined_parts(gpu)))
+    return rows
+
+
 def invocation_html(record: Record) -> str:
-    """A record's latest run: its name, lab, start, time and machine, and what it took.
+    """A record's latest run: its name, lab, start, time, machine and command line.
 
     The time is that run's own, and the line says of how many runs it is
     the latest where they are a benchmark's samples: entry_head() gives
-    their time together. Its exit status ends the line, and stands alone
+    their time together. Its exit status ends the run row, and stands alone
     where no producer names the run. resources_html() gives what it took.
     A machine with a device says whether it is virtual in device_html().
     The kernel command line of the machine follows, closed.
     """
     if record.producer is None:
         return f'<p class="note text-muted-sm">Exit {record.exit}</p>'
-    said = f"Run {mono(record.run)}, lab {mono(record.origin)}, "
+    run = [mono(record.run), f"lab {mono(record.origin)}"]
     if record.repeated:
-        said += f"latest of {record.runs} runs, "
-    said += f"started {escape(record.started)}"
+        run.append(f"latest of {record.runs} runs")
+    run.append(f"started {escape(record.started)}")
     if record.seconds is not None:
-        said += f", {lasting(record.seconds)}"
-    if record.host:
-        said += f" on {escape(record.host.label + record.host.processors)}"
-        if not record.host.device:
-            said += virtual_text(record.host)
+        run.append(lasting(record.seconds))
     if record.test is None:
-        said += f", exit {record.exit}"
+        run.append(f"exit {record.exit}")
+    rows = [("Run", joined_parts(run))]
+    if record.host:
+        rows.extend(machine_rows(record.host))
+    shown = (
+        '<dl class="meta">'
+        + "".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in rows)
+        + "</dl>"
+    )
     if record.crash:
-        said += "<br>The test left no result. The machine console shows "
-        said += f"{mono(record.crash)}, and the output is the console log."
-    shown = f'<p class="note text-muted-sm">{said}</p>'
+        shown += '<p class="note text-muted-sm">The test left no result. '
+        shown += f"The machine console shows {mono(record.crash)}, "
+        shown += "and the output is the console log.</p>"
     if record.host and record.host.cmdline:
-        shown += '<details class="note text-muted-sm"><summary>Kernel command line'
+        shown += '<details class="sub"><summary class="text-muted-sm">'
+        shown += "Kernel command line</summary>"
         shown += (
-            f'</summary><p class="mono">{escape(record.host.cmdline)}</p></details>'
+            f'<p class="code-line mono">{escape(record.host.cmdline)}</p></details>'
         )
     return shown
 
@@ -6602,11 +6656,16 @@ def apart_html(entry: Record, named: Unlike, tools: Unlike = ()) -> str:
     """What tells an entry from the others of its record, for its head.
 
     "shape" and the short hash of its shape, then the attributes
-    told_apart() names and the tools tools_unlike() does.
+    told_apart() names and the tools tools_unlike() does, each as a chip.
     """
-    said = [f"shape {short(entry.shape)}"] if entry.shape else []
-    said += [f"{name} {value}" for name, value in (*named, *tools)]
-    return f'<span class="muted">{" ".join(map(mono, said))}</span>' if said else ""
+    pairs = [("shape", short(entry.shape))] if entry.shape else []
+    pairs += [*named, *tools]
+    chips = "".join(
+        f'<span class="chip"><span class="muted">{escape(name)}</span>'
+        f" {escape(value)}</span>"
+        for name, value in pairs
+    )
+    return f'<span class="apart">{chips}</span>' if chips else ""
 
 
 def apart_note(unlike: Unlike) -> str:

@@ -223,11 +223,13 @@ About is Octicons', under MIT.
   follows, a project and a series or a commit.
 - A series no commit came from shows no mailing lists. A list is told
   from a person by the base's `MAINTAINERS`, and it has no base yet.
-- An entry names its tools on one line: each by name, the version it
-  prints, and its build in parentheses, a link on a page where the tool
-  has a `url`. A series' entry alone has the line, as it alone has the
-  command. A `url` is no part of what an entry ran, so an entry with one
-  still matches a base's without.
+- An entry names its tools in a `Tools` row, one tool per line where
+  there are several: each by name, the version it prints, and its build
+  in parentheses, a link on a page where the tool has a `url`. Four Nix
+  store paths on one comma-separated line wrapped into a dense block. A
+  series' entry alone has the row, as it alone has the command. A `url`
+  is no part of what an entry ran, so an entry with one still matches a
+  base's without.
 - A series' entry set beside a base's entry of other tools has the badge
   "tools differ" and a line, "Tools that differ from the base:", with
   each tool by the base's build and the series' build, and by both
@@ -382,11 +384,14 @@ About is Octicons', under MIT.
   series is for, and two lists of thirty attributes hide it. The queue's
   table then has the base's value beside the series' in every row, and
   marks the rows that differ.
-- An entry's run names the distribution of its machine on the run's
-  line, after the governor and the GPUs, as `debian 13`. The kernel
-  command line lies under that line, closed, as the full command line
-  of the run does: it is 100 characters and more, and the exit status
-  ends the run's line.
+- An entry's run and machine facts sit in a definition list of `Run`,
+  `Machine`, `Caches` and `GPU` rows, aligned with `Tools`, each item
+  separated by a middle dot. The exit status ends the `Run` row, and
+  the distribution ends the `Machine` row, as `debian 13`. On one
+  comma-separated line, a host with four cache levels, a GPU and an OS
+  read as a paragraph, and a CPU name with a comma blended into the
+  fields after it. The kernel command line lies beneath the list,
+  closed, as the full command line does beneath the command.
 - An entry's run gives what it took, its `resources`, under the run and
   closed, as its device is: on a line under the run they were 17 figures
   in a paragraph. The line that opens them gives the CPU time, the

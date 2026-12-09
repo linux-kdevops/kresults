@@ -697,11 +697,12 @@ class Badges(unittest.TestCase):
         self.assertEqual(self.badges(skip, found), [("none", "skip")])
         page = render.Page(tree({key: skip}), None, None, {})
         shown = render.entry_html(page, key, anchor="r", base_ids={}, tools=False)
-        self.assertIn(", exit 2</p>", shown)
+        self.assertIn("exit 2</dd>", shown)
         self.assertIn(f"<pre>{render.escape(reason.rstrip())}</pre>", shown)
 
     def test_exit_status_in_the_entry(self) -> None:
-        self.assertIn(", exit 1</p>", render.invocation_html(parsed("fail")))
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
+        self.assertIn(f"{sep}exit 1</dd>", render.invocation_html(parsed("fail")))
         cpus = {
             "caches": {
                 "L1d": {"size": 2**18, "instances": 8},
@@ -715,8 +716,9 @@ class Badges(unittest.TestCase):
             render.parse_record(record(machine=MACHINE | cpus))
         )
         self.assertIn(
-            ", L1d 256.0 KiB in 8, L3 16.0 MiB in 1, 1 NUMA node, no SMT,"
-            " governor performance, exit 0</p>",
+            f"<dt>Machine</dt><dd>AMD Ryzen 9{sep}32 CPUs{sep}128 GiB"
+            f"{sep}1 NUMA node{sep}no SMT{sep}governor performance</dd>"
+            f"<dt>Caches</dt><dd>L1d 256.0 KiB in 8{sep}L3 16.0 MiB in 1</dd>",
             said,
         )
         gpu = {"model": "NVIDIA GB10", "count": 1, "driver": "580.126.09"}
@@ -725,11 +727,17 @@ class Badges(unittest.TestCase):
                 record(machine=MACHINE | {"gpu": gpu | {"cuda": "13.0"}})
             )
         )
-        self.assertIn(", 1 GPU NVIDIA GB10, driver 580.126.09, CUDA 13.0, exit 0", said)
+        self.assertIn(
+            f"<dt>GPU</dt><dd>1 GPU NVIDIA GB10{sep}driver 580.126.09"
+            f"{sep}CUDA 13.0</dd>",
+            said,
+        )
         said = render.invocation_html(
             render.parse_record(record(machine=MACHINE | {"gpu": gpu}))
         )
-        self.assertIn(", 1 GPU NVIDIA GB10, driver 580.126.09, exit 0", said)
+        self.assertIn(
+            f"<dt>GPU</dt><dd>1 GPU NVIDIA GB10{sep}driver 580.126.09</dd>", said
+        )
         booted = "root=/dev/vda rw mitigations=off <quiet>"
         for release, named in (
             ({"id": "debian", "version": "13"}, "debian 13"),
@@ -739,12 +747,12 @@ class Badges(unittest.TestCase):
                 facts = cpus | {"os": release, "cmdline": booted}
                 run = record(machine=MACHINE | facts)
                 said = render.invocation_html(render.parse_record(run))
-                self.assertIn(f", governor performance, {named}, exit 0</p>", said)
+                self.assertIn(f"{sep}governor performance{sep}{named}</dd>", said)
                 self.assertTrue(
                     said.endswith(
-                        '</p><details class="note text-muted-sm"><summary>Kernel'
-                        ' command line</summary><p class="mono">root=/dev/vda rw'
-                        " mitigations=off &lt;quiet&gt;</p></details>"
+                        '</dl><details class="sub"><summary class="text-muted-sm">'
+                        'Kernel command line</summary><p class="code-line mono">'
+                        "root=/dev/vda rw mitigations=off &lt;quiet&gt;</p></details>"
                     )
                 )
         self.assertNotIn("<details", render.invocation_html(parsed()))
@@ -896,7 +904,7 @@ class BaseMatching(unittest.TestCase):
         page = render.tree_page(render.Page(tree(records), SERIES, None, found), "")
         note = "Tools that differ from the base: fio 3.42"
         self.assertEqual(page.count(note), 1)
-        self.assertIn(f'</p><p class="note text-muted-sm">{note}', page)
+        self.assertIn(f'</dl><p class="note text-muted-sm">{note}', page)
         self.assertEqual(page.count('<span class="badge warn">tools differ</span>'), 2)
         # Entries that differ otherwise from the base each say how.
         base["blktests/b"] = records["blktests/b"]
@@ -1894,8 +1902,12 @@ class NotApplied(unittest.TestCase):
         self.assertIn(
             "<summary>1 line</summary><pre>Why &lt;i&gt;wide&lt;/i&gt;.<", page
         )
-        self.assertIn("$ lorefetch --query s:PATCH", page)
-        self.assertIn("Tools: lorefetch (v0.3-4-g0123456789ab)", page)
+        self.assertIn('<span class="prompt">$</span> lorefetch --query s:PATCH', page)
+        self.assertIn(
+            '<dt>Tools</dt><dd>lorefetch <span class="muted">(v0.3-4-g0123456789ab)'
+            "</span></dd>",
+            page,
+        )
         stats = (self.output / "stats.html").read_text(encoding="utf-8")
         for card, count in (("Could not apply", 2), ("Fetched only", 1)):
             self.assertIn(f'<h3>{card}</h3><div class="value">{count}<', stats)
@@ -1943,10 +1955,15 @@ class NotApplied(unittest.TestCase):
         self.assertIn(f'<a href="https://lore.kernel.org/all/{MESSAGE_ID}/"', page)
         self.assertIn('<section id="cover"><h2>Cover letter</h2><details>', page)
         self.assertIn("This series adds a new block layer feature", page)
-        self.assertIn(f"$ b4 shazam {MESSAGE_ID}", page)
+        self.assertIn(f'<span class="prompt">$</span> b4 shazam {MESSAGE_ID}', page)
         self.assertIn('<section><h2>b4</h2><details id="r-b4-shazam" open>', page)
         self.assertIn('<span class="badge fail">fail</span>', page)
-        self.assertIn(" 1 s on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 1</p>", page)
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
+        self.assertIn(
+            f"{sep}1 s{sep}exit 1</dd>"
+            f"<dt>Machine</dt><dd>AMD Ryzen 9{sep}32 CPUs{sep}128 GiB</dd>",
+            page,
+        )
         self.assertIn(
             "<pre>Applying: mctp: accept MSG_CMSG_COMPAT in recvmsg\n"
             "Patch failed at 0001 mctp: accept MSG_CMSG_COMPAT in recvmsg\n"
@@ -1982,7 +1999,7 @@ class NotApplied(unittest.TestCase):
         self.assertIn(f"<h1>{MBOX_ID}</h1>", page)
         self.assertIn("b4 could not apply the series", page)
         self.assertIn('<section><h2>b4</h2><details id="r-b4-shazam" open>', page)
-        self.assertIn("$ b4 shazam -m xfs.mbx", page)
+        self.assertIn('<span class="prompt">$</span> b4 shazam -m xfs.mbx', page)
         self.assertIn(f"The first {render.CUT} of {render.CUT + 1} lines", page)
         self.assertIn('href="./output/b4/shazam.txt"', page)
         whole = self.output / "linux" / MBOX_ID / "output" / "b4" / "shazam.txt"
@@ -2464,20 +2481,27 @@ class Links(unittest.TestCase):
         tools = [{**blktests, "url": "https://e.org/c?a=1&b=2"}, CLANG]
         self.assertEqual(
             render.command_html(render.parse_record(record(tools=tools))),
-            '<p class="step muted mono">$ ARCH=x86_64 LLVM=1 make -s</p>',
+            '<p class="step mono"><span class="prompt">$</span>'
+            " ARCH=x86_64 LLVM=1 make -s</p>",
         )
         self.assertEqual(
             render.tools_html(render.parse_record(record(tools=tools))),
-            '<p class="note text-muted-sm">Tools: blktests (<a href='
-            '"https://e.org/c?a=1&amp;b=2">79c32fb31b7b</a>),'
-            " clang 21.1.8 (/nix/store/x-clang-21.1.8)</p>",
+            '<dl class="meta"><dt>Tools</dt><dd><ul class="tools">'
+            '<li>blktests <span class="muted">(<a href='
+            '"https://e.org/c?a=1&amp;b=2">79c32fb31b7b</a>)</span></li>'
+            '<li>clang 21.1.8 <span class="muted">(/nix/store/x-clang-21.1.8)'
+            "</span></li></ul></dd></dl>",
         )
         unsafe = {"name": "<x>", "version": "<v>", "build": "<b>"}
         for url in ("javascript:alert(1)", "data:text/html,x", " https://e.org"):
             with self.subTest(url=url):
                 tools = [{**unsafe, "url": url}]
                 shown = render.tools_html(render.parse_record(record(tools=tools)))
-                self.assertIn("Tools: &lt;x&gt; &lt;v&gt; (&lt;b&gt;)</p>", shown)
+                self.assertIn(
+                    '<dt>Tools</dt><dd>&lt;x&gt; &lt;v&gt; <span class="muted">'
+                    "(&lt;b&gt;)</span></dd>",
+                    shown,
+                )
                 self.assertNotIn("href", shown)
 
     def test_tools_once_a_section(self) -> None:
@@ -2491,8 +2515,8 @@ class Links(unittest.TestCase):
             "sparse/y": linked,
         }
         page = render.tree_page(render.Page(tree(records), None, None, {}), "")
-        line = f'<p class="note text-muted-sm">{WITH}</p>'
-        self.assertEqual(page.count("Tools: clang"), 3)
+        line = render.tools_html(parsed())
+        self.assertEqual(page.count("<dt>Tools</dt><dd>clang "), 3)
         self.assertEqual(page.count(f"<h2>make</h2>{line}<div><details"), 1)
         self.assertEqual(page.count(f"</p>{line}"), 1)
         self.assertEqual(page.count("</p>" + render.tools_html(linked)), 1)
@@ -2747,7 +2771,9 @@ class SeriesPage(unittest.TestCase):
         self.assertIn('<pre><span class="same">w</span>\n<span class="added">new', page)
         self.assertIn("fails on base and series, +1 \u22120", page)
         self.assertIn(
-            '<p class="step muted mono">$ ARCH=x86_64 LLVM=1 make -s</p>', page
+            '<p class="step mono"><span class="prompt">$</span>'
+            " ARCH=x86_64 LLVM=1 make -s</p>",
+            page,
         )
         self.assertFalse(
             self.output.joinpath("linux", "v1-1-gabc", B1, "output").exists()
@@ -3348,7 +3374,7 @@ class Layout(unittest.TestCase):
         ):
             page = output.joinpath("linux", name, B, "index.html").read_text()
             self.assertEqual(
-                re.findall(r"<h2>([^<]+)</h2>(?:<p[^>]*>[^<]*</p>)?<div>", page), order
+                re.findall(r"<h2>([^<]+)</h2>(?:<dl[^>]*>.*?</dl>)?<div>", page), order
             )
             self.assertNotIn("check loop", page)
 
@@ -5450,11 +5476,13 @@ class Resources(unittest.TestCase):
     def test_every_figure(self) -> None:
         took = render.parse_record(record(resources=RESOURCES))
         self.assertEqual(render.resources_text(took.resources), TOOK)
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         self.assertEqual(
             render.invocation_html(took),
-            '<p class="note text-muted-sm">Run <span class="mono">Gn7rQ4G1Nsn</span>'
-            ', lab <span class="mono">lab-a</span>, started 2026-11-10T09:12:03Z, 1 s'
-            " on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 0</p>",
+            '<dl class="meta"><dt>Run</dt><dd><span class="mono">Gn7rQ4G1Nsn</span>'
+            f'{sep}lab <span class="mono">lab-a</span>{sep}'
+            f"started 2026-11-10T09:12:03Z{sep}1 s{sep}exit 0</dd>"
+            f"<dt>Machine</dt><dd>AMD Ryzen 9{sep}32 CPUs{sep}128 GiB</dd></dl>",
         )
 
     def test_only_those_given(self) -> None:
@@ -6199,8 +6227,10 @@ class Metrics(unittest.TestCase):
     def test_the_device_of_the_run(self) -> None:
         run = on({"iops": 1}, machine=DISK | {"virtual": True})
         # The device's line says whether the machine is a guest.
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         self.assertIn(
-            " on AMD Ryzen 9, 2 CPUs, 2 GiB, exit 0</p>", render.invocation_html(run)
+            f"<dt>Machine</dt><dd>AMD Ryzen 9{sep}2 CPUs{sep}2 GiB</dd>",
+            render.invocation_html(run),
         )
         shown = render.device_html(run, None)
         self.assertTrue(
@@ -6274,11 +6304,12 @@ class Metrics(unittest.TestCase):
         # of its machine whether it is a guest.
         run = sampled({"iops": 1})
         self.assertIn(
-            " on AMD Ryzen 9, 32 CPUs, 128 GiB, exit 0</p>", render.invocation_html(run)
+            f"<dt>Machine</dt><dd>AMD Ryzen 9{sep}32 CPUs{sep}128 GiB</dd>",
+            render.invocation_html(run),
         )
         self.assertEqual(render.device_html(run, None), "")
         run = on({"iops": 1}, machine=MACHINE | {"virtual": True})
-        self.assertIn(" 128 GiB, virtual, exit 0</p>", render.invocation_html(run))
+        self.assertIn(f"{sep}128 GiB{sep}virtual</dd>", render.invocation_html(run))
 
     def test_the_queue_a_series_made_otherwise(self) -> None:
         queue = {"atomic_write_max_bytes": "0", "scheduler": "[none] mq-deadline"}
@@ -6357,8 +6388,8 @@ class Metrics(unittest.TestCase):
                 for block in blocks
             ],
             [
-                f'"r-fio-d-a-{digit * 12}">  d/a   shape {digit * 12}   max_sectors_kb'
-                f" {sectors}   pass  {took} "
+                f'"r-fio-d-a-{digit * 12}">  d/a    shape  {digit * 12}   '
+                f"max_sectors_kb  {sectors}   pass  {took} "
                 for digit, sectors, took in (
                     ("1", "512", "2 runs, 2 s total"),
                     ("2", "2048", "1 s"),
@@ -6433,7 +6464,7 @@ class Metrics(unittest.TestCase):
         )
         self.assertEqual(render.tools_unlike([ran(fio), ran(fio)]), [[], []])
         head = render.apart_html(ran(fio), (), [("fio", "aaaabbbbcccc")])
-        self.assertIn("fio aaaabbbbcccc", head)
+        self.assertIn('<span class="muted">fio</span> aaaabbbbcccc', head)
 
     def test_entries_of_other_tools_are_set_against_one(self) -> None:
         alone = beside(range(106, 111), FIO)
@@ -6685,8 +6716,9 @@ class Metrics(unittest.TestCase):
         runs = render.parse_entry(found)
         # The head counts the runs and their time, and the line gives the latest's.
         self.assertTrue(head(runs).endswith(" 3 runs, 90 s total "))
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         self.assertIn(
-            ", latest of 3 runs, started 2026-11-10T10:02:00Z, 30 s on ",
+            f"{sep}latest of 3 runs{sep}started 2026-11-10T10:02:00Z{sep}30 s{sep}",
             render.invocation_html(runs),
         )
         # Both sides' medians follow where they lie apart.
@@ -7460,8 +7492,10 @@ class Format(unittest.TestCase):
         self.assertIn("ARCH=x86_64 LLVM=1 make -s C=2 init/main.o", build)
         self.assertIn('<details id="r-sparse-init-main.o"><summary>', build)
         self.assertIn("<dt>Machine</dt><dd>Example, 4 CPUs, 8 GiB</dd>", build)
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         self.assertIn(
-            'Run <span class="mono">run-1</span>, lab <span class="mono">lab-a</span>',
+            '<dt>Run</dt><dd><span class="mono">run-1</span>'
+            f'{sep}lab <span class="mono">lab-a</span>',
             build,
         )
         for page in (
@@ -7498,21 +7532,29 @@ class Format(unittest.TestCase):
 
     def test_resources_on_a_page(self) -> None:
         build = self.page("linux", self.DIRTY, self.HOST, "index.html")
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         self.assertIn(
-            '<h2>make</h2><p class="note text-muted-sm">Tools: tool 1.0 (v1.0)</p>',
+            '<h2>make</h2><dl class="meta"><dt>Tools</dt><dd>tool 1.0'
+            ' <span class="muted">(v1.0)</span></dd></dl>',
             build,
         )
         self.assertIn(
-            '<p class="step muted mono">$ make</p><p class="note text-muted-sm">Run'
-            ' <span class="mono">run-1</span>, lab <span class="mono">lab-a</span>,'
-            " started 2026-01-02T03:04:05Z, 3 s on Example, 4 CPUs, 8 GiB, exit 0"
-            '</p><details class="resources"><summary class="text-muted-sm">Resource'
+            '<p class="step mono"><span class="prompt">$</span> make</p>'
+            '<dl class="meta"><dt>Run</dt><dd><span class="mono">run-1</span>'
+            f'{sep}lab <span class="mono">lab-a</span>{sep}'
+            f"started 2026-01-02T03:04:05Z{sep}3 s{sep}exit 0</dd>"
+            f"<dt>Machine</dt><dd>Example{sep}4 CPUs{sep}8 GiB</dd></dl>"
+            '<details class="resources"><summary class="text-muted-sm">Resource'
             " usage: CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB"
             "</summary>",
             build,
         )
         other = self.page("linux", "v1.2", test_validate.TINY, "index.html")
-        self.assertIn(" 3 s on Example, 4 CPUs, 8 GiB, exit 0</p>", other)
+        self.assertIn(
+            f"{sep}3 s{sep}exit 0</dd>"
+            f"<dt>Machine</dt><dd>Example{sep}4 CPUs{sep}8 GiB</dd></dl>",
+            other,
+        )
         self.assertNotIn("CPU time", other)
 
     def test_x86_arch_directory(self) -> None:
@@ -7536,7 +7578,9 @@ class Format(unittest.TestCase):
             " gcc</span>: records",
             build,
         )
-        self.assertIn('<p class="step muted mono">$ make</p>', build)
+        self.assertIn(
+            '<p class="step mono"><span class="prompt">$</span> make</p>', build
+        )
         self.assertIn('<a href="./config.txt">.config</a>', build)
         config = self.output.joinpath("linux", self.DIRTY, self.HOST, "config.txt")
         self.assertEqual(config.read_text(), "# Linux/x86 1.2.0\n")
@@ -7705,12 +7749,21 @@ class Labels(unittest.TestCase):
         device = dict(DEVICE, queue=DEVICE["queue"] | {"logical_block_size": "512"})
         found["invocations"] = [invocation(machine=DISK | {"device": device})]
         comparison = render.compare_entry(series, render.parse_entry(found))
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         for shown, labels in (
-            (render.command_html(series), ["<summary>Full command line</summary>"]),
-            (render.tools_html(series), [">Tools: clang "]),
+            (
+                render.command_html(series),
+                ['<summary class="text-muted-sm">Full command line</summary>'],
+            ),
+            (render.tools_html(series), ["<dt>Tools</dt><dd>clang "]),
             (
                 render.invocation_html(series),
-                [', lab <span class="mono">lab-a</span>, latest of 2 runs, started '],
+                [
+                    (
+                        f'{sep}lab <span class="mono">lab-a</span>{sep}'
+                        f"latest of 2 runs{sep}started "
+                    )
+                ],
             ),
             (
                 render.resources_html(series, comparison),
