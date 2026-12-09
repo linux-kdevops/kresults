@@ -54,6 +54,8 @@ DEVICE: Json = {
         "scheduler": "[none] mq-deadline",
     },
     "nvme": {"nsfeat": 118, "nawun": 15, "awupf": 15, "mdts": 7},
+    "smart": {"critical_warning": 0, "percent_used": 3, "data_units_read": 2**70},
+    "filesystem": {"type": "ext4", "options": ["rw", "noatime", "stripe=32"]},
 }
 SHAPE = 64 * "5"
 # The tools of the machine under test, as the run captured them.
@@ -505,6 +507,38 @@ class SampleTest(unittest.TestCase):
             (DEVICE | {"queue": {"nr_requests": 2}}, ": nr_requests of queue is 2\n"),
             (DEVICE | {"nvme": {"mdts": 7.5}}, ": mdts of nvme is 7.5\n"),
             (DEVICE | {"nvme": {"mdts": True}}, ": mdts of nvme is True\n"),
+            (DEVICE | {"smart": [3]}, ": smart is no JSON object\n"),
+            (DEVICE | {"smart": {"Percent": 3}}, ": smart names 'Percent'\n"),
+            (
+                DEVICE | {"smart": {"percent_used": "3"}},
+                ": percent_used of smart is '3'\n",
+            ),
+            (
+                DEVICE | {"smart": {"media_errors": False}},
+                ": media_errors of smart is False\n",
+            ),
+            (DEVICE | {"filesystem": "ext4"}, ": filesystem is no JSON object\n"),
+            (
+                DEVICE | {"filesystem": {"type": "ext4"}},
+                ": filesystem has no options\n",
+            ),
+            (
+                DEVICE
+                | {"filesystem": {"type": "ext4", "options": list[str](), "uuid": "a"}},
+                ": filesystem has uuid, which a record holds of no file system\n",
+            ),
+            (
+                DEVICE | {"filesystem": {"type": "", "options": list[str]()}},
+                ": type of filesystem is no text\n",
+            ),
+            (
+                DEVICE | {"filesystem": {"type": "ext4", "options": "rw"}},
+                ": options of filesystem is no list\n",
+            ),
+            (
+                DEVICE | {"filesystem": {"type": "ext4", "options": ["rw", 1]}},
+                ": 1 of filesystem is no mount option\n",
+            ),
         )
         for held, why in cases:
             with self.subTest(held=held):

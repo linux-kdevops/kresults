@@ -27,8 +27,8 @@ command read, as this program's environment sets it.
 hexadecimal: runs on machines of two shapes are two entries. --device
 names a file of the device the command ran on, a JSON object as README.md
 gives an invocation's: its model and size, and where known its firmware,
-transport, queue and nvme. --output then names the record's directory for
-the model, as device_slug() spells it.
+transport, queue, nvme, smart and filesystem. --output then names the
+record's directory for the model, as device_slug() spells it.
 
 --line names a file with what the service manager of the machine showed
 of the unit that ran the command, as `systemctl show --property=ExecStart`
@@ -67,6 +67,7 @@ import re
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 from blktests import shape_of
 from record import (
@@ -118,8 +119,15 @@ WHOLE = re.compile(r"-?\d+")
 # another of its model is among them, as a serial number is: a record is
 # published (README.md).
 TEXTS = ("model", "firmware", "transport")
-MAPS = ("queue", "nvme")
-DEVICE = frozenset({*TEXTS, "size", *MAPS})
+# sysfs prints text, an Identify field is a number or text, and a field of
+# the SMART log a number.
+MAPS: dict[str, tuple[type, ...]] = {
+    "queue": (str,),
+    "nvme": (str, int),
+    "smart": (int,),
+}
+MOUNTED = frozenset({"type", "options"})
+DEVICE = frozenset({*TEXTS, "size", *MAPS, "filesystem"})
 NAME = re.compile(r"[a-z0-9_]+")
 
 
@@ -192,6 +200,23 @@ def device_slug(model: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", model.lower()).strip("-")
 
 
+def need_filesystem(file: Path, held: object) -> None:
+    """Raise why a device's file names no file system as a record holds one."""
+    need(isinstance(held, dict), f"{file}: filesystem is no JSON object")
+    mounted = cast("Json", held)
+    other = ", ".join(sorted(mounted.keys() - MOUNTED))
+    why = f"{file}: filesystem has {other}, which a record holds of no file system"
+    need(not other, why)
+    for name in sorted(MOUNTED):
+        need(name in mounted, f"{file}: filesystem has no {name}")
+    kind, options = mounted["type"], mounted["options"]
+    need(isinstance(kind, str) and kind, f"{file}: type of filesystem is no text")
+    need(isinstance(options, list), f"{file}: options of filesystem is no list")
+    for option in cast("list[object]", options):
+        fits = isinstance(option, str) and option
+        need(fits, f"{file}: {option!r} of filesystem is no mount option")
+
+
 def device_in(file: Path) -> Json:
     """Return the device a file holds, as an invocation's machine names it."""
     need(file.is_file(), f"{file} does not exist")
@@ -212,15 +237,15 @@ def device_in(file: Path) -> Json:
     whole = isinstance(size, int) and not isinstance(size, bool)
     need(whole and size >= 1, f"{file}: size is no number of bytes")
     need(device_slug(device["model"]), f"{file}: model names no directory")
-    for name in MAPS:
+    for name, kinds in MAPS.items():
         held = device.get(name, {})
         need(isinstance(held, dict), f"{file}: {name} is no JSON object")
-        # sysfs prints text, and an Identify field is a number or text.
-        kinds = (str,) if name == "queue" else (str, int)
         for key, value in held.items():
             need(NAME.fullmatch(key), f"{file}: {name} names {key!r}")
             fits = isinstance(value, kinds) and not isinstance(value, bool)
             need(fits, f"{file}: {key} of {name} is {value!r}")
+    if "filesystem" in device:
+        need_filesystem(file, device["filesystem"])
     return device
 
 
