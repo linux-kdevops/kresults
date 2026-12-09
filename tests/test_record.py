@@ -596,6 +596,18 @@ class RecordTest(unittest.TestCase):
         output = "e.g.: git merge --no-ff -F .git/b4-cover\n.gitignore:1: example\n"
         self.assertEqual(entry["output"], output)
 
+    def test_the_top_of_the_tree_in_output_is_a_dot(self) -> None:
+        self.make(
+            printed(f"make: Entering directory '{self.tree}'"),
+            printed(f"make[1]: Entering directory '{self.tree}/build'"),
+            printed(f"see {self.tree}-old/Makefile"),
+        )
+        (entry,) = self.entries()
+        output = "make: Entering directory '.'\n"
+        output += "make[1]: Entering directory 'build'\n"
+        output += "see ~/linux-old/Makefile\n"
+        self.assertEqual(entry["output"], output)
+
     def test_no_git_directory_outside_a_work_tree(self) -> None:
         plain = self.root / "plain"
         plain.mkdir()

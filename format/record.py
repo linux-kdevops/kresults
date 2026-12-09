@@ -1179,13 +1179,16 @@ def git_dirs_of(top: str) -> tuple[str, ...]:
 def output_of(printed: Sequence[str], top: str) -> str:
     """Return what a run printed, with no path of the host in it.
 
-    The records may be public: paths lie in the tree, the tree's git
-    directories are .git, as in a clone, and home is ~. The tree goes
-    first, as a linked worktree may lie inside a git directory.
+    The records may be public: paths lie in the tree, the tree's top is .,
+    its git directories are .git, as in a clone, and home is ~. The tree
+    goes first, as a linked worktree may lie inside a git directory.
     """
-    output = "\n".join(printed).replace(f"{top}/", "")
+    output = "\n".join(printed)
     # A path ends with its last name: linux.git-old is not linux.git.
     end = r"(?![\w.-])"
+    if top:
+        output = output.replace(f"{top}/", "")
+        output = re.sub(re.escape(top) + r"(?![\w./-])", ".", output)
     for directory in git_dirs_of(top):
         output = re.sub(re.escape(directory) + end, ".git", output)
     return re.sub(re.escape(str(Path.home())) + end, "~", output) + "\n"
