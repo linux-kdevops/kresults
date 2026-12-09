@@ -324,6 +324,48 @@ class SampleTest(unittest.TestCase):
         self.assertTrue(said["smt"])
         self.assertEqual(said["governor"], "performance, schedutil")
 
+    def test_the_distribution_and_the_kernel_command_line(self) -> None:
+        (self.facts / "os-release").write_text(
+            'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nNAME="Debian GNU/Linux"\n'
+            '# The release.\nVERSION_ID="13"\nID=debian\nBROKEN=\'\n'
+        )
+        (self.facts / "cmdline").write_text(
+            "BOOT_IMAGE=/vmlinuz-6.18 root=UUID=fed80d23-4c68  ro mitigations=off"
+            " resume=PARTUUID=0a1b rootflags=subvol=@ hugepages=16 quiet\n"
+        )
+        self.file()
+        (self.facts / "os-release").write_text("ID=nixos\nVERSION_ID=\n")
+        (self.facts / "cmdline").write_text("BOOT_IMAGE=/vmlinuz root=LABEL=root\n")
+        self.file(started="2026-11-18T12:05:00Z")
+        (self.facts / "os-release").write_text("NAME=Linux\n")
+        self.file(started="2026-11-18T12:10:00Z")
+        (entry,) = self.read()["entries"]
+        debian, nixos, unnamed = (run["machine"] for run in entry["invocations"])
+        self.assertEqual(debian["os"], {"id": "debian", "version": "13"})
+        self.assertEqual(
+            debian["cmdline"],
+            "ro mitigations=off rootflags=subvol=@ hugepages=16 quiet",
+        )
+        self.assertEqual(nixos["os"], {"id": "nixos"})
+        # A command line with no word left is none, as an os-release with no ID.
+        self.assertNotIn("cmdline", nixos)
+        self.assertNotIn("os", unnamed)
+
+    def test_the_words_a_command_line_leaves_out(self) -> None:
+        for line, kept in (
+            ("root=/dev/nvme0n1p2 rw", "root=/dev/nvme0n1p2 rw"),
+            ("root=/dev/disk/by-id/nvme-S4EWNX0M rw", "rw"),
+            ("root=PARTLABEL=root resume=LABEL=swap rw", "rw"),
+            ("rd.luks.name=UUID=0a1b=root rw", "rw"),
+            ("console=ttyS0 systemd.hostname=fio-1 hostname=fio-1", "console=ttyS0"),
+            ('"BOOT_IMAGE=/a b" rw', "rw"),
+            ('dyndbg="file nvme* +p"   rw\n', 'dyndbg="file nvme* +p" rw'),
+            ("init=/nix/store/abc-system/init", "init=/nix/store/abc-system/init"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(record.cmdline_of(line), {"cmdline": kept})
+        self.assertEqual(record.cmdline_of("\n"), {})
+
     def tools(self) -> list[Json]:
         (entry,) = self.read()["entries"]
         return entry["tools"]

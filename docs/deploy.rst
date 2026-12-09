@@ -435,7 +435,10 @@ file, and 0 for one filed already. One run of `fio`_ on a guest:
 ``--machine`` names the directory with the facts of the machine under
 test, ``arch``, ``cpuinfo`` and ``meminfo``, and ``--install`` the one
 with the ``version`` and the ``url`` of the command's tool, both as
-``krecord blktests`` reads them from ``machine/``. A ``tools`` file in the
+``krecord blktests`` reads them from ``machine/``. An ``os-release`` and a
+``cmdline`` in the directory of ``--machine``, copies of ``/etc/os-release``
+and of ``/proc/cmdline``, name the distribution and the kernel command line,
+as :doc:`format` gives a ``machine``'s. A ``tools`` file in the
 directory of ``--machine`` names the tools instead, the command's tool on
 its first line, and ``--install`` is then not read. Without the file
 ``--install`` is required. ``--started`` is in UTC. ``--output``,

@@ -11,9 +11,11 @@ krecord run reads of its unit and its host given instead:
 
 --machine names the facts of the machine under test: arch, cpuinfo and
 meminfo, and lscpu, what lscpu printed there, where cpuinfo names no
-model. --install names the directory the install of the command's tool
-left: version, the `git describe` of its source, and url, where that
-source can be read. A tools file in --machine's directory, which lists
+model. Its os-release and its cmdline, copies of /etc/os-release and of
+/proc/cmdline, name the distribution and the kernel command line where
+the directory holds them. --install names the directory the install of
+the command's tool left: version, the `git describe` of its source, and
+url, where that source can be read. A tools file in --machine's directory, which lists
 the tools the machine had as the run started (README.md, "Tools"), names
 them instead: the command's tool first, then the others, and --install is
 not read. Without the file --install is required. --qemu names the QEMU

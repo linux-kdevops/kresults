@@ -990,6 +990,43 @@ def gpu_of(query: str) -> Json:
     return {"gpu": found}
 
 
+# A word of a kernel command line that no record holds: one that starts
+# with a name of NAMED, or holds a text of HELD (README.md).
+NAMED = ("BOOT_IMAGE=", "hostname=", "systemd.hostname=")
+HELD = ("UUID=", "LABEL=", "/dev/disk/by-")
+# Double quotes keep the spaces between them in one word, as the kernel
+# reads them.
+WORD = re.compile(r'(?:[^\s"]|"[^"]*"?)+')
+
+
+def cmdline_of(text: str) -> Json:
+    """Return a machine's kernel command line from its /proc/cmdline."""
+    words = [
+        word
+        for word in WORD.findall(text)
+        if not word.lstrip('"').startswith(NAMED)
+        and not any(held in word for held in HELD)
+    ]
+    return {"cmdline": " ".join(words)} if words else {}
+
+
+def os_of(text: str) -> Json:
+    """Return a machine's distribution from its os-release, where it has an ID."""
+    said: dict[str, str] = {}
+    for line in text.splitlines():
+        try:
+            words = shlex.split(line, comments=True)
+        except ValueError:
+            continue
+        if len(words) == 1:
+            name, _, value = words[0].partition("=")
+            said[name] = value
+    if not said.get("ID"):
+        return {}
+    version = said.get("VERSION_ID")
+    return {"os": {"id": said["ID"]} | ({"version": version} if version else {})}
+
+
 def machine() -> Json:
     """Return the machine this program runs on, as an invocation names one."""
     lscpu = run("lscpu")
@@ -1006,10 +1043,14 @@ def machine_of(facts: Path) -> Json:
     """Return the machine under test, as an invocation names one."""
     for fact in ("arch", "cpuinfo", "meminfo"):
         need((facts / fact).is_file(), f"{facts / fact} does not exist")
-    cpuinfo = (facts / "cpuinfo").read_text("utf-8", errors="replace")
+
+    def said(fact: str) -> str:
+        file = facts / fact
+        return file.read_text("utf-8", errors="replace") if file.is_file() else ""
+
+    cpuinfo = said("cpuinfo")
     # An arm64 cpuinfo has no model name, only the numbers lscpu names it from.
-    lscpu = facts / "lscpu"
-    named = lscpu.read_text("utf-8", errors="replace") if lscpu.is_file() else ""
+    named = said("lscpu")
     found: Json = {
         "arch": (facts / "arch").read_text("utf-8").strip(),
         "cpu": find(r"^model name\s*:\s*(.+)$", cpuinfo) or cpu_of(named),
@@ -1018,11 +1059,8 @@ def machine_of(facts: Path) -> Json:
     }
     for fact, value in found.items():
         need(value, f"{facts} names no {fact} of the machine under test")
-    governor = facts / "governor"
-    governors = governor.read_text("utf-8") if governor.is_file() else ""
-    gpus = facts / "nvidia-smi"
-    query = gpus.read_text("utf-8", errors="replace") if gpus.is_file() else ""
-    return found | processors_of(named, governors) | gpu_of(query)
+    found |= processors_of(named, said("governor")) | gpu_of(said("nvidia-smi"))
+    return found | os_of(said("os-release")) | cmdline_of(said("cmdline"))
 
 
 def qemu_of(file: Path) -> Json:
