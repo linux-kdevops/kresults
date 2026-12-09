@@ -350,30 +350,43 @@ About is Octicons', under MIT.
   same job on a machine of the same `shape`, or of none where the
   series' has none. Both sides' samples are of machines like the one of
   the series' latest run, as run times are, and here like is narrower:
-  the same arch, CPU, CPU count, memory to a GiB, `virtual`, and device
-  by its model, firmware, transport, size and `nvme` fields. A base's
-  page takes the machine of its own latest run. Runs on any other
-  machine are left out, and the note counts them: an NVMe drive and a
-  guest's emulated one are not one spread. Memory is to a GiB since two
-  kernels leave a guest different totals. The device's `queue` takes no
-  part, since the kernel under test makes it and a series may change it.
-  No verdict comes of a number: a record's status says its benchmark
-  ran, and the counts of a page are of statuses. A note under the table
-  says what a cell holds, since `81 (81..81, 1)` names none of its
+  the same arch, CPU, CPU count, memory to a GiB, `virtual`,
+  distribution and kernel command line, and device by its model,
+  firmware, transport, size and `nvme` fields and by the type and the
+  mount options of its file system. A run that names one of these is
+  unlike a run that names none. A base's page takes the machine of its
+  own latest run. Runs on any other machine are left out, and the note
+  counts them: an NVMe drive and a guest's emulated one are not one
+  spread. Memory is to a GiB since two kernels leave a guest different
+  totals. The device's `queue` takes no part, since the kernel under
+  test makes it and a series may change it. Nor does its `smart` log,
+  which every run changes. No verdict comes of a number: a record's
+  status says its benchmark ran, and the counts of a page are of
+  statuses. A note under the table says what a cell holds, since `81
+  (81..81, 1)` names none of its
   parts, and what the interval is and when a row is judged.
 - An entry's run names its machine as virtual or not where the record
   says, and its device under the run, closed, as a kernel log is: the
-  line that opens it gives the model, firmware, transport and size, and
-  there whether the machine is virtual. Inside are two tables of name
-  and value, the `queue` attributes and the `nvme` fields. On one line
-  after the size they were about 100 values in a paragraph. A device
-  with neither is the line alone. Where the series' latest run and that
+  line that opens it gives the model, firmware, transport and size, the
+  type of its file system, and there whether the machine is virtual.
+  Inside are the mount options, on a line as the kernel lists them, and
+  three tables of name and value: the `queue` attributes, the `nvme`
+  fields and the `smart` log of that run, read before it. On one line
+  after the size the first two were about 100 values in a paragraph. A
+  device with none of them is the line alone. The SMART log has no
+  base's column and no mark: its counts are the drive's whole life, and
+  the difference of two says nothing of the series. Where the series' latest run and that
   of the base's entry it is set against differ in a `queue` attribute, a
   line under the device gives each such attribute with both values,
   whether the device is open or not: that difference is often what the
   series is for, and two lists of thirty attributes hide it. The queue's
   table then has the base's value beside the series' in every row, and
   marks the rows that differ.
+- An entry's run names the distribution of its machine on the run's
+  line, after the governor and the GPUs, as `debian 13`. The kernel
+  command line lies under that line, closed, as the full command line
+  of the run does: it is 100 characters and more, and the exit status
+  ends the run's line.
 - An entry's run gives what it took, its `resources`, under the run and
   closed, as its device is: on a line under the run they were 17 figures
   in a paragraph. The line that opens them gives the CPU time, the

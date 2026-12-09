@@ -730,8 +730,28 @@ class Badges(unittest.TestCase):
             render.parse_record(record(machine=MACHINE | {"gpu": gpu}))
         )
         self.assertIn(", 1 GPU NVIDIA GB10, driver 580.126.09, exit 0", said)
+        booted = "root=/dev/vda rw mitigations=off <quiet>"
+        for release, named in (
+            ({"id": "debian", "version": "13"}, "debian 13"),
+            ({"id": "nixos"}, "nixos"),
+        ):
+            with self.subTest(release=release):
+                facts = cpus | {"os": release, "cmdline": booted}
+                run = record(machine=MACHINE | facts)
+                said = render.invocation_html(render.parse_record(run))
+                self.assertIn(f", governor performance, {named}, exit 0</p>", said)
+                self.assertTrue(
+                    said.endswith(
+                        '</p><details class="note text-muted-sm"><summary>Kernel'
+                        ' command line</summary><p class="mono">root=/dev/vda rw'
+                        " mitigations=off &lt;quiet&gt;</p></details>"
+                    )
+                )
+        self.assertNotIn("<details", render.invocation_html(parsed()))
         for wrong, why in (
             ({"gpu": {"model": "a", "count": 1}}, "no driver"),
+            ({"os": {"version": "13"}}, "no id"),
+            ({"cmdline": ["rw"]}, "cmdline is not a string"),
             ({"smt": 1}, "smt is not a boolean"),
             ({"caches": {"L2": {"size": 1}}}, "no instances"),
         ):
@@ -5717,6 +5737,7 @@ DEVICE: dict[str, Any] = {
     "nvme": {"nsfeat": 118, "sn": "ascii"},
 }
 DISK: dict[str, Any] = MACHINE | {"cpus": 2, "memory": 2**31, "device": DEVICE}
+MOUNTED: dict[str, Any] = {"type": "ext4", "options": ["rw", "noatime", "stripe=32"]}
 
 
 def on(
@@ -6100,6 +6121,9 @@ class Metrics(unittest.TestCase):
             guest | {"device": DEVICE | {"transport": "tcp"}},
             guest | {"device": DEVICE | {"size": 2**31}},
             guest | {"device": DEVICE | {"nvme": {"nsfeat": 0}}},
+            guest | {"device": DEVICE | {"filesystem": MOUNTED}},
+            guest | {"os": {"id": "debian", "version": "13"}},
+            guest | {"cmdline": "rw mitigations=off"},
             guest | {"caches": {"L3": {"size": 2**24, "instances": 1}}},
             guest | {"numa_nodes": 2},
             guest | {"smt": True},
@@ -6116,6 +6140,25 @@ class Metrics(unittest.TestCase):
         queue = DEVICE["queue"] | {"atomic_write_max_bytes": "0"}
         alike = guest | {"memory": 2**31 - 2**20, "device": DEVICE | {"queue": queue}}
         base = on({"iops": 100}, machine=alike)
+        self.assertEqual(self.rows(series, base)[0][1], "100 (100..100, 1)")
+        # A machine is like another by what each run names, and no SMART log
+        # is the same twice.
+        mounted = DEVICE | {"filesystem": MOUNTED, "smart": {"power_cycles": 7}}
+        said = {"os": {"id": "debian", "version": "13"}, "cmdline": "rw quiet"}
+        series = on({"iops": 200}, machine=guest | said | {"device": mounted})
+        for unlike in (
+            {"os": {"id": "debian", "version": "12"}},
+            {"os": {"id": "debian"}},
+            {"cmdline": "rw quiet mitigations=off"},
+            {"device": mounted | {"filesystem": MOUNTED | {"type": "xfs"}}},
+            {"device": mounted | {"filesystem": MOUNTED | {"options": ["rw"]}}},
+        ):
+            with self.subTest(unlike=unlike):
+                base = on({"iops": 100}, machine=guest | said | unlike)
+                comparison = render.compare_entry(series, base)
+                self.assertEqual((comparison.against, comparison.unlike), ((), 1))
+        later = mounted | {"smart": {"power_cycles": 8, "media_errors": 0}}
+        base = on({"iops": 100}, machine=guest | said | {"device": later})
         self.assertEqual(self.rows(series, base)[0][1], "100 (100..100, 1)")
 
     def test_runs_on_another_machine_are_left_out(self) -> None:
@@ -6195,6 +6238,38 @@ class Metrics(unittest.TestCase):
             render.device_html(run, None),
             '<p class="note text-muted-sm">Device Disk, 512 B, not virtual</p>',
         )
+        # The file system's type is on the line, and its options inside, before
+        # the tables, which the SMART log closes.
+        smart = {"critical_warning": 0, "data_units_written": 2**70}
+        held = bare | {"filesystem": MOUNTED, "smart": smart}
+        run = on({"iops": 1}, machine=DISK | {"device": held})
+        shown = render.device_html(run, None)
+        self.assertTrue(
+            shown.startswith(
+                '<details class="device"><summary class="text-muted-sm">Device'
+                ' Disk, 512 B, ext4</summary><p class="note text-muted-sm">Mount'
+                ' options <span class="mono">rw,noatime,stripe=32</span></p>'
+                '<p class="note text-muted-sm">SMART log before the run</p>'
+            )
+        )
+        cells = re.findall(r"<td>(.*?)</td>", shown)
+        self.assertEqual(
+            [re.sub(r"<[^>]+>", "", cell) for cell in cells],
+            ["critical_warning", "0", "data_units_written", str(2**70)],
+        )
+        unmounted = bare | {"filesystem": {"type": "tmpfs", "options": list[str]()}}
+        run = on({"iops": 1}, machine=DISK | {"device": unmounted})
+        self.assertEqual(
+            render.device_html(run, None),
+            '<p class="note text-muted-sm">Device Disk, 512 B, tmpfs</p>',
+        )
+        for wrong, why in (
+            ({"smart": {"power_cycles": "7"}}, "power_cycles of a device's smart"),
+            ({"filesystem": {"type": "ext4"}}, "no options"),
+            ({"filesystem": {"type": "ext4", "options": [1]}}, "not a list of strings"),
+        ):
+            with self.assertRaisesRegex(render.RecordError, why):
+                on({"iops": 1}, machine=DISK | {"device": bare | wrong})
         # A run that names neither says neither, and one with no device says
         # of its machine whether it is a guest.
         run = sampled({"iops": 1})

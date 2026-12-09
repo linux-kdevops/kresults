@@ -667,19 +667,26 @@ class Device:
     # makes, and the Identify fields it reports, each by name.
     queue: tuple[tuple[str, str], ...] = ()
     nvme: tuple[tuple[str, int | str], ...] = ()
+    # Fields of its SMART log before the run, which every run changes.
+    smart: tuple[tuple[str, int], ...] = ()
+    # The type and the mount options of the file system the run's files
+    # lay on, or None for a run on the device itself.
+    filesystem: tuple[str, tuple[str, ...]] | None = None
 
     @property
     def hardware(self) -> tuple[object, ...]:
-        """What it reports of itself, whatever kernel reads it."""
-        return self.model, self.firmware, self.transport, self.size, self.nvme
+        """What it reports of itself, whatever kernel reads it, and its file system."""
+        said = self.model, self.firmware, self.transport, self.size, self.nvme
+        return *said, self.filesystem
 
     @property
     def text(self) -> str:
-        """What it reports of itself: "QEMU NVMe Ctrl, firmware 1, pcie, 1.0 GiB"."""
+        """What a line says of it: "QEMU NVMe Ctrl, firmware 1, pcie, 1.0 GiB, ext4"."""
         said = [self.model]
         said += [f"firmware {self.firmware}"] if self.firmware else []
         said += [self.transport] if self.transport else []
-        return ", ".join([*said, bytes_text(self.size)])
+        said += [bytes_text(self.size)]
+        return ", ".join(said + ([self.filesystem[0]] if self.filesystem else []))
 
 
 @dataclass(frozen=True, slots=True)
@@ -706,6 +713,10 @@ class Host:
     governor: str | None = None
     # Its GPUs' model, how many, their driver and the CUDA release it takes.
     gpu: tuple[str, int, str, str | None] | None = None
+    # Its distribution, by the ID and the VERSION_ID of os-release, and
+    # its kernel command line, each where its producer says.
+    os: tuple[str, str | None] | None = None
+    cmdline: str | None = None
 
     @property
     def label(self) -> str:
@@ -716,15 +727,17 @@ class Host:
     def kind(self) -> tuple[object, ...]:
         """What two machines share for their samples to be set against each other.
 
-        The device's queue is no part: a series changes it (designs/site.md).
+        The device's queue is no part: a series changes it. Nor is its
+        SMART log, which every run changes (designs/site.md).
         """
         device = self.device.hardware if self.device else None
         processors = self.caches, self.numa_nodes, self.smt, self.governor
-        return self.machine, self.label, self.virtual, device, processors, self.gpu
+        said = self.machine, self.label, self.virtual, device, processors, self.gpu
+        return *said, self.os, self.cmdline
 
     @property
     def processors(self) -> str:
-        """Its caches, NUMA nodes, SMT, governor and GPUs, as what ends a line."""
+        """Its caches, NUMA nodes, SMT, governor, GPUs and OS, as what ends a line."""
         said = [
             f"{level} {bytes_text(size)} in {count}"
             for level, size, count in self.caches
@@ -739,6 +752,8 @@ class Host:
             model, count, driver, cuda = self.gpu
             said.append(f"{plural(count, 'GPU')} {model}, driver {driver}")
             said += [f"CUDA {cuda}"] if cuda else []
+        if self.os is not None:
+            said.append(" ".join(filter(None, self.os)))
         return "".join(f", {one}" for one in said)
 
 
@@ -1403,16 +1418,12 @@ def parse_histogram(data: object) -> Histogram:
 
 
 def parse_pairs(
-    device: Mapping[str, object], name: str, *, numbers: bool
+    device: Mapping[str, object], name: str, *kinds: type[int | str]
 ) -> list[tuple[str, int | str]]:
-    """A map of a device, each name with its value, in the file's order.
-
-    numbers is whether a value may be an integer, and not text alone.
-    """
+    """A map of a device, each name with its value of kinds, in the file's order."""
     if name not in device:
         return []
     held = json_object(device[name], f"a device's {name} is not a JSON object")
-    kinds = (int, str) if numbers else (str,)
     found: list[tuple[str, int | str]] = []
     for key, value in held.items():
         if isinstance(value, bool) or not isinstance(value, kinds):
@@ -1423,14 +1434,20 @@ def parse_pairs(
 
 def parse_device(data: object) -> Device:
     fields = json_object(data, "device is not a JSON object")
-    queue = parse_pairs(fields, "queue", numbers=False)
+    queue, smart = parse_pairs(fields, "queue", str), parse_pairs(fields, "smart", int)
+    mounted = None
+    if "filesystem" in fields:
+        held = json_object(fields["filesystem"], "filesystem is not a JSON object")
+        mounted = want(held, "type", str, "a string"), strings(held, "options")
     return Device(
         model=want(fields, "model", str, "a string"),
         size=want(fields, "size", int, "an integer"),
         firmware=optional(fields, "firmware", str, "a string"),
         transport=optional(fields, "transport", str, "a string"),
         queue=tuple((name, str(value)) for name, value in queue),
-        nvme=tuple(parse_pairs(fields, "nvme", numbers=True)),
+        nvme=tuple(parse_pairs(fields, "nvme", int, str)),
+        smart=tuple((name, int(value)) for name, value in smart),
+        filesystem=mounted,
     )
 
 
@@ -1457,6 +1474,14 @@ def parse_gpu(machine: Mapping[str, object]) -> tuple[str, int, str, str | None]
         want(gpu, "driver", str, "a string"),
         optional(gpu, "cuda", str, "a string"),
     )
+
+
+def parse_os(machine: Mapping[str, object]) -> tuple[str, str | None] | None:
+    """A machine's distribution: its ID and its VERSION_ID, or None."""
+    if "os" not in machine:
+        return None
+    held = json_object(machine["os"], "os is no JSON object")
+    return want(held, "id", str, "a string"), optional(held, "version", str, "a string")
 
 
 def virtual_of(machine: Mapping[str, object], name: str = "virtual") -> bool | None:
@@ -1493,6 +1518,8 @@ def parse_invocation(data: object) -> Invocation:
             smt=virtual_of(machine, "smt"),
             governor=optional(machine, "governor", str, "a string"),
             gpu=parse_gpu(machine),
+            os=parse_os(machine),
+            cmdline=optional(machine, "cmdline", str, "a string"),
         ),
         resources=parse_resources(fields, "resources"),
         server=parse_resources(fields, "server"),
@@ -5845,6 +5872,7 @@ def invocation_html(record: Record) -> str:
     their time together. Its exit status ends the line, and stands alone
     where no producer names the run. resources_html() gives what it took.
     A machine with a device says whether it is virtual in device_html().
+    The kernel command line of the machine follows, closed.
     """
     if record.producer is None:
         return f'<p class="note text-muted-sm">Exit {record.exit}</p>'
@@ -5863,7 +5891,13 @@ def invocation_html(record: Record) -> str:
     if record.crash:
         said += "<br>The test left no result. The machine console shows "
         said += f"{mono(record.crash)}, and the output is the console log."
-    return f'<p class="note text-muted-sm">{said}</p>'
+    shown = f'<p class="note text-muted-sm">{said}</p>'
+    if record.host and record.host.cmdline:
+        shown += '<details class="note text-muted-sm"><summary>Kernel command line'
+        shown += (
+            f'</summary><p class="mono">{escape(record.host.cmdline)}</p></details>'
+        )
+    return shown
 
 
 def virtual_text(host: Host) -> str:
@@ -5971,13 +6005,15 @@ def device_html(record: Record, comparison: Comparison | None) -> str:
 
     Its queue is set beside that of the base's device where the entry has
     one, each attribute the two differ in marked, as queue_html() lists them.
+    The mount options of its file system open the tables, and its SMART log
+    closes them.
     """
     if not (record.host and (device := record.host.device)):
         return ""
     said = f"Device {escape(device.text)}{virtual_text(record.host)}"
-    if not (device.queue or device.nvme):
-        return f'<p class="note text-muted-sm">{said}</p>'
     tables = ""
+    if device.filesystem and (options := ",".join(device.filesystem[1])):
+        tables += f'<p class="note text-muted-sm">Mount options {mono(options)}</p>'
     if device.queue:
         ours = dict(device.queue)
         rows: list[Sequence[object]] = [*device.queue]
@@ -5996,6 +6032,11 @@ def device_html(record: Record, comparison: Comparison | None) -> str:
     if device.nvme:
         tables += '<p class="note text-muted-sm">NVMe Identify fields</p>'
         tables += pairs_table(["Field", "Value"], device.nvme)
+    if device.smart:
+        tables += '<p class="note text-muted-sm">SMART log before the run</p>'
+        tables += pairs_table(["Field", "Value"], device.smart)
+    if not tables:
+        return f'<p class="note text-muted-sm">{said}</p>'
     return (
         f'<details class="device"><summary class="text-muted-sm">{said}</summary>'
         f"{tables}</details>"
