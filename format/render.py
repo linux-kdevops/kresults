@@ -54,7 +54,7 @@ from html import escape
 from itertools import chain, groupby, pairwise, takewhile
 from pathlib import Path
 from statistics import NormalDist, median
-from typing import TypeIs
+from typing import TypeIs, cast
 from urllib.parse import quote, unquote, urlsplit
 
 from record import (
@@ -357,10 +357,16 @@ details details[open] > summary { border-bottom: 1px solid var(--border-light);
    an output or a table under a details has a border or a head of its own. */
 details + details, details + span:empty + details, details + pre,
 details + .scroll { margin-top: 4px; }
-details:target { border-color: var(--link); box-shadow: 0 0 0 1px var(--link); }
-details:target > summary { background: var(--hover); }
+details:target, span:empty:target + details { border-color: var(--link);
+  box-shadow: 0 0 0 1px var(--link); }
+details:target > summary, span:empty:target + details > summary {
+  background: var(--hover); }
 summary { cursor: pointer; padding: 4px 8px; display: flex; flex-wrap: wrap;
   gap: 4px 12px; align-items: baseline; }
+.entry-link { color: var(--text-dim); text-decoration: none; margin-left: auto;
+  padding: 0 2px; }
+.entry-link::after { content: "#"; }
+.entry-link:hover, .entry-link:focus { color: var(--link); }
 .note { padding: 4px 8px; overflow-wrap: anywhere; }
 .step { padding: 6px 8px; background: var(--code-bg);
   border-top: 1px solid var(--border-light);
@@ -741,6 +747,11 @@ class Host:
     # its kernel command line, each where its producer says.
     os: tuple[str, str | None] | None = None
     cmdline: str | None = None
+    # Its base page size, configured swap (each in bytes) and flattened
+    # kernel memory management settings, where its producer says.
+    page_size: int | None = None
+    swap: int | None = None
+    mm: tuple[tuple[str, str], ...] = ()
 
     @property
     def label(self) -> str:
@@ -756,8 +767,9 @@ class Host:
         """
         device = self.device.hardware if self.device else None
         processors = self.caches, self.numa_nodes, self.smt, self.governor
+        memory = self.page_size, self.swap, self.mm
         said = self.machine, self.label, self.virtual, device, processors, self.gpu
-        return *said, self.os, self.cmdline
+        return *said, self.os, self.cmdline, memory
 
 
 @dataclass(frozen=True, slots=True)
@@ -1496,6 +1508,35 @@ def virtual_of(machine: Mapping[str, object], name: str = "virtual") -> bool | N
     return virtual
 
 
+def _flatten_mm(prefix: str, data: Mapping[str, object]) -> list[tuple[str, str]]:
+    """Flatten a machine.mm object into sorted (dotted_name, display_value) pairs."""
+    pairs: list[tuple[str, str]] = []
+    for key in sorted(data):
+        val = data[key]
+        name = f"{prefix}.{key}" if prefix else key
+        if isinstance(val, dict):
+            pairs.extend(_flatten_mm(name, cast("Mapping[str, object]", val)))
+        elif isinstance(val, bool):
+            pairs.append((name, "true" if val else "false"))
+        elif isinstance(val, list):
+            rows = [
+                " ".join(str(x) for x in cast("list[object]", row))
+                for row in cast("list[object]", val)
+                if isinstance(row, list)
+            ]
+            pairs.append((name, "; ".join(rows)))
+        else:
+            pairs.append((name, str(val)))
+    return pairs
+
+
+def parse_mm(machine: Mapping[str, object]) -> tuple[tuple[str, str], ...]:
+    if "mm" not in machine:
+        return ()
+    mm = json_object(machine["mm"], "mm is not a JSON object")
+    return tuple(_flatten_mm("", mm))
+
+
 def parse_invocation(data: object) -> Invocation:
     fields = json_object(data, "an invocation is not a JSON object")
     producer = json_object(member(fields, "producer"), "producer is not a JSON object")
@@ -1523,6 +1564,9 @@ def parse_invocation(data: object) -> Invocation:
             gpu=parse_gpu(machine),
             os=parse_os(machine),
             cmdline=optional(machine, "cmdline", str, "a string"),
+            page_size=optional(machine, "page_size", int, "an integer"),
+            swap=optional(machine, "swap", int, "an integer"),
+            mm=parse_mm(machine),
         ),
         resources=parse_resources(fields, "resources"),
         server=parse_resources(fields, "server"),
@@ -5903,6 +5947,23 @@ def device_rows(host: Host) -> list[tuple[str, str]]:
     return rows
 
 
+def memory_rows(host: Host) -> list[tuple[str, str]]:
+    """A machine's page size, swap and headline MM settings, as one row where set."""
+    mm_map = dict(host.mm)
+    memory: list[str] = []
+    if host.page_size is not None:
+        memory.append(f"{bytes_text(host.page_size)} pages")
+    if host.swap is not None:
+        memory.append(f"swap {bytes_text(host.swap)}")
+    if thp := mm_map.get("thp.enabled"):
+        defrag = mm_map.get("thp.defrag")
+        suffix = f" (defrag {escape(defrag)})" if defrag else ""
+        memory.append(f"THP {escape(thp)}{suffix}")
+    if lru := mm_map.get("lru_gen.enabled"):
+        memory.append(f"MGLRU {escape(lru)}")
+    return [("Memory", joined_parts(memory))] if memory else []
+
+
 def machine_rows(host: Host) -> list[tuple[str, str]]:
     """A machine's facts grouped into rows: host, caches, GPUs and device."""
     parts = [
@@ -5933,6 +5994,7 @@ def machine_rows(host: Host) -> list[tuple[str, str]]:
         if cuda:
             gpu.append(f"CUDA {escape(cuda)}")
         rows.append(("GPU", joined_parts(gpu)))
+    rows.extend(memory_rows(host))
     rows.extend(device_rows(host))
     return rows
 
@@ -5975,6 +6037,11 @@ def invocation_html(record: Record) -> str:
         shown += (
             f'<p class="code-line mono">{escape(record.host.cmdline)}</p></details>'
         )
+    if record.host and record.host.mm:
+        shown += '<details class="sub"><summary class="text-muted-sm">'
+        shown += "Memory settings</summary>"
+        shown += pairs_table(("Setting", "Value"), record.host.mm)
+        shown += "</details>"
     return shown
 
 
@@ -7025,9 +7092,14 @@ def entry_html(  # noqa: PLR0913
         body = '<p class="note muted">Only the base has this record.</p>'
     opened = " open" if prominent(page, key) and entry is latest else ""
     told = apart_html(one, apart[1], ran) if one else ""
+    href = escape(anchor)
+    link = (
+        f'<a class="entry-link" href="#{href}"'
+        f' title="Link to this entry" aria-label="Link to this entry"></a>'
+    )
     return (
-        f'<details id="{escape(anchor)}"{opened}>'
-        f"<summary>{entry_head(key, entry, comparison, told)}</summary>"
+        f'<details id="{href}"{opened}>'
+        f"<summary>{entry_head(key, entry, comparison, told)}{link}</summary>"
         f"{body}</details>"
     )
 

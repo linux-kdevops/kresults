@@ -756,10 +756,31 @@ class Badges(unittest.TestCase):
                     )
                 )
         self.assertNotIn("<details", render.invocation_html(parsed()))
+        mm_facts = {
+            "page_size": 4096,
+            "swap": 4 * 2**30,
+            "mm": {
+                "thp": {"enabled": "always", "defrag": "madvise"},
+                "lru_gen": {"enabled": "0x0007"},
+                "vm": {"swappiness": 60},
+            },
+        }
+        mm_html = render.invocation_html(
+            render.parse_record(record(machine=MACHINE | mm_facts))
+        )
+        self.assertIn(
+            f"<dt>Memory</dt><dd>4.0 KiB pages{sep}swap 4.0 GiB"
+            f"{sep}THP always (defrag madvise){sep}MGLRU 0x0007</dd>",
+            mm_html,
+        )
+        self.assertIn("Memory settings</summary>", mm_html)
+        self.assertIn("vm.swappiness", mm_html)
         for wrong, why in (
             ({"gpu": {"model": "a", "count": 1}}, "no driver"),
             ({"os": {"version": "13"}}, "no id"),
             ({"cmdline": ["rw"]}, "cmdline is not a string"),
+            ({"page_size": "4096"}, "page_size is not an integer"),
+            ({"mm": ["bad"]}, "mm is not a JSON object"),
             ({"smt": 1}, "smt is not a boolean"),
             ({"caches": {"L2": {"size": 1}}}, "no instances"),
         ):
@@ -774,6 +795,7 @@ class Badges(unittest.TestCase):
             page, "make/all", anchor="r-make-all", base_ids={}, tools=False
         )
         self.assertIn("Exit 2", shown)
+        self.assertIn('<a class="entry-link" href="#r-make-all"', shown)
 
     def test_a_test_has_a_verdict_and_no_exit_status(self) -> None:
         failed = dataclasses.replace(parsed("fail"), test="block/001")
@@ -2053,7 +2075,7 @@ class NotApplied(unittest.TestCase):
                     continue
                 path, _, fragment = unquote(href.replace("&amp;", "&")).partition("#")
                 path = path.partition("?")[0]
-                target = (page.parent / path).resolve()
+                target = (page.parent / path).resolve() if path else page
                 with self.subTest(page=page, href=href):
                     self.assertTrue(target.is_file())
                     if fragment:
@@ -2997,7 +3019,7 @@ class SeriesPage(unittest.TestCase):
                     continue
                 path, _, fragment = unquote(href.replace("&amp;", "&")).partition("#")
                 path = path.partition("?")[0]
-                target = (page.parent / path).resolve()
+                target = (page.parent / path).resolve() if path else page
                 with self.subTest(page=page, href=href):
                     self.assertTrue(target.is_file())
                     if fragment:
@@ -6448,7 +6470,7 @@ class Metrics(unittest.TestCase):
             ],
             [
                 f'"r-fio-d-a-{digit * 12}">  d/a    shape  {digit * 12}   '
-                f"max_sectors_kb  {sectors}   pass  {took} "
+                f"max_sectors_kb  {sectors}   pass  {took}   "
                 for digit, sectors, took in (
                     ("1", "512", "2 runs, 2 s total"),
                     ("2", "2048", "1 s"),
