@@ -13,7 +13,8 @@ krecord run reads of its unit and its host given instead:
 meminfo, and lscpu, what lscpu printed there, where cpuinfo names no
 model. Its os-release and its cmdline, copies of /etc/os-release and of
 /proc/cmdline, name the distribution and the kernel command line where
-the directory holds them. --install names the directory the install of
+the directory holds them, and its memory file holds the page size and
+the kernel's memory management settings. --install names the directory the install of
 the command's tool left: version, the `git describe` of its source, and
 url, where that source can be read. A tools file in --machine's directory, which lists
 the tools the machine had as the run started (README.md, "Tools"), names

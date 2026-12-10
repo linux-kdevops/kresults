@@ -368,6 +368,116 @@ class SampleTest(unittest.TestCase):
                 self.assertEqual(record.cmdline_of(line), {"cmdline": kept})
         self.assertEqual(record.cmdline_of("\n"), {})
 
+    def test_the_memory_configuration_of_a_machine(self) -> None:
+        (self.facts / "meminfo").write_text(
+            "MemTotal:        8388608 kB\nSwapTotal:       4194304 kB\n"
+        )
+        (self.facts / "memory").write_text(
+            "page_size=4096\n"
+            "thp.enabled=[always] madvise never\n"
+            "thp.defrag=always defer defer+madvise [madvise] never\n"
+            "thp.shmem_enabled=always within_size advise [never] deny force\n"
+            "thp.use_zero_page=1\n"
+            "thp.shrink_underused=1\n"
+            "thp.hpage_pmd_size=2097152\n"
+            "thp.khugepaged.defrag=1\n"
+            "thp.khugepaged.pages_to_scan=4096\n"
+            "thp.khugepaged.scan_sleep_millisecs=10000\n"
+            "thp.khugepaged.alloc_sleep_millisecs=60000\n"
+            "thp.khugepaged.max_ptes_none=511\n"
+            "thp.khugepaged.max_ptes_swap=64\n"
+            "thp.khugepaged.max_ptes_shared=256\n"
+            "thp.size.8kB.shmem_enabled=always inherit within_size advise [never]\n"
+            "thp.size.64kB.enabled=always [madvise] inherit never\n"
+            "thp.size.64kB.shmem_enabled=always inherit within_size [advise] never\n"
+            "thp.size.2048kB.enabled=always [inherit] madvise never\n"
+            "hugetlb.2048kB.nr_hugepages=0\n"
+            "hugetlb.2048kB.nr_overcommit_hugepages=0\n"
+            "hugetlb.1048576kB.nr_hugepages=4\n"
+            "hugetlb.1048576kB.nr_overcommit_hugepages=0\n"
+            "lru_gen.enabled=0x0007\n"
+            "lru_gen.min_ttl_ms=0\n"
+            "zswap.enabled=N\n"
+            "zswap.compressor=lzo\n"
+            "zswap.max_pool_percent=20\n"
+            "zswap.shrinker_enabled=N\n"
+            "ksm.run=0\n"
+            "ksm.merge_across_nodes=1\n"
+            "numa.balancing=0\n"
+            "numa.demotion_enabled=false\n"
+            "numa.distance.0=10 20\n"
+            "numa.distance.1=20 10\n"
+            "swap.vma_ra_enabled=true\n"
+            "swap.page_cluster=3\n"
+            "vm.swappiness=60\n"
+            "vm.vfs_cache_pressure=100\n"
+            "vm.min_free_kbytes=67584\n"
+            "vm.watermark_scale_factor=10\n"
+            "vm.dirty_ratio=20\n"
+            "vm.dirty_background_ratio=10\n"
+            "vm.dirty_bytes=0\n"
+            "vm.dirty_background_bytes=0\n"
+            "vm.dirty_expire_centisecs=3000\n"
+            "vm.dirty_writeback_centisecs=500\n"
+            "vm.overcommit_memory=0\n"
+            "vm.overcommit_ratio=50\n"
+            "vm.max_map_count=1048576\n"
+            "vm.zone_reclaim_mode=0\n"
+        )
+        self.file()
+        (entry,) = self.read()["entries"]
+        said = entry["invocations"][0]["machine"]
+        self.assertEqual(said["page_size"], 4096)
+        self.assertEqual(said["swap"], 4194304 * 1024)
+        self.assertEqual(said["mm"]["thp"]["enabled"], "always")
+        self.assertEqual(said["mm"]["thp"]["defrag"], "madvise")
+        self.assertEqual(said["mm"]["thp"]["shmem_enabled"], "never")
+        self.assertTrue(said["mm"]["thp"]["use_zero_page"])
+        self.assertTrue(said["mm"]["thp"]["shrink_underused"])
+        self.assertEqual(said["mm"]["thp"]["hpage_pmd_size"], 2097152)
+        self.assertEqual(
+            said["mm"]["thp"]["sizes"],
+            {
+                "8kB": {"shmem_enabled": "never"},
+                "64kB": {"enabled": "madvise", "shmem_enabled": "advise"},
+                "2048kB": {"enabled": "inherit"},
+            },
+        )
+        self.assertEqual(
+            said["mm"]["hugetlb"],
+            {
+                "2048kB": {"nr_hugepages": 0, "nr_overcommit_hugepages": 0},
+                "1048576kB": {"nr_hugepages": 4, "nr_overcommit_hugepages": 0},
+            },
+        )
+        self.assertEqual(said["mm"]["lru_gen"], {"enabled": "0x0007", "min_ttl_ms": 0})
+        self.assertEqual(
+            said["mm"]["zswap"],
+            {
+                "enabled": False,
+                "compressor": "lzo",
+                "max_pool_percent": 20,
+                "shrinker_enabled": False,
+            },
+        )
+        self.assertEqual(said["mm"]["ksm"], {"run": 0, "merge_across_nodes": True})
+        self.assertEqual(
+            said["mm"]["numa"],
+            {
+                "balancing": 0,
+                "demotion_enabled": False,
+                "distances": [[10, 20], [20, 10]],
+            },
+        )
+        self.assertEqual(
+            said["mm"]["swap"], {"vma_ra_enabled": True, "page_cluster": 3}
+        )
+        self.assertEqual(said["mm"]["vm"]["swappiness"], 60)
+        self.assertEqual(said["mm"]["vm"]["max_map_count"], 1048576)
+        # Single-node distance matrix is omitted.
+        single = record.memory_config_of("numa.distance.0=10\n")
+        self.assertEqual(single, {})
+
     def tools(self) -> list[Json]:
         (entry,) = self.read()["entries"]
         return entry["tools"]

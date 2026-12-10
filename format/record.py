@@ -980,6 +980,168 @@ def memory_of(meminfo: Path) -> int:
     return int(total or 0) * 1024
 
 
+def swap_of(meminfo: Path) -> Json:
+    """Return a machine's configured swap in bytes from /proc/meminfo, where nonzero."""
+    total = int(find(r"^SwapTotal:\s*(\d+) kB$", meminfo.read_text("utf-8")) or 0)
+    return {"swap": total * 1024} if total > 0 else {}
+
+
+def _bracketed(value: str) -> str:
+    """Return the [active] choice of a sysfs policy line, or the stripped line."""
+    return find(r"\[([^\]]+)\]", value) or value.strip()
+
+
+def _bool_of(value: str) -> bool | None:
+    """Return a boolean for a kernel sysfs/procfs flag, or None where unrecognised."""
+    low = value.strip().lower()
+    if low in ("1", "y", "yes", "true"):
+        return True
+    if low in ("0", "n", "no", "false"):
+        return False
+    return None
+
+
+def _int_of(value: str) -> int | None:
+    """Return a non-negative integer from a kernel knob, or None where unrecognised."""
+    text = value.strip()
+    return int(text) if text.isdigit() else None
+
+
+KHUGEPAGED_INTS = (
+    "pages_to_scan",
+    "scan_sleep_millisecs",
+    "alloc_sleep_millisecs",
+    "max_ptes_none",
+    "max_ptes_swap",
+    "max_ptes_shared",
+)
+VM_INTS = (
+    "swappiness",
+    "vfs_cache_pressure",
+    "min_free_kbytes",
+    "watermark_scale_factor",
+    "dirty_ratio",
+    "dirty_background_ratio",
+    "dirty_bytes",
+    "dirty_background_bytes",
+    "dirty_expire_centisecs",
+    "dirty_writeback_centisecs",
+    "overcommit_memory",
+    "overcommit_ratio",
+    "max_map_count",
+    "zone_reclaim_mode",
+)
+
+
+def _knobs_of(
+    raw: dict[str, str],
+    prefix: str,
+    *,
+    ints: tuple[str, ...] = (),
+    bools: tuple[str, ...] = (),
+    strings: tuple[str, ...] = (),
+) -> Json:
+    """Return typed values from raw keys sharing prefix."""
+    found: Json = {}
+    for key in strings:
+        if val := raw.get(f"{prefix}{key}"):
+            found[key] = val
+    for key in bools:
+        if (flag := _bool_of(raw.get(f"{prefix}{key}", ""))) is not None:
+            found[key] = flag
+    for key in ints:
+        if (num := _int_of(raw.get(f"{prefix}{key}", ""))) is not None:
+            found[key] = num
+    return found
+
+
+def _thp_of(raw: dict[str, str]) -> Json:
+    """Return the transparent huge page section of a memory file."""
+    thp: Json = {
+        key: _bracketed(val)
+        for key in ("enabled", "defrag", "shmem_enabled")
+        if (val := raw.get(f"thp.{key}"))
+    }
+    thp |= _knobs_of(raw, "thp.", bools=("use_zero_page", "shrink_underused"))
+    if (pmd := _int_of(raw.get("thp.hpage_pmd_size", ""))) and pmd > 0:
+        thp["hpage_pmd_size"] = pmd
+    khuge = _knobs_of(raw, "thp.khugepaged.", bools=("defrag",), ints=KHUGEPAGED_INTS)
+    if khuge:
+        thp["khugepaged"] = khuge
+    sizes: dict[str, Json] = {}
+    for key, val in sorted(raw.items()):
+        if match := re.fullmatch(
+            r"thp\.size\.([0-9]+kB)\.(enabled|shmem_enabled)", key
+        ):
+            sizes.setdefault(match[1], {})[match[2]] = _bracketed(val)
+    if sizes:
+        thp["sizes"] = sizes
+    return thp
+
+
+def _hugetlb_of(raw: dict[str, str]) -> Json:
+    """Return the HugeTLB pool section of a memory file."""
+    pools: dict[str, Json] = {}
+    pattern = r"hugetlb\.([0-9]+kB)\.(nr_hugepages|nr_overcommit_hugepages)"
+    for key, val in sorted(raw.items()):
+        if (match := re.fullmatch(pattern, key)) and (num := _int_of(val)) is not None:
+            pools.setdefault(match[1], {})[match[2]] = num
+    return pools
+
+
+def _numa_of(raw: dict[str, str]) -> Json:
+    """Return the NUMA balancing, demotion and distance section of a memory file."""
+    numa = _knobs_of(raw, "numa.", ints=("balancing",), bools=("demotion_enabled",))
+    rows: dict[int, list[int]] = {}
+    for key, val in raw.items():
+        if match := re.fullmatch(r"numa\.distance\.(\d+)", key):
+            parsed = [_int_of(tok) for tok in val.split()]
+            if len(parsed) > 1 and all(x is not None for x in parsed):
+                rows[int(match[1])] = [x for x in parsed if x is not None]
+    if len(rows) > 1:
+        numa["distances"] = [rows[idx] for idx in sorted(rows)]
+    return numa
+
+
+def memory_config_of(text: str) -> Json:
+    """Return a machine's page size and MM configuration from its memory file."""
+    raw = {
+        key.strip(): val.strip()
+        for line in text.splitlines()
+        if "=" in line
+        for key, _, val in (line.partition("="),)
+        if key.strip() and val.strip()
+    }
+    if not raw:
+        return {}
+    found: Json = {}
+    if (ps := _int_of(raw.get("page_size", ""))) and ps > 0:
+        found["page_size"] = ps
+    groups: dict[str, Json] = {
+        "thp": _thp_of(raw),
+        "hugetlb": _hugetlb_of(raw),
+        "lru_gen": _knobs_of(
+            raw, "lru_gen.", strings=("enabled",), ints=("min_ttl_ms",)
+        ),
+        "zswap": _knobs_of(
+            raw,
+            "zswap.",
+            bools=("enabled", "shrinker_enabled"),
+            strings=("compressor",),
+            ints=("max_pool_percent",),
+        ),
+        "ksm": _knobs_of(raw, "ksm.", ints=("run",), bools=("merge_across_nodes",)),
+        "numa": _numa_of(raw),
+        "swap": _knobs_of(
+            raw, "swap.", bools=("vma_ra_enabled",), ints=("page_cluster",)
+        ),
+        "vm": _knobs_of(raw, "vm.", ints=VM_INTS),
+    }
+    if mm := {name: value for name, value in groups.items() if value}:
+        found["mm"] = mm
+    return found
+
+
 def cpu_of(lscpu: str) -> str:
     """Return the CPU as lscpu printed it: each Model name once, in its order."""
     names = re.findall(r"^Model name:\s*(.+)$", lscpu, re.MULTILINE)
@@ -1116,6 +1278,7 @@ def machine_of(facts: Path) -> Json:
     for fact, value in found.items():
         need(value, f"{facts} names no {fact} of the machine under test")
     found |= processors_of(named, said("governor")) | gpu_of(said("nvidia-smi"))
+    found |= swap_of(facts / "meminfo") | memory_config_of(said("memory"))
     return found | os_of(said("os-release")) | cmdline_of(said("cmdline"))
 
 
