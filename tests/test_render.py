@@ -7974,6 +7974,28 @@ class JobAndHead(unittest.TestCase):
             [[("vllm", "0.34.0")], [("vllm", "0.35.0")]],
         )
 
+    def test_suite_and_monitor_metrics_are_separated(self) -> None:
+        rec = on(
+            {
+                "iops": 1000,
+                "vmstat_pgfault": 42,
+                "nvme_read_lat_p99": 200,
+                "syscall_read_lat_p50": 50,
+            }
+        )
+        html = render.metrics_html(rec, None, series=False)
+        suite_part, sep, monitor_part = html.partition(
+            '<details class="sub" data-monitors>'
+        )
+        self.assertTrue(sep)
+        self.assertIn("iops (1/s)", suite_part)
+        self.assertNotIn("vmstat_pgfault", suite_part)
+        self.assertIn("Monitor metrics (3)", monitor_part)
+        self.assertIn('data-pick="vmstat"', monitor_part)
+        self.assertIn('data-pick="nvme_tp_monitor"', monitor_part)
+        self.assertIn('data-pick="syscall_monitor"', monitor_part)
+        self.assertIn('<tr data-monitor="vmstat" data-mon-i="0">', monitor_part)
+
 
 if __name__ == "__main__":
     unittest.main()

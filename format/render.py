@@ -239,6 +239,8 @@ LIGHT = """
   --warn-bg: #fff3cd; --warn-text: #856404;
   --lineage-bg: #f1f5f9; --lineage-text: #334155; --lineage-border: #cbd5e1;
   --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;
+  --mon-0: #2563eb; --mon-1: #9333ea; --mon-2: #0d9488; --mon-3: #d97706;
+  --mon-4: #16a34a; --mon-5: #e11d48; --mon-6: #ea580c; --mon-7: #4f46e5;
 """
 DARK = """
   color-scheme: dark;
@@ -253,6 +255,8 @@ DARK = """
   --lineage-bg: rgba(148, 163, 184, .12); --lineage-text: #cbd5e1;
   --lineage-border: #475569;
   --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+  --mon-0: #60a5fa; --mon-1: #c084fc; --mon-2: #2dd4bf; --mon-3: #fbbf24;
+  --mon-4: #4ade80; --mon-5: #fb7185; --mon-6: #fb923c; --mon-7: #818cf8;
 """
 COLORBLIND_LIGHT = """
   --status-error: #336C8B; --status-inreview: #8A5F00;
@@ -370,6 +374,29 @@ summary { cursor: pointer; padding: 4px 8px; display: flex; flex-wrap: wrap;
   padding: 0 2px; }
 .entry-link::after { content: "#"; }
 .entry-link:hover, .entry-link:focus { color: var(--link); }
+.mon-bar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px;
+  border-bottom: 1px solid var(--border-light); }
+[data-mon-i="0"] { --mon-c: var(--mon-0); }
+[data-mon-i="1"] { --mon-c: var(--mon-1); }
+[data-mon-i="2"] { --mon-c: var(--mon-2); }
+[data-mon-i="3"] { --mon-c: var(--mon-3); }
+[data-mon-i="4"] { --mon-c: var(--mon-4); }
+[data-mon-i="5"] { --mon-c: var(--mon-5); }
+[data-mon-i="6"] { --mon-c: var(--mon-6); }
+[data-mon-i="7"] { --mon-c: var(--mon-7); }
+button.mon-pick { font: inherit; color: var(--text); cursor: pointer; }
+button.mon-pick:hover { background: var(--hover); }
+button.mon-pick.active, button.mon-pick.row-active {
+  border-color: var(--mon-c, var(--link));
+  background: color-mix(in srgb, var(--mon-c, var(--link)) 16%, transparent);
+  font-weight: 600; }
+table.metrics tbody tr { cursor: pointer; }
+table.metrics tbody tr td:first-child { border-left: 3px solid transparent; }
+table.metrics tbody tr.highlighted, table.metrics tbody tr.selected {
+  background: color-mix(in srgb, var(--mon-c, var(--link)) 11%, transparent); }
+table.metrics tbody tr.highlighted td:first-child,
+table.metrics tbody tr.selected td:first-child {
+  border-left-color: var(--mon-c, var(--link)); }
 .note { padding: 4px 8px; overflow-wrap: anywhere; }
 .step { padding: 6px 8px; background: var(--code-bg);
   border-top: 1px solid var(--border-light);
@@ -537,6 +564,42 @@ document.addEventListener("change", (event) => {
     location.assign(page);
   }
   if (event.target.id === "list") event.target.form.submit();
+});
+document.addEventListener("click", (event) => {
+  const pick = event.target.closest("button.mon-pick");
+  if (pick) {
+    const box = pick.closest("[data-monitors]");
+    if (!box) return;
+    const on = pick.classList.toggle("active");
+    pick.setAttribute("aria-pressed", String(on));
+    const chosen = new Set(
+      [...box.querySelectorAll("button.mon-pick.active")].map((b) => b.dataset.pick),
+    );
+    let first = null;
+    for (const row of box.querySelectorAll("tr[data-monitor]")) {
+      const hit = chosen.has(row.dataset.monitor);
+      row.classList.toggle("highlighted", hit);
+      if (hit && on && row.dataset.monitor === pick.dataset.pick && !first) {
+        first = row;
+      }
+    }
+    if (first) first.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const row = event.target.closest("table.metrics tbody tr");
+  if (row && !event.target.closest("a, button")) {
+    row.classList.toggle("selected");
+    const mon = row.dataset.monitor;
+    const box = mon && row.closest("[data-monitors]");
+    if (box) {
+      const esc = CSS.escape(mon);
+      const btn = box.querySelector(`button.mon-pick[data-pick="${esc}"]`);
+      if (btn) {
+        const any = !!box.querySelector(`tr[data-monitor="${esc}"].selected`);
+        btn.classList.toggle("row-active", any);
+      }
+    }
+  }
 });
 """
 
@@ -6558,8 +6621,37 @@ def compared_row(
     return [escape(name), spread(base, unit), spread(own, unit), change, mark]
 
 
-def metric_rows(entry: Record, against: Sequence[Metric] | None) -> list[list[str]]:
-    """A row for each metric of an entry's samples, set against those of against.
+MONITOR_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("vmstat_", "vmstat"),
+    ("mthp_", "mthp_stats"),
+    ("buddyinfo_", "buddyinfo"),
+    ("pagetype_", "pagetypeinfo"),
+    ("syscall_", "syscall_monitor"),
+    ("io_uring_", "iouring_monitor"),
+    ("nvme_", "nvme_tp_monitor"),
+    ("blk_", "blktrace"),
+    ("smart_", "nvme_smart_log"),
+    ("gpu_", "nvidia-smi"),
+    ("device_", "block_stat"),
+)
+MONITOR_EXACT = {"server_gpu_memory": "nvidia-smi"}
+MONITOR_COLORS = 8
+
+
+def metric_monitor(name: str) -> str | None:
+    """The monitor a metric belongs to, or None for a suite metric."""
+    if exact := MONITOR_EXACT.get(name):
+        return exact
+    for prefix, monitor in MONITOR_PREFIXES:
+        if name.startswith(prefix):
+            return monitor
+    return None
+
+
+def metric_rows(
+    entry: Record, against: Sequence[Metric] | None
+) -> tuple[list[list[str]], list[tuple[str, list[str]]]]:
+    """Suite rows and tagged monitor rows for an entry's samples.
 
     Judged as moved() says. With None they are set against nothing, and a
     row is the entry's samples alone.
@@ -6567,25 +6659,70 @@ def metric_rows(entry: Record, against: Sequence[Metric] | None) -> list[list[st
     found: dict[str, list[Metric]] = {}
     for metric in samples(entry, entry.host):
         found.setdefault(metric.name, []).append(metric)
-    rows: list[list[str]] = []
+    suite_rows: list[list[str]] = []
+    monitor_rows: list[tuple[str, list[str]]] = []
     for name, held in found.items():
         last, own = held[-1], [metric.value for metric in held]
         label = f"{name} ({last.unit})" if last.unit else name
         if against is None:
-            rows.append([escape(label), spread(own, last.unit)])
-            continue
-        base = [metric.value for metric in against if metric.name == name]
-        ends = shift(base, own)
-        rows.append(
-            compared_row(
+            row = [escape(label), spread(own, last.unit)]
+        else:
+            base = [metric.value for metric in against if metric.name == name]
+            ends = shift(base, own)
+            row = compared_row(
                 label,
                 (base, own),
                 moved(ends, higher=last.higher),
                 ends=ends,
                 unit=last.unit,
             )
+        if monitor := metric_monitor(name):
+            monitor_rows.append((monitor, row))
+        else:
+            suite_rows.append(row)
+    return suite_rows, monitor_rows
+
+
+def metric_tables_html(
+    head: Sequence[str],
+    suite_rows: Sequence[Sequence[str]],
+    monitor_rows: Sequence[tuple[str, Sequence[str]]],
+) -> str:
+    """Suite metrics in the main table and monitor metrics in a selectable block."""
+    parts: list[str] = []
+    if suite_rows:
+        body = "".join(f"<tr>{stats_cells('td', row, 1)}</tr>" for row in suite_rows)
+        parts.append(
+            f'<div class="scroll"><table class="metrics"><thead><tr>'
+            f'{stats_cells("th", head, 1)}</tr></thead><tbody>{body}</tbody>'
+            "</table></div>"
         )
-    return rows
+    if monitor_rows:
+        counts: dict[str, int] = {}
+        for monitor, _ in monitor_rows:
+            counts[monitor] = counts.get(monitor, 0) + 1
+        palette = {mon: idx % MONITOR_COLORS for idx, mon in enumerate(counts)}
+        picks = "".join(
+            f'<button type="button" class="chip mon-pick"'
+            f' data-pick="{escape(mon)}" data-mon-i="{palette[mon]}"'
+            f' aria-pressed="false">'
+            f'{escape(mon)} <span class="muted">{count}</span></button>'
+            for mon, count in counts.items()
+        )
+        body = "".join(
+            f'<tr data-monitor="{escape(mon)}" data-mon-i="{palette[mon]}">'
+            f"{stats_cells('td', row, 1)}</tr>"
+            for mon, row in monitor_rows
+        )
+        parts.append(
+            '<details class="sub" data-monitors>'
+            f'<summary class="text-muted-sm">Monitor metrics ({len(monitor_rows)})'
+            f'</summary><div class="mon-bar">{picks}</div>'
+            f'<div class="scroll"><table class="metrics"><thead><tr>'
+            f'{stats_cells("th", head, 1)}</tr></thead><tbody>{body}</tbody>'
+            "</table></div></details>"
+        )
+    return "".join(parts)
 
 
 def left_out(entry: Record, theirs: int, where: str) -> str:
@@ -6611,13 +6748,15 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     where each side has ENOUGH runs and its head gives the base's.
     """
     against = (comparison.against if comparison else ()) if series else None
-    rows = metric_rows(entry, against)
-    found = bool(rows)
+    suite_rows, monitor_rows = metric_rows(entry, against)
+    found = bool(suite_rows or monitor_rows)
     if series and comparison and comparison.sampled and comparison.medians:
         ours, theirs = comparison.took
         # The head's badge, not a benchmark's better or worse (designs/site.md).
-        rows.append(compared_row("run time (s)", (theirs, ours), pace(comparison)))
-    if not rows:
+        suite_rows.append(
+            compared_row("run time (s)", (theirs, ours), pace(comparison))
+        )
+    if not suite_rows and not monitor_rows:
         return ""
     sides = ["Base", "Series"] if series else ["Samples"]
     head = ["Metric", *sides, "Change", ""] if series else ["Metric", *sides]
@@ -6627,7 +6766,10 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     note += left_out(
         entry, comparison.unlike if series and comparison else 0, "on the base"
     )
-    return stats_table(head, rows) + f'<p class="note text-muted-sm">{note}</p>'
+    return (
+        metric_tables_html(head, suite_rows, monitor_rows)
+        + f'<p class="note text-muted-sm">{note}</p>'
+    )
 
 
 def reference_of(entries: Sequence[Record]) -> list[Record | None]:
@@ -6692,8 +6834,8 @@ def reference_html(entry: Record, reference: Record | None, anchor: str) -> str:
             f'<p class="note text-muted-sm">Set against the entry {link} on this'
             f" page, the reference: it ran the same job with other tools.{dropped}</p>"
         )
-    rows = metric_rows(entry, against)
-    if not rows:
+    suite_rows, monitor_rows = metric_rows(entry, against)
+    if not suite_rows and not monitor_rows:
         return ""
     head = [
         "Metric",
@@ -6706,7 +6848,8 @@ def reference_html(entry: Record, reference: Record | None, anchor: str) -> str:
     return (
         f'<p class="note text-muted-sm">Set against the entry {link} on this'
         " page, the reference: it ran the same job with other tools.</p>"
-        f'{stats_table(head, rows)}<p class="note text-muted-sm">{note}</p>'
+        f"{metric_tables_html(head, suite_rows, monitor_rows)}"
+        f'<p class="note text-muted-sm">{note}</p>'
     )
 
 
