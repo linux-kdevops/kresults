@@ -168,6 +168,9 @@ NAME_MAX = 255
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 # The targets a configure was given, in a tree whose entries name no build.
 TARGET_LIST = re.compile(r"configure\b.* --target-list=(\S+)")
+JOB_MODEL = re.compile(r"^\s*model\s*:\s*(.+?)\s*$", re.MULTILINE)
+JOB_MAX_MODEL_LEN = re.compile(r"^\s*max-model-len\s*:\s*(\S+)", re.MULTILINE)
+NIX_STORE_VER = re.compile(r"^/nix/store/([0-9a-z]{32})-[^/]+?-([0-9][^/]*)$")
 # What an anchor of a record's key keeps; anything else becomes "-".
 ANCHOR = re.compile(r"[^A-Za-z0-9._-]")
 # The C0 controls but tab and newline, and DEL, as their Unicode control
@@ -1200,6 +1203,8 @@ class Tree:
     )
     # The kernel logs its commit keeps, by the hash a run names one by.
     kmsg: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
+    # The job files its commit keeps, by the hash an entry names one by.
+    jobs: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
 
     @property
     def key(self) -> Key:
@@ -2038,6 +2043,8 @@ def load_tree(
                 entries[OBJECTS] = Unreadable(where, str(error))
     logs = kmsg_of(directory, runs)
     files += [f"{KMSG}/{digest.removeprefix('sha256:')}.log" for digest in logs]
+    jobs = jobs_of(directory, runs)
+    files += [f"{JOBS}/{digest.removeprefix('sha256:')}.job" for digest in jobs]
     tree = Tree(
         project,
         commit,
@@ -2050,8 +2057,24 @@ def load_tree(
         b4_log=came.b4_log,
         runs=runs,
         kmsg=logs,
+        jobs=jobs,
     )
     return tree, files
+
+
+def jobs_of(directory: Path, runs: Mapping[str, Sequence[Record]]) -> dict[str, str]:
+    """The job files a commit keeps of the runs given, by the hash each names."""
+    jobs: dict[str, str] = {}
+    for one in runs.values():
+        for entry in one:
+            if not entry.job or entry.job in jobs:
+                continue
+            if not (found := DIGEST.fullmatch(entry.job)):
+                continue
+            file = inside(directory, f"{JOBS}/{found[1]}.job")
+            if file is not None and (text := read_config(file)) is not None:
+                jobs[entry.job] = text.decode(errors="replace")
+    return jobs
 
 
 def kmsg_of(directory: Path, runs: Mapping[str, Sequence[Record]]) -> dict[str, str]:
@@ -5899,7 +5922,29 @@ def shared_tools(entries: Iterable[Entry | None]) -> str:
     return lines.pop() if len(lines) == 1 else ""
 
 
-def command_html(record: Record) -> str:
+def job_model(text: str) -> tuple[str | None, str | None]:
+    """The model and max-model-len a server job file names, or None."""
+    if not text or not (found := JOB_MODEL.search(text)):
+        return None, None
+    model = found[1].split(" #", 1)[0].strip().strip("\"'")
+    if not model:
+        return None, None
+    length = JOB_MAX_MODEL_LEN.search(text)
+    return model, length[1].strip("\"'") if length else None
+
+
+def model_rows(job: str) -> list[tuple[str, str]]:
+    """The model a server job file names, as a metadata row."""
+    model, max_len = job_model(job)
+    if not model:
+        return []
+    parts = [mono(model)]
+    if max_len:
+        parts.append(f"max-model-len {escape(max_len)}")
+    return [("Model", joined_parts(parts))]
+
+
+def command_html(record: Record, job: str = "") -> str:
     """A record's command as a developer types it, then the line that ran.
 
     The second is the service manager's own, where an invocation kept it:
@@ -5918,6 +5963,9 @@ def command_html(record: Record) -> str:
         shown += '<details class="sub"><summary class="text-muted-sm">'
         shown += "Full command line</summary>"
         shown += f'<p class="code-line mono">{escape(record.line)}</p></details>'
+    if job:
+        shown += '<details class="sub"><summary class="text-muted-sm">'
+        shown += f"Job file</summary><pre>{escape(job)}</pre></details>"
     return shown
 
 
@@ -5999,7 +6047,7 @@ def machine_rows(host: Host) -> list[tuple[str, str]]:
     return rows
 
 
-def invocation_html(record: Record) -> str:
+def invocation_html(record: Record, job: str = "") -> str:
     """A record's latest run: its name, lab, start, time, machine and command line.
 
     The time is that run's own, and the line says of how many runs it is
@@ -6019,7 +6067,7 @@ def invocation_html(record: Record) -> str:
         run.append(lasting(record.seconds))
     if record.test is None:
         run.append(f"exit {record.exit}")
-    rows = [("Run", joined_parts(run))]
+    rows = [("Run", joined_parts(run)), *model_rows(job)]
     if record.host:
         rows.extend(machine_rows(record.host))
     shown = (
@@ -6870,12 +6918,30 @@ def told_apart(entries: Sequence[Record]) -> list[tuple[Unlike, Unlike]]:
     ]
 
 
+def tool_version(tool: Tool | None) -> str:
+    """A tool's version, falling back to the version suffix of a Nix store path."""
+    if tool is None:
+        return ""
+    if tool.version:
+        return tool.version
+    found = NIX_STORE_VER.match(tool.build)
+    return found[2] if found else ""
+
+
+def tool_build_label(tool: Tool) -> str:
+    """A tool's build for a chip: version plus short store hash, else 12-char hash."""
+    found = NIX_STORE_VER.match(tool.build)
+    if found:
+        version = tool.version or found[2]
+        return f"{version} ({found[1][:6]})"
+    return tool.build.rpartition("/")[2][:12]
+
+
 def tools_unlike(entries: Sequence[Record]) -> Sequence[Unlike]:
     """Per entry: each tool that not every entry ran the same, as its head names it.
 
-    By the version the tool prints where the entries differ in it, and
-    otherwise by its build: the first 12 characters of the last part of
-    its path, which of a Nix store path is the start of its hash.
+    By the version the tool prints (or its Nix store path's version suffix)
+    where distinct builds have distinct versions, and otherwise by its build.
     """
     held = [{tool.name: tool for tool in entry.tools} for entry in entries]
     found: list[list[tuple[str, str]]] = [[] for _ in entries]
@@ -6883,12 +6949,19 @@ def tools_unlike(entries: Sequence[Record]) -> Sequence[Unlike]:
         tools = [tools.get(name) for tools in held]
         if len(set(tools)) == 1:
             continue
-        versions = len({tool.version if tool else "" for tool in tools}) > 1
+        present = [tool for tool in tools if tool is not None]
+        present_versions = [tool_version(tool) for tool in present]
+        versions = all(present_versions) and len(set(present_versions)) == len(
+            set(present)
+        )
         for said, tool in zip(found, tools, strict=True):
-            build = tool.build.rpartition("/")[2][:12] if tool else ""
-            said.append(
-                (name, (tool.version if versions else build) if tool else "none")
-            )
+            if tool is None:
+                label = "none"
+            elif versions:
+                label = tool_version(tool)
+            else:
+                label = tool_build_label(tool)
+            said.append((name, label))
     return found
 
 
@@ -6902,15 +6975,49 @@ def chips_html(pairs: Unlike) -> str:
     return f'<span class="apart">{chips}</span>' if chips else ""
 
 
-def apart_html(entry: Record, named: Unlike, tools: Unlike = ()) -> str:
+MAX_HEAD_TOOLS = 2
+
+
+def apart_html(
+    entry: Record,
+    named: Unlike,
+    tools: Unlike = (),
+    *,
+    model: str = "",
+    show_shape: bool = True,
+) -> str:
     """What tells an entry from the others of its record, for its head.
 
-    "shape" and the short hash of its shape, then the attributes
-    told_apart() names and the tools tools_unlike() does, each as a chip.
+    The model of its job file, "shape" where shapes differ, the attributes
+    told_apart() names and the tools tools_unlike() does, collapsing several
+    differing tools into one chip so the head stays readable.
     """
-    pairs = [("shape", short(entry.shape))] if entry.shape else []
-    pairs += [*named, *tools]
-    return chips_html(pairs)
+    pairs: list[tuple[str, str]] = [("model", model)] if model else []
+    if show_shape and entry.shape:
+        pairs.append(("shape", short(entry.shape)))
+    pairs.extend(named)
+    extra = ""
+    if len(tools) <= MAX_HEAD_TOOLS:
+        pairs.extend(tools)
+    else:
+        active = [(name, value) for name, value in tools if value != "none"]
+        if len(active) == 1:
+            pairs.extend(active)
+        elif active:
+            tip = escape(", ".join(f"{name} {value}" for name, value in active))
+            extra = (
+                f'<span class="chip" title="{tip}">'
+                f'<span class="muted">tools</span> +{len(active)}</span>'
+            )
+    chips = (
+        "".join(
+            f'<span class="chip"><span class="muted">{escape(name)}</span>'
+            f" {escape(value)}</span>"
+            for name, value in pairs
+        )
+        + extra
+    )
+    return f'<span class="apart">{chips}</span>' if chips else ""
 
 
 def apart_note(unlike: Unlike) -> str:
@@ -6952,6 +7059,7 @@ def entries_html(  # noqa: PLR0913
         )
     found = f'<span id="{escape(anchor)}"></span>'
     ran = tools_unlike(several)
+    show_shape = len({entry.shape for entry in several}) > 1
     for entry, told, tools, reference in zip(
         several, told_apart(several), ran, reference_of(several), strict=True
     ):
@@ -6967,6 +7075,7 @@ def entries_html(  # noqa: PLR0913
             apart=told,
             ran=tools,
             reference=reference_html(entry, reference, where),
+            show_shape=show_shape,
         )
     return found
 
@@ -7054,6 +7163,7 @@ def entry_html(  # noqa: PLR0913
     apart: tuple[Unlike, Unlike] = ((), ()),
     ran: Unlike = (),
     reference: str = "",
+    show_shape: bool = True,
 ) -> str:
     """An entry of a build's page; tools is whether it names its own.
 
@@ -7069,9 +7179,15 @@ def entry_html(  # noqa: PLR0913
     latest = page.tree.records.get(key)
     entry = one or latest
     comparison = own_comparison(page, key, one) if one else page.comparisons.get(key)
+    job = (
+        page.tree.jobs.get(entry.job, "")
+        if isinstance(entry, Record) and entry.job
+        else ""
+    )
+    model, _ = job_model(job)
     if isinstance(entry, Record):
-        body = command_html(entry) + (tools_html(entry) if tools else "")
-        body += invocation_html(entry) + resources_html(entry, comparison)
+        body = command_html(entry, job) + (tools_html(entry) if tools else "")
+        body += invocation_html(entry, job) + resources_html(entry, comparison)
         body += resources_html(entry, comparison, "server")
         body += device_html(entry, comparison)
         differing = tools_differ_html(comparison)
@@ -7091,7 +7207,10 @@ def entry_html(  # noqa: PLR0913
     else:
         body = '<p class="note muted">Only the base has this record.</p>'
     opened = " open" if prominent(page, key) and entry is latest else ""
-    told = apart_html(one, apart[1], ran) if one else ""
+    if one:
+        told = apart_html(one, apart[1], ran, model=model or "", show_shape=show_shape)
+    else:
+        told = chips_html([("model", model)]) if model else ""
     href = escape(anchor)
     link = (
         f'<a class="entry-link" href="#{href}"'

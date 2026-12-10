@@ -7904,5 +7904,76 @@ class Labels(unittest.TestCase):
         self.assertEqual(render.Own.NEW_IN_SERIES.value, "new file")
 
 
+class JobAndHead(unittest.TestCase):
+    """Stored job files, model metadata and compact multi-monitor heads."""
+
+    def test_job_model_and_job_file(self) -> None:
+        job_text = (
+            "model: Qwen/Qwen3-4B-Instruct-2507\n"
+            "max-model-len: 131072\n"
+            "enable-prefix-caching: true\n"
+        )
+        self.assertEqual(
+            render.job_model(job_text), ("Qwen/Qwen3-4B-Instruct-2507", "131072")
+        )
+        self.assertEqual(
+            render.job_model("[global]\nioengine=io_uring\n"), (None, None)
+        )
+        rec = render.parse_entry(entry(command="kvcache-bench --preset swebench"))
+        self.assertIn(
+            '<summary class="text-muted-sm">Job file</summary><pre>',
+            render.command_html(rec, job_text),
+        )
+        inv = render.invocation_html(rec, job_text)
+        self.assertIn("<dt>Model</dt><dd>", inv)
+        self.assertIn("Qwen/Qwen3-4B-Instruct-2507", inv)
+        self.assertIn("max-model-len 131072", inv)
+
+    def test_apart_html_collapses_three_or_more_tools(self) -> None:
+        rec = render.parse_entry(entry(command="fio a.fio", shape="sha256:" + "a" * 64))
+        many = [
+            ("iouring_monitor", "87edd318df73"),
+            ("mmap_readamp", "87edd318df73"),
+            ("nvme_tp_monitor", "87edd318df73"),
+            ("syscall_monitor", "87edd318df73"),
+        ]
+        head = render.apart_html(
+            rec, (), many, model="Qwen/Qwen3-4B-Instruct-2507", show_shape=False
+        )
+        self.assertIn("Qwen/Qwen3-4B-Instruct-2507", head)
+        self.assertNotIn("shape", head)
+        self.assertIn('<span class="muted">tools</span> +4</span>', head)
+        self.assertIn("iouring_monitor 87edd318df73", head)
+
+    def test_tools_unlike_uses_nix_store_version(self) -> None:
+        v1 = {
+            "name": "vllm",
+            "version": "",
+            "build": "/nix/store/70k74xbvgdqyi4nm1xvmf23k0p1vj99m-vllm-0.34.0",
+        }
+        v2 = {
+            "name": "vllm",
+            "version": "",
+            "build": "/nix/store/xfsk340qrw7bqzzxf218mcdilhi26m6z-vllm-0.34.0",
+        }
+        v3 = {
+            "name": "vllm",
+            "version": "",
+            "build": "/nix/store/11111111111111111111111111111111-vllm-0.35.0",
+        }
+        r1, r2, r3 = (
+            render.parse_entry(entry(command="kvcache-bench", tools=[tool]))
+            for tool in (v1, v2, v3)
+        )
+        self.assertEqual(
+            render.tools_unlike([r1, r2]),
+            [[("vllm", "0.34.0 (70k74x)")], [("vllm", "0.34.0 (xfsk34)")]],
+        )
+        self.assertEqual(
+            render.tools_unlike([r1, r3]),
+            [[("vllm", "0.34.0")], [("vllm", "0.35.0")]],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
