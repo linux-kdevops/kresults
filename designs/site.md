@@ -364,34 +364,36 @@ About is Octicons', under MIT.
   test makes it and a series may change it. Nor does its `smart` log,
   which every run changes. No verdict comes of a number: a record's
   status says its benchmark ran, and the counts of a page are of
-  statuses. A note under the table says what a cell holds, since `81
-  (81..81, 1)` names none of its
-  parts, and what the interval is and when a row is judged.
-- An entry's run names its machine as virtual or not where the record
-  says, and its device under the run, closed, as a kernel log is: the
-  line that opens it gives the model, firmware, transport and size, the
-  type of its file system, and there whether the machine is virtual.
-  Inside are the mount options, on a line as the kernel lists them, and
-  three tables of name and value: the `queue` attributes, the `nvme`
-  fields and the `smart` log of that run, read before it. On one line
-  after the size the first two were about 100 values in a paragraph. A
-  device with none of them is the line alone. The SMART log has no
-  base's column and no mark: its counts are the drive's whole life, and
-  the difference of two says nothing of the series. Where the series' latest run and that
-  of the base's entry it is set against differ in a `queue` attribute, a
-  line under the device gives each such attribute with both values,
-  whether the device is open or not: that difference is often what the
-  series is for, and two lists of thirty attributes hide it. The queue's
-  table then has the base's value beside the series' in every row, and
-  marks the rows that differ.
+  statuses. Metrics in `B`, `ns` and `K` scale to binary byte units,
+  time units and Celsius beside Kelvin, with the recorded number in the
+  cell's title, and a single sample reads `81 (1)` rather than `81
+  (81..81, 1)`. A note under the table says what a cell holds and what
+  the interval is and when a row is judged.
 - An entry's run and machine facts sit in a definition list of `Run`,
-  `Machine`, `Caches` and `GPU` rows, aligned with `Tools`, each item
-  separated by a middle dot. The exit status ends the `Run` row, and
-  the distribution ends the `Machine` row, as `debian 13`. On one
-  comma-separated line, a host with four cache levels, a GPU and an OS
-  read as a paragraph, and a CPU name with a comma blended into the
-  fields after it. The kernel command line lies beneath the list,
-  closed, as the full command line does beneath the command.
+  `Machine`, `Caches`, `GPU`, `Device` and `Filesystem` rows, aligned
+  with `Tools`, each item separated by a middle dot. The exit status
+  ends the `Run` row, and the distribution ends the `Machine` row, as
+  `debian 13`. `Device` gives the model, firmware, transport, size and
+  whether the machine is virtual, and `Filesystem` gives the file system
+  type and mount options. On one comma-separated line, a host with four
+  cache levels, a GPU and an OS read as a paragraph, and a CPU name with
+  a comma blended into the fields after it. The kernel command line lies
+  beneath the list, closed, as the full command line does beneath the
+  command.
+- A device's `queue` attributes, `nvme` Identify fields and `smart` log
+  each lie in their own closed block beneath the run's resources. Putting
+  all three inside one block buried the SMART log beneath 49 queue
+  attributes. Where the series' latest run and that of the base's entry
+  it is set against differ in a `queue` attribute, the queue block opens
+  with the base's value beside the series' in every row and marks the
+  rows that differ, and a line gives each differing attribute. The SMART
+  log has no base's column: its counts are the drive's whole life, and
+  the difference of two says nothing of the series. Its summary line
+  names the temperature, wear, spare and media errors, flagging non-zero
+  warnings or media errors, and its table formats known NVMe fields with
+  units and byte equivalents. Where the latest run also recorded
+  `smart_*` metrics, a `Run` column stands beside `Before` and the write
+  and read deltas follow on the summary line.
 - An entry's run gives what it took, its `resources`, under the run and
   closed, as its device is: on a line under the run they were 17 figures
   in a paragraph. The line that opens them gives the CPU time, the
@@ -454,13 +456,15 @@ About is Octicons', under MIT.
   Entries of the same tools differ in what they printed and are not set
   against each other; the first of them is the reference where their
   tools make it one. Each column of samples is headed by its side's
-  tools that the two differ in, as a head names them: `monitor none` and
+  tools that the two differ in, as chips: `monitor none` and
   `monitor 0.3`. A line over the table names the reference the same way
   and links its entry, since of three entries those tools can name two:
   a head has every tool the three differ in, and `monitor none` is in
-  the head of each entry without the monitor. Two entries that no tool
-  names apart, as two builds of one name in an entry leave them, have no
-  table. Neither column is headed Base or Series: on a series' page both
+  the head of each entry without the monitor. Where the reference has no
+  runs on a machine like the entry's latest run, the note alone shows
+  without repeating the metrics beside a column of `none`. Two entries
+  that no tool names apart, as two builds of one name in an entry leave
+  them, have no table. Neither column is headed Base or Series: on a series' page both
   sides are the series' runs, and the table against the base stands
   before this one. The reference has no second table, and a second table
   has no row of run time, which a series has against its base. Two

@@ -23,6 +23,7 @@ with a header and tabs between the fields into a pipe.
 import argparse
 import dataclasses
 import functools
+import hashlib
 import json
 import math
 import os
@@ -337,7 +338,7 @@ svg.bar { display: block; width: 100%; height: 10px; }
 dl { display: grid; grid-template-columns: 120px 1fr; gap: 4px 8px; margin: 0; }
 dt { font-weight: 600; color: var(--text-muted); }
 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-dl.meta { padding: 6px 8px; grid-template-columns: 80px 1fr; gap: 3px 10px;
+dl.meta { padding: 6px 8px; grid-template-columns: 90px 1fr; gap: 3px 10px;
   font-size: .85em; color: var(--text-muted); }
 dl.meta dt { font-weight: 600; color: var(--text-dim); }
 dl.meta dd { color: var(--text); }
@@ -499,6 +500,7 @@ button.stats-link:hover { text-decoration: underline; }
 .github svg { width: 20px; height: 20px; fill: currentColor; }
 """
 STYLE = TOKENS + CSS
+STYLE_HASH = hashlib.sha256(STYLE.encode()).hexdigest()[:8]
 
 # Every page's first script, in its head: the settings saved by settings.html,
 # as data-theme and data-colorblind on <html>. Without it, or without the
@@ -3120,7 +3122,7 @@ def html_page(
 <meta http-equiv="Content-Security-Policy" content="{CSP}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title>
-<link rel="stylesheet" href="{url(root, "style.css")}">{js}
+<link rel="stylesheet" href="{url(root, "style.css")}?v={STYLE_HASH}">{js}
 </head>
 <body>
 <div class="wrap">
@@ -5880,8 +5882,29 @@ def joined_parts(parts: Sequence[str]) -> str:
     return '<span class="sep">\N{MIDDLE DOT}</span>'.join(parts)
 
 
+def device_rows(host: Host) -> list[tuple[str, str]]:
+    """A device's hardware and file system as metadata rows."""
+    if not (device := host.device):
+        return []
+    parts = [escape(device.model)]
+    if device.firmware:
+        parts.append(f"firmware {escape(device.firmware)}")
+    if device.transport:
+        parts.append(escape(device.transport))
+    parts.append(bytes_text(device.size))
+    if host.virtual is not None:
+        parts.append("virtual" if host.virtual else "not virtual")
+    rows = [("Device", joined_parts(parts))]
+    if device.filesystem:
+        kind, options = device.filesystem
+        rows.append(
+            ("Filesystem", joined_parts([escape(kind), *(escape(o) for o in options)]))
+        )
+    return rows
+
+
 def machine_rows(host: Host) -> list[tuple[str, str]]:
-    """A machine's facts grouped into rows: host, caches and GPUs."""
+    """A machine's facts grouped into rows: host, caches, GPUs and device."""
     parts = [
         escape(host.cpu),
         plural(host.cpus, "CPU"),
@@ -5910,6 +5933,7 @@ def machine_rows(host: Host) -> list[tuple[str, str]]:
         if cuda:
             gpu.append(f"CUDA {escape(cuda)}")
         rows.append(("GPU", joined_parts(gpu)))
+    rows.extend(device_rows(host))
     return rows
 
 
@@ -5952,13 +5976,6 @@ def invocation_html(record: Record) -> str:
             f'<p class="code-line mono">{escape(record.host.cmdline)}</p></details>'
         )
     return shown
-
-
-def virtual_text(host: Host) -> str:
-    """Whether a machine is a guest, as what ends a line, where its record says."""
-    if host.virtual is None:
-        return ""
-    return ", virtual" if host.virtual else ", not virtual"
 
 
 def pairs_table(
@@ -6054,20 +6071,96 @@ def resources_html(
     )
 
 
-def device_html(record: Record, comparison: Comparison | None) -> str:
-    """The device of a record's latest run: what it reports, then its tables, closed.
+# SMART log fields mapped to their during-run metric name and whether it is a delta.
+SMART_METRICS: dict[str, tuple[str, bool]] = {
+    "temperature": ("smart_temperature", False),
+    "data_units_read": ("smart_read_bytes", True),
+    "data_units_written": ("smart_write_bytes", True),
+    "host_read_commands": ("smart_read_commands", True),
+    "host_write_commands": ("smart_write_commands", True),
+}
 
-    Its queue is set beside that of the base's device where the entry has
-    one, each attribute the two differ in marked, as queue_html() lists them.
-    The mount options of its file system open the tables, and its SMART log
-    closes them.
+
+def smart_during(record: Record) -> dict[str, str]:
+    """During-run SMART metrics of the latest run, keyed by SMART log field."""
+    if not record.invocations:
+        return {}
+    metrics = {metric.name: metric for metric in record.invocations[-1].metrics}
+    found: dict[str, str] = {}
+    for field_name, (metric_name, is_delta) in SMART_METRICS.items():
+        if (metric := metrics.get(metric_name)) is None:
+            continue
+        if is_delta:
+            if metric.unit == "B":
+                text = (
+                    f"+{bytes_text(round(metric.value))}" if metric.value > 0 else "0 B"
+                )
+            else:
+                text = f"+{round(metric.value):,}" if metric.value > 0 else "0"
+        else:
+            text = metric_text(metric.value, metric.unit)
+        found[field_name] = text
+    return found
+
+
+def smart_value(name: str, value: int) -> str:
+    """One NVMe SMART log field with a human-readable unit or equivalent."""
+    if name == "temperature":
+        return f"{value} K ({round(value - 273.15)} \N{DEGREE SIGN}C)"
+    if name in ("avail_spare", "spare_thresh", "percent_used"):
+        return f"{value}%"
+    if name in ("data_units_read", "data_units_written"):
+        return f"{value:,} (~{bytes_text(value * 512_000)})"
+    if name == "power_on_hours":
+        return f"{value:,} h"
+    if name == "controller_busy_time":
+        return f"{value:,} min"
+    return f"{value:,}"
+
+
+def smart_summary(smart: Sequence[tuple[str, int]], during: Mapping[str, str]) -> str:
+    """Key health fields and during-run deltas of a SMART log for its summary."""
+    fields = dict(smart)
+    parts: list[str] = []
+    if warning := fields.get("critical_warning"):
+        parts.append(badge("fail", f"warning {warning}"))
+    if "temperature" in fields:
+        parts.append(f"{round(fields['temperature'] - 273.15)} \N{DEGREE SIGN}C")
+    if "percent_used" in fields:
+        parts.append(f"{fields['percent_used']}% used")
+    if "avail_spare" in fields:
+        parts.append(f"{fields['avail_spare']}% spare")
+    if "media_errors" in fields:
+        errors = fields["media_errors"]
+        parts.append(
+            badge("fail", f"{errors:,} media errors") if errors else "0 media errors"
+        )
+    deltas = [
+        f"{during[key]} {label}"
+        for key, label in (
+            ("data_units_written", "written"),
+            ("data_units_read", "read"),
+        )
+        if key in during and during[key].startswith("+")
+    ]
+    said = ", ".join(parts)
+    if deltas:
+        said = joined_parts([said, ", ".join(deltas)]) if said else ", ".join(deltas)
+    return f": {said}" if said else ""
+
+
+def device_html(record: Record, comparison: Comparison | None) -> str:
+    """The collapsible tables of a device: queue, NVMe Identify and SMART log.
+
+    The device's hardware and file system sit in invocation_html()'s metadata
+    grid. Its queue is set beside that of the base's device where the entry
+    has one, each attribute the two differ in marked, as queue_html() lists
+    them. Where the latest run recorded SMART metrics, the SMART table shows
+    them beside the before-run counters.
     """
     if not (record.host and (device := record.host.device)):
         return ""
-    said = f"Device {escape(device.text)}{virtual_text(record.host)}"
     tables = ""
-    if device.filesystem and (options := ",".join(device.filesystem[1])):
-        tables += f'<p class="note text-muted-sm">Mount options {mono(options)}</p>'
     if device.queue:
         ours = dict(device.queue)
         rows: list[Sequence[object]] = [*device.queue]
@@ -6079,22 +6172,44 @@ def device_html(record: Record, comparison: Comparison | None) -> str:
             head = ["Attribute", "Base", "Series"]
             against = ", base and series"
         unlike = {name for name, *_ in comparison.queue} if comparison else ()
+        opened = " open" if unlike else ""
         tables += (
-            f'<p class="note text-muted-sm">Queue attributes in sysfs{against}</p>'
+            f'<details{opened}><summary class="text-muted-sm">'
+            f"Queue attributes in sysfs{against} ({len(rows)})</summary>"
+            f"{pairs_table(head, rows, unlike)}</details>"
         )
-        tables += pairs_table(head, rows, unlike)
     if device.nvme:
-        tables += '<p class="note text-muted-sm">NVMe Identify fields</p>'
-        tables += pairs_table(["Field", "Value"], device.nvme)
+        tables += (
+            '<details><summary class="text-muted-sm">'
+            f"NVMe Identify fields ({len(device.nvme)})</summary>"
+            f"{pairs_table(['Field', 'Value'], device.nvme)}</details>"
+        )
     if device.smart:
-        tables += '<p class="note text-muted-sm">SMART log before the run</p>'
-        tables += pairs_table(["Field", "Value"], device.smart)
-    if not tables:
-        return f'<p class="note text-muted-sm">{said}</p>'
-    return (
-        f'<details class="device"><summary class="text-muted-sm">{said}</summary>'
-        f"{tables}</details>"
-    )
+        during = smart_during(record)
+        if during:
+            smart_head = ["Field", "Before", "Run"]
+            smart_rows: list[Sequence[object]] = [
+                (name, smart_value(name, value), during.get(name, ""))
+                for name, value in device.smart
+            ]
+            label = "SMART log"
+        else:
+            smart_head = ["Field", "Value"]
+            smart_rows = [
+                (name, smart_value(name, value)) for name, value in device.smart
+            ]
+            label = "SMART log before the run"
+        warn = {
+            name
+            for name, value in device.smart
+            if name in ("critical_warning", "media_errors") and value
+        }
+        tables += (
+            '<details><summary class="text-muted-sm">'
+            f"{label}{smart_summary(device.smart, during)}</summary>"
+            f"{pairs_table(smart_head, smart_rows, warn)}</details>"
+        )
+    return tables
 
 
 def queue_html(comparison: Comparison | None) -> str:
@@ -6125,12 +6240,48 @@ def figure(value: float) -> str:
 SPREAD = "median of the runs (lowest..highest, number of runs)"
 
 
-def spread(values: Sequence[float]) -> str:
+# Units that metric_text() scales or annotates, keeping the exact value in title.
+SCALED_METRICS = frozenset({"B", "ns", "K"})
+
+
+def metric_text(value: float, unit: str) -> str:
+    """A metric value formatted for its unit: bytes, nanoseconds, Kelvin or plain."""
+    if unit == "B":
+        sign = "-" if value < 0 else ""
+        return f"{sign}{bytes_text(round(abs(value)))}"
+    if unit == "ns":
+        time, named = value, "ns"
+        for larger in TIME_UNITS:
+            if abs(time) < 10**3:
+                break
+            time, named = time / 10**3, larger
+        return f"{float(f'{time:.3g}'):g} {named}"
+    if unit == "K":
+        celsius = (
+            float(round(value - 273.15))
+            if value.is_integer()
+            else round(value - 273.15, 1)
+        )
+        return f"{figure(value)} K ({figure(celsius)} \N{DEGREE SIGN}C)"
+    return figure(value)
+
+
+def spread(values: Sequence[float], unit: str = "") -> str:
     """Samples as their median, then their range and how many they are."""
     if not values:
         return muted("none")
-    low, high = figure(min(values)), figure(max(values))
-    return f"{figure(median(values))} ({low}..{high}, {len(values)})"
+    mid = metric_text(median(values), unit)
+    if len(values) == 1:
+        shown = f"{mid} (1)"
+    else:
+        low, high = metric_text(min(values), unit), metric_text(max(values), unit)
+        shown = f"{mid} ({low}..{high}, {len(values)})"
+    if unit in SCALED_METRICS:
+        exact = figure(median(values))
+        if len(values) > 1:
+            exact += f" ({figure(min(values))}..{figure(max(values))}, {len(values)})"
+        return f'<span title="{escape(exact)} {escape(unit)}">{escape(shown)}</span>'
+    return shown
 
 
 # The samples of a metric a side needs before its row is judged. TAIL is the
@@ -6271,23 +6422,25 @@ def distance(gap: float, base: float) -> str:
 
 def compared_row(
     name: str,
-    base: Sequence[float],
-    own: Sequence[float],
+    sides: tuple[Sequence[float], Sequence[float]],
     mark: str,
+    *,
     ends: tuple[float, float] | None = None,
+    unit: str = "",
 ) -> list[str]:
     """A row of a series' metrics: each side, how far the medians lie, and mark.
 
     Ends, shift()'s interval, follows as the change is given: in percent of
     the base's median, or in the metric's unit where that is 0.
     """
+    base, own = sides
     change = ""
     if base:
         middle = median(base)
         change = change_figure(middle, median(own))
         if ends:
             change += f" ({distance(ends[0], middle)} to {distance(ends[1], middle)})"
-    return [escape(name), spread(base), spread(own), change, mark]
+    return [escape(name), spread(base, unit), spread(own, unit), change, mark]
 
 
 def metric_rows(entry: Record, against: Sequence[Metric] | None) -> list[list[str]]:
@@ -6304,12 +6457,18 @@ def metric_rows(entry: Record, against: Sequence[Metric] | None) -> list[list[st
         last, own = held[-1], [metric.value for metric in held]
         label = f"{name} ({last.unit})" if last.unit else name
         if against is None:
-            rows.append([escape(label), spread(own)])
+            rows.append([escape(label), spread(own, last.unit)])
             continue
         base = [metric.value for metric in against if metric.name == name]
         ends = shift(base, own)
         rows.append(
-            compared_row(label, base, own, moved(ends, higher=last.higher), ends)
+            compared_row(
+                label,
+                (base, own),
+                moved(ends, higher=last.higher),
+                ends=ends,
+                unit=last.unit,
+            )
         )
     return rows
 
@@ -6342,7 +6501,7 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
     if series and comparison and comparison.sampled and comparison.medians:
         ours, theirs = comparison.took
         # The head's badge, not a benchmark's better or worse (designs/site.md).
-        rows.append(compared_row("run time (s)", theirs, ours, pace(comparison)))
+        rows.append(compared_row("run time (s)", (theirs, ours), pace(comparison)))
     if not rows:
         return ""
     sides = ["Base", "Series"] if series else ["Samples"]
@@ -6394,27 +6553,41 @@ def reference_html(entry: Record, reference: Record | None, anchor: str) -> str:
     named by the tools the two differ in, as a head names them, and the
     samples of both are of machines like the entry's latest run. Those
     tools can name a third entry as well, and anchor is the id of the
-    reference, which the line over the table links.
+    reference, which the line over the table links. Where no run of the
+    reference is on a like machine, the note alone shows.
     """
     if reference is None:
         return ""
-    rows = metric_rows(entry, samples(reference, entry.host))
-    theirs, ours = (
-        " ".join(f"{name} {value}" for name, value in side)
-        for side in tools_unlike([reference, entry])
-    )
+    theirs_tools, ours_tools = tools_unlike([reference, entry])
+    theirs = " ".join(f"{name} {value}" for name, value in theirs_tools)
+    ours = " ".join(f"{name} {value}" for name, value in ours_tools)
     # tools_unlike() names a tool once: two builds of one name in an entry
     # can leave it no tool to head the sides by.
-    if not (rows and theirs):
+    if not theirs:
         return ""
-    head = ["Metric", escape(theirs), escape(ours), "Change", ""]
-    note = f"{escape(theirs)} and {escape(ours)}: {SPREAD}. {REFERENCE}"
-    note += left_out(
+    against = samples(reference, entry.host)
+    link = f'<a href="#{escape(anchor)}">{mono(theirs)}</a>'
+    dropped = left_out(
         entry,
         len(reference.measured) - len(like(reference, entry.host)),
         "on the reference",
     )
-    link = f'<a href="#{escape(anchor)}">{mono(theirs)}</a>'
+    if not against:
+        return (
+            f'<p class="note text-muted-sm">Set against the entry {link} on this'
+            f" page, the reference: it ran the same job with other tools.{dropped}</p>"
+        )
+    rows = metric_rows(entry, against)
+    if not rows:
+        return ""
+    head = [
+        "Metric",
+        chips_html(theirs_tools),
+        chips_html(ours_tools),
+        "Change",
+        "",
+    ]
+    note = f"{escape(theirs)} and {escape(ours)}: {SPREAD}. {REFERENCE}{dropped}"
     return (
         f'<p class="note text-muted-sm">Set against the entry {link} on this'
         " page, the reference: it ran the same job with other tools.</p>"
@@ -6652,6 +6825,16 @@ def tools_unlike(entries: Sequence[Record]) -> Sequence[Unlike]:
     return found
 
 
+def chips_html(pairs: Unlike) -> str:
+    """Name-value pairs as compact chips."""
+    chips = "".join(
+        f'<span class="chip"><span class="muted">{escape(name)}</span>'
+        f" {escape(value)}</span>"
+        for name, value in pairs
+    )
+    return f'<span class="apart">{chips}</span>' if chips else ""
+
+
 def apart_html(entry: Record, named: Unlike, tools: Unlike = ()) -> str:
     """What tells an entry from the others of its record, for its head.
 
@@ -6660,12 +6843,7 @@ def apart_html(entry: Record, named: Unlike, tools: Unlike = ()) -> str:
     """
     pairs = [("shape", short(entry.shape))] if entry.shape else []
     pairs += [*named, *tools]
-    chips = "".join(
-        f'<span class="chip"><span class="muted">{escape(name)}</span>'
-        f" {escape(value)}</span>"
-        for name, value in pairs
-    )
-    return f'<span class="apart">{chips}</span>' if chips else ""
+    return chips_html(pairs)
 
 
 def apart_note(unlike: Unlike) -> str:

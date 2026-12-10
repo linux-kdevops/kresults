@@ -6089,8 +6089,8 @@ class Metrics(unittest.TestCase):
         none = '<span class="muted">none</span>'
         few = '<span class="badge none">too few samples</span>'
         expected = [
-            ["iops (1/s)", none, "200 (200..200, 1)", "", few],
-            ["&lt;b&gt;", none, "0 (0..0, 1)", "", few],
+            ["iops (1/s)", none, "200 (1)", "", few],
+            ["&lt;b&gt;", none, "0 (1)", "", few],
         ]
         self.assertEqual(self.rows(series, None), expected)
         # A base that ran another job measured something else.
@@ -6117,7 +6117,7 @@ class Metrics(unittest.TestCase):
         one, other = ("sha256:" + digit * 64 for digit in "12")
         series = on({"iops": 200}, shape=one)
         base = on({"iops": 100}, shape=one)
-        self.assertEqual(self.rows(series, base)[0][1], "100 (100..100, 1)")
+        self.assertEqual(self.rows(series, base)[0][1], "100 (1)")
         for shape in (other, None):
             with self.subTest(shape=shape):
                 comparison = render.compare_entry(series, on({"iops": 1}, shape=shape))
@@ -6125,7 +6125,7 @@ class Metrics(unittest.TestCase):
                 self.assertEqual(comparison.against, ())
         # Real hardware has no shape, on either side.
         rows = self.rows(on({"iops": 200}), on({"iops": 100}))
-        self.assertEqual(rows[0][1], "100 (100..100, 1)")
+        self.assertEqual(rows[0][1], "100 (1)")
         # The base's entry of the series' shape stands in, not its latest.
         later = on({"iops": 1}, shape=other, second=9)
         theirs = dataclasses.replace(
@@ -6168,7 +6168,7 @@ class Metrics(unittest.TestCase):
         queue = DEVICE["queue"] | {"atomic_write_max_bytes": "0"}
         alike = guest | {"memory": 2**31 - 2**20, "device": DEVICE | {"queue": queue}}
         base = on({"iops": 100}, machine=alike)
-        self.assertEqual(self.rows(series, base)[0][1], "100 (100..100, 1)")
+        self.assertEqual(self.rows(series, base)[0][1], "100 (1)")
         # A machine is like another by what each run names, and no SMART log
         # is the same twice.
         mounted = DEVICE | {"filesystem": MOUNTED, "smart": {"power_cycles": 7}}
@@ -6187,7 +6187,7 @@ class Metrics(unittest.TestCase):
                 self.assertEqual((comparison.against, comparison.unlike), ((), 1))
         later = mounted | {"smart": {"power_cycles": 8, "media_errors": 0}}
         base = on({"iops": 100}, machine=guest | said | {"device": later})
-        self.assertEqual(self.rows(series, base)[0][1], "100 (100..100, 1)")
+        self.assertEqual(self.rows(series, base)[0][1], "100 (1)")
 
     def test_runs_on_another_machine_are_left_out(self) -> None:
         def runs(*machines: Mapping[str, object]) -> render.Record:
@@ -6213,7 +6213,7 @@ class Metrics(unittest.TestCase):
         series, base = runs(other, DISK, DISK), runs(DISK, other, other)
         comparison = render.compare_entry(series, base)
         table = render.metrics_html(series, comparison, series=True)
-        self.assertIn('<td class="num">1 (1..1, 1)</td>', table)
+        self.assertIn('<td class="num">1 (1)</td>', table)
         self.assertIn('<td class="num">2.5 (2..3, 2)</td>', table)
         left = " Runs on another machine type than the latest run are left out:"
         self.assertTrue(table.endswith(f"{left} 1 here and 2 on the base.</p>"))
@@ -6226,18 +6226,20 @@ class Metrics(unittest.TestCase):
 
     def test_the_device_of_the_run(self) -> None:
         run = on({"iops": 1}, machine=DISK | {"virtual": True})
-        # The device's line says whether the machine is a guest.
+        # The device's row says whether the machine is a guest.
         sep = '<span class="sep">\N{MIDDLE DOT}</span>'
+        inv = render.invocation_html(run)
+        self.assertIn(f"<dt>Machine</dt><dd>AMD Ryzen 9{sep}2 CPUs{sep}2 GiB</dd>", inv)
         self.assertIn(
-            f"<dt>Machine</dt><dd>AMD Ryzen 9{sep}2 CPUs{sep}2 GiB</dd>",
-            render.invocation_html(run),
+            f"<dt>Device</dt><dd>QEMU NVMe &lt;Ctrl&gt;{sep}firmware 11.1.3"
+            f"{sep}pcie{sep}1.0 GiB{sep}virtual</dd>",
+            inv,
         )
         shown = render.device_html(run, None)
         self.assertTrue(
             shown.startswith(
-                '<details class="device"><summary class="text-muted-sm">Device'
-                " QEMU NVMe &lt;Ctrl&gt;, firmware 11.1.3, pcie, 1.0 GiB, virtual"
-                "</summary>"
+                '<details><summary class="text-muted-sm">'
+                "Queue attributes in sysfs (3)</summary>"
             )
         )
         self.assertNotIn(" open", shown)
@@ -6264,35 +6266,92 @@ class Metrics(unittest.TestCase):
         self.assertNotIn("unlike", shown)
         bare = {"model": "Disk", "size": 512}
         run = on({"iops": 1}, machine=DISK | {"virtual": False, "device": bare})
-        self.assertEqual(
-            render.device_html(run, None),
-            '<p class="note text-muted-sm">Device Disk, 512 B, not virtual</p>',
+        self.assertIn(
+            f"<dt>Device</dt><dd>Disk{sep}512 B{sep}not virtual</dd>",
+            render.invocation_html(run),
         )
-        # The file system's type is on the line, and its options inside, before
-        # the tables, which the SMART log closes.
+        self.assertEqual(render.device_html(run, None), "")
+        # The file system and its mount options sit in the Filesystem row, and
+        # the SMART log is a collapsible table with before-run counters.
         smart = {"critical_warning": 0, "data_units_written": 2**70}
         held = bare | {"filesystem": MOUNTED, "smart": smart}
         run = on({"iops": 1}, machine=DISK | {"device": held})
+        self.assertIn(
+            f"<dt>Filesystem</dt><dd>ext4{sep}rw{sep}noatime{sep}stripe=32</dd>",
+            render.invocation_html(run),
+        )
         shown = render.device_html(run, None)
         self.assertTrue(
             shown.startswith(
-                '<details class="device"><summary class="text-muted-sm">Device'
-                ' Disk, 512 B, ext4</summary><p class="note text-muted-sm">Mount'
-                ' options <span class="mono">rw,noatime,stripe=32</span></p>'
-                '<p class="note text-muted-sm">SMART log before the run</p>'
+                '<details><summary class="text-muted-sm">'
+                "SMART log before the run</summary>"
             )
         )
         cells = re.findall(r"<td>(.*?)</td>", shown)
         self.assertEqual(
             [re.sub(r"<[^>]+>", "", cell) for cell in cells],
-            ["critical_warning", "0", "data_units_written", str(2**70)],
+            [
+                "critical_warning",
+                "0",
+                "data_units_written",
+                f"{2**70:,} (~{render.bytes_text(2**70 * 512_000)})",
+            ],
         )
+        # Healthy and warning SMART logs summarise key fields on their line.
+        healthy = {
+            "critical_warning": 0,
+            "temperature": 325,
+            "percent_used": 0,
+            "avail_spare": 100,
+            "media_errors": 0,
+        }
+        warned = healthy | {"critical_warning": 1, "media_errors": 2}
+        self.assertIn(
+            "SMART log before the run: 52 \N{DEGREE SIGN}C, 0% used, 100% spare,"
+            " 0 media errors</summary>",
+            render.device_html(
+                on({"iops": 1}, machine=DISK | {"device": bare | {"smart": healthy}}),
+                None,
+            ),
+        )
+        bad_smart = render.device_html(
+            on({"iops": 1}, machine=DISK | {"device": bare | {"smart": warned}}), None
+        )
+        self.assertIn('<span class="badge fail">warning 1</span>', bad_smart)
+        self.assertIn('<span class="badge fail">2 media errors</span>', bad_smart)
+        self.assertIn(
+            '<tr class="unlike"><td><span class="mono">critical_warning', bad_smart
+        )
+        # When the run recorded smart_* metrics, they show beside Before.
+        found_smart = entry(command="fio a.fio")
+        found_smart["invocations"] = [
+            invocation(
+                machine=DISK
+                | {"device": bare | {"smart": healthy | {"data_units_written": 100}}},
+                metrics=[
+                    {
+                        "name": "smart_write_bytes",
+                        "value": 2**30,
+                        "unit": "B",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "smart_temperature",
+                        "value": 326,
+                        "unit": "K",
+                        "better": "lower",
+                    },
+                ],
+            )
+        ]
+        with_during = render.device_html(render.parse_entry(found_smart), None)
+        self.assertIn("<th>Before</th><th>Run</th>", with_during)
+        self.assertIn("+1.0 GiB written</summary>", with_during)
+        self.assertIn("326 K (53 \N{DEGREE SIGN}C)", with_during)
         unmounted = bare | {"filesystem": {"type": "tmpfs", "options": list[str]()}}
         run = on({"iops": 1}, machine=DISK | {"device": unmounted})
-        self.assertEqual(
-            render.device_html(run, None),
-            '<p class="note text-muted-sm">Device Disk, 512 B, tmpfs</p>',
-        )
+        self.assertIn("<dt>Filesystem</dt><dd>tmpfs</dd>", render.invocation_html(run))
+        self.assertEqual(render.device_html(run, None), "")
         for wrong, why in (
             ({"smart": {"power_cycles": "7"}}, "power_cycles of a device's smart"),
             ({"filesystem": {"type": "ext4"}}, "no options"),
@@ -6403,7 +6462,7 @@ class Metrics(unittest.TestCase):
         self.assertIn("details + .scroll { margin-top: 4px; }", render.STYLE)
         # Each is set against the base's entry of its shape, and links it.
         for block, base_median, digit in zip(blocks, ("100", "200"), "12", strict=True):
-            self.assertIn(f">{base_median} ({base_median}..", block)
+            self.assertIn(f">{base_median} (", block)
             self.assertIn(f'index.html#r-fio-d-a-{digit * 12}">base page</a>', block)
         self.assertIn(
             "Queue attributes that differ from another entry: max_sectors_kb 512,"
@@ -6474,7 +6533,13 @@ class Metrics(unittest.TestCase):
         self.assertEqual(
             rows_of(render.reference_html(watched, alone, "r")),
             [
-                ["Metric", "monitor none", "monitor 0.3", "Change", ""],
+                [
+                    "Metric",
+                    render.chips_html([("monitor", "none")]),
+                    render.chips_html([("monitor", "0.3")]),
+                    "Change",
+                    "",
+                ],
                 [
                     "iops (1/s)",
                     "108 (106..110, 5)",
@@ -6612,7 +6677,10 @@ class Metrics(unittest.TestCase):
         head = rows_of(render.reference_html(both, alone, "r"))[0]
         self.assertEqual(
             head[1:3],
-            ["fio aaaabbbbcccc monitor none", "fio eeeeffffgggg monitor 0.3"],
+            [
+                render.chips_html([("fio", "aaaabbbbcccc"), ("monitor", "none")]),
+                render.chips_html([("fio", "eeeeffffgggg"), ("monitor", "0.3")]),
+            ],
         )
         # A tool is named once, and two builds of one name in an entry
         # leave nothing to head a side by.
@@ -6625,7 +6693,7 @@ class Metrics(unittest.TestCase):
         alone = beside([9, 5, 7], FIO, machines=(other, MACHINE, MACHINE))
         watched = beside([1, 2, 3], FIO, MONITOR, machines=(other, other, MACHINE))
         table = render.reference_html(watched, alone, "r")
-        self.assertEqual(rows_of(table)[1][1:3], ["6 (5..7, 2)", "3 (3..3, 1)"])
+        self.assertEqual(rows_of(table)[1][1:3], ["6 (5..7, 2)", "3 (1)"])
         self.assertTrue(
             table.endswith(
                 " Runs on another machine type than the latest run are left out:"
@@ -6647,15 +6715,28 @@ class Metrics(unittest.TestCase):
         self.assertEqual(
             rows_of(render.reference_html(watched, alone, "r"))[1:],
             [
-                ["iops (1/s)", "2 (2..2, 1)", "1 (1..1, 1)", "-50.0%", few],
-                ["new (1/s)", none, "3 (3..3, 1)", "", few],
+                ["iops (1/s)", "2 (1)", "1 (1)", "-50.0%", few],
+                ["new (1/s)", none, "3 (1)", "", few],
             ],
         )
-        # A reference with no run on a machine like the entry's has no samples.
+        # A reference with no run on a machine like the entry's omits the table.
         apart = beside([9], FIO, machines=[MACHINE | {"cpus": 4}])
         table = render.reference_html(beside([1], FIO, MONITOR, second=10), apart, "r")
-        self.assertEqual(rows_of(table)[1][1:], [none, "1 (1..1, 1)", "", few])
+        self.assertNotIn("<table>", table)
         self.assertIn("left out: 1 on the reference.</p>", table)
+        # Bytes, nanoseconds and Kelvin metrics scale with exact values in title.
+        self.assertEqual(
+            render.spread([44706988032], "B"),
+            '<span title="44706988032 B">41.6 GiB (1)</span>',
+        )
+        self.assertEqual(
+            render.spread([4194304], "ns"),
+            '<span title="4194304 ns">4.19 ms (1)</span>',
+        )
+        self.assertEqual(
+            render.spread([325], "K"),
+            '<span title="325 K">325 K (52 \N{DEGREE SIGN}C) (1)</span>',
+        )
 
     def test_the_reference_is_linked(self) -> None:
         other = {"name": "bpftrace", "version": "0.24", "build": "/nix/store/q-b"}
@@ -7775,8 +7856,8 @@ class Labels(unittest.TestCase):
             (
                 render.device_html(series, comparison),
                 [
-                    ">Queue attributes in sysfs, base and series</p>",
-                    ">NVMe Identify fields</p>",
+                    ">Queue attributes in sysfs, base and series (3)</summary>",
+                    ">NVMe Identify fields (2)</summary>",
                 ],
             ),
             (
