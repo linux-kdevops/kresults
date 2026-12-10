@@ -7996,6 +7996,38 @@ class JobAndHead(unittest.TestCase):
         self.assertIn('data-pick="syscall_monitor"', monitor_part)
         self.assertIn('<tr data-monitor="vmstat" data-mon-i="0">', monitor_part)
 
+    def test_histograms_group_by_monitor(self) -> None:
+        hists = [
+            {
+                "name": "nvme_read_latency",
+                "unit": "ns",
+                "buckets": [{"from": 0, "to": 1024, "count": 5}],
+            },
+            {
+                "name": "pgcache_folio_size",
+                "unit": "B",
+                "buckets": [{"from": 4096, "count": 3}],
+            },
+            {
+                "name": "syscall_read_latency",
+                "unit": "ns",
+                "buckets": [{"from": 0, "to": 512, "count": 2}],
+            },
+            {
+                "name": "syscall_write_latency",
+                "unit": "ns",
+                "buckets": [{"from": 0, "to": 512, "count": 1}],
+            },
+        ]
+        found = entry(command="fio a.fio")
+        found["invocations"] = [invocation(histograms=hists)]
+        html = render.histograms_html(render.parse_entry(found))
+        self.assertIn("Histograms: 4, of 1 run", html)
+        self.assertIn('data-pick="nvme_tp_monitor"', html)
+        self.assertIn('data-pick="mmap_readamp"', html)
+        self.assertIn('data-pick="syscall_monitor"', html)
+        self.assertIn('<details data-monitor="nvme_tp_monitor" data-mon-i="0">', html)
+
 
 if __name__ == "__main__":
     unittest.main()

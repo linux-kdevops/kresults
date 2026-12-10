@@ -397,6 +397,11 @@ table.metrics tbody tr.highlighted, table.metrics tbody tr.selected {
 table.metrics tbody tr.highlighted td:first-child,
 table.metrics tbody tr.selected td:first-child {
   border-left-color: var(--mon-c, var(--link)); }
+details.histograms details[data-monitor] { border-left: 3px solid transparent; }
+details.histograms details[data-monitor].highlighted {
+  border-left-color: var(--mon-c, var(--link)); }
+details.histograms details[data-monitor].highlighted > summary {
+  background: color-mix(in srgb, var(--mon-c, var(--link)) 11%, transparent); }
 .note { padding: 4px 8px; overflow-wrap: anywhere; }
 .step { padding: 6px 8px; background: var(--code-bg);
   border-top: 1px solid var(--border-light);
@@ -576,11 +581,11 @@ document.addEventListener("click", (event) => {
       [...box.querySelectorAll("button.mon-pick.active")].map((b) => b.dataset.pick),
     );
     let first = null;
-    for (const row of box.querySelectorAll("tr[data-monitor]")) {
-      const hit = chosen.has(row.dataset.monitor);
-      row.classList.toggle("highlighted", hit);
-      if (hit && on && row.dataset.monitor === pick.dataset.pick && !first) {
-        first = row;
+    for (const item of box.querySelectorAll("[data-monitor]")) {
+      const hit = chosen.has(item.dataset.monitor);
+      item.classList.toggle("highlighted", hit);
+      if (hit && on && item.dataset.monitor === pick.dataset.pick && !first) {
+        first = item;
       }
     }
     if (first) first.scrollIntoView({ block: "nearest" });
@@ -6629,6 +6634,7 @@ MONITOR_PREFIXES: tuple[tuple[str, str], ...] = (
     ("syscall_", "syscall_monitor"),
     ("io_uring_", "iouring_monitor"),
     ("nvme_", "nvme_tp_monitor"),
+    ("pgcache_", "mmap_readamp"),
     ("blk_", "blktrace"),
     ("smart_", "nvme_smart_log"),
     ("gpu_", "nvidia-smi"),
@@ -6907,7 +6913,9 @@ def summed(runs: Iterable[Invocation]) -> dict[tuple[str, str], Counter[Bucket]]
     return found
 
 
-def histogram_html(name: str, unit: str, counts: Mapping[Bucket, int]) -> str:
+def histogram_html(
+    name: str, unit: str, counts: Mapping[Bucket, int], *, attrs: str = ""
+) -> str:
     """One histogram, closed: a row for each bucket with its count, share and bar.
 
     A bar is as long as its bucket's count is to the largest of them.
@@ -6933,7 +6941,7 @@ def histogram_html(name: str, unit: str, counts: Mapping[Bucket, int]) -> str:
     label = f"{name} ({unit})" if unit else name
     head = stats_cells("th", ["Bucket", "Count", "Share", ""], 1)
     return (
-        f'<details><summary class="text-muted-sm">{mono(label)}'
+        f'<details{attrs}><summary class="text-muted-sm">{mono(label)}'
         f" {total} in {plural(len(counts), 'bucket')}</summary>"
         f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
         f"<tbody>{rows}</tbody></table></div></details>"
@@ -6960,14 +6968,42 @@ def histograms_html(entry: Record) -> str:
         note += (
             f" Runs on another machine type than the latest run are left out: {left}."
         )
-    return (
-        '<details class="histograms"><summary class="text-muted-sm">Histograms:'
-        f" {len(found)}, of {plural(len(runs), 'run')}</summary>"
-        f'<p class="note text-muted-sm">{note}</p>'
-        + "".join(
+    counts_by_mon: dict[str, int] = {}
+    tagged: list[tuple[str, str, str, Mapping[Bucket, int]]] = []
+    for (name, unit), counts in found.items():
+        mon = metric_monitor(name) or "other"
+        counts_by_mon[mon] = counts_by_mon.get(mon, 0) + 1
+        tagged.append((mon, name, unit, counts))
+    if len(counts_by_mon) > 1:
+        palette = {mon: idx % MONITOR_COLORS for idx, mon in enumerate(counts_by_mon)}
+        picks = "".join(
+            f'<button type="button" class="chip mon-pick"'
+            f' data-pick="{escape(mon)}" data-mon-i="{palette[mon]}"'
+            f' aria-pressed="false">'
+            f'{escape(mon)} <span class="muted">{count}</span></button>'
+            for mon, count in counts_by_mon.items()
+        )
+        bar = f'<div class="mon-bar">{picks}</div>'
+        body = "".join(
+            histogram_html(
+                name,
+                unit,
+                counts,
+                attrs=f' data-monitor="{escape(mon)}" data-mon-i="{palette[mon]}"',
+            )
+            for mon, name, unit, counts in tagged
+        )
+        head_attr = ' class="histograms" data-monitors'
+    else:
+        bar = ""
+        body = "".join(
             histogram_html(name, unit, counts) for (name, unit), counts in found.items()
         )
-        + "</details>"
+        head_attr = ' class="histograms"'
+    return (
+        f'<details{head_attr}><summary class="text-muted-sm">Histograms:'
+        f" {len(found)}, of {plural(len(runs), 'run')}</summary>"
+        f'<p class="note text-muted-sm">{note}</p>{bar}{body}</details>'
     )
 
 
