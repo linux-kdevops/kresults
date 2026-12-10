@@ -336,6 +336,18 @@ of its file, and a reader refuses a file of any other number.
   a NixOS system, a store path: two systems are two machines.
   `krecord run` records neither fact of the host it runs on: its runs
   are builds and checks, and none has a metric to set against another.
+- A `machine` records its base `page_size`, its configured `swap` from
+  `/proc/meminfo` (never `/proc/swaps`, whose device paths name the
+  host's installation) and its `mm` configuration from a `memory` file
+  the producer writes from `getconf PAGESIZE`, `/sys/kernel/mm`,
+  `/sys/module/zswap/parameters` and `/proc/sys/vm`. THP, mTHP,
+  HugeTLB, MGLRU, zswap, KSM, NUMA balancing and VM reclaim settings
+  change page-fault, cache and I/O numbers without changing the kernel
+  command line. Only static configuration knobs go into `machine.mm`,
+  never runtime counters such as `khugepaged/pages_collapsed` or
+  `free_hugepages`, so samples of one run match; every available HugeTLB
+  size is kept even at zero so the pool sizes the kernel offers stay
+  explicit.
 - A `device` names the `filesystem` a benchmark's files lay on, by its
   type and its mount options. A job on a file measures the file system
   as much as the drive, and `noatime` or a journal's mode moves its

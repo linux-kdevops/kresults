@@ -382,6 +382,280 @@
               "type": "integer",
               "minimum": 1
             },
+            "page_size": {
+              "description": "The kernel's base page size, in bytes, as getconf PAGESIZE prints it; absent where the producer did not say",
+              "type": "integer",
+              "minimum": 1
+            },
+            "swap": {
+              "description": "The machine's configured swap, in bytes, as /proc/meminfo's SwapTotal counts it; absent where the machine has none",
+              "type": "integer",
+              "minimum": 1
+            },
+            "mm": {
+              "description": "How the kernel's memory management was configured as the run started, from /sys/kernel/mm, /sys/module/zswap and /proc/sys/vm; absent where the producer kept no memory file",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "thp": {
+                  "description": "Transparent huge pages (/sys/kernel/mm/transparent_hugepage)",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "defrag": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "shmem_enabled": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "use_zero_page": {
+                      "type": "boolean"
+                    },
+                    "shrink_underused": {
+                      "type": "boolean"
+                    },
+                    "hpage_pmd_size": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "khugepaged": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "defrag": {
+                          "type": "boolean"
+                        },
+                        "pages_to_scan": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "scan_sleep_millisecs": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "alloc_sleep_millisecs": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "max_ptes_none": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "max_ptes_swap": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "max_ptes_shared": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "sizes": {
+                      "description": "Multi-size THP settings keyed by size name, such as 64kB or 2048kB",
+                      "type": "object",
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[0-9]+kB$": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "enabled": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "shmem_enabled": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "hugetlb": {
+                  "description": "Static HugeTLB pools (/sys/kernel/mm/hugepages), keyed by size name, such as 2048kB or 1048576kB",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[0-9]+kB$": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "nr_hugepages": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "nr_overcommit_hugepages": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                },
+                "lru_gen": {
+                  "description": "Multi-gen LRU (/sys/kernel/mm/lru_gen)",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "min_ttl_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "zswap": {
+                  "description": "Zswap parameters (/sys/module/zswap/parameters)",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "compressor": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "max_pool_percent": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "shrinker_enabled": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "ksm": {
+                  "description": "Kernel Samepage Merging (/sys/kernel/mm/ksm)",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "run": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "merge_across_nodes": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "numa": {
+                  "description": "NUMA balancing, tiering demotion and node distance matrix",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "balancing": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "demotion_enabled": {
+                      "type": "boolean"
+                    },
+                    "distances": {
+                      "type": "array",
+                      "minItems": 2,
+                      "items": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                },
+                "swap": {
+                  "description": "Swap readahead settings",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "vma_ra_enabled": {
+                      "type": "boolean"
+                    },
+                    "page_cluster": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "vm": {
+                  "description": "Virtual memory sysctls (/proc/sys/vm)",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "swappiness": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "vfs_cache_pressure": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "min_free_kbytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "watermark_scale_factor": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "dirty_ratio": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "dirty_background_ratio": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "dirty_bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "dirty_background_bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "dirty_expire_centisecs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "dirty_writeback_centisecs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "overcommit_memory": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "overcommit_ratio": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "max_map_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "zone_reclaim_mode": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            },
             "caches": {
               "description": "The CPUs' caches, summed over the machine as lscpu sums them, by lscpu's name of each level; absent where lscpu names none",
               "type": "object",

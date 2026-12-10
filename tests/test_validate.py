@@ -559,6 +559,64 @@ class Validate(unittest.TestCase):
                 else:
                     self.assert_problem(files, TEST, problem)
 
+    def test_the_memory_configuration_of_a_machine(self) -> None:
+        cases: tuple[tuple[Json, str | None], ...] = (
+            ({"page_size": 4096, "swap": 1024**3}, None),
+            ({"page_size": 0}, "less than the minimum"),
+            ({"swap": 0}, "less than the minimum"),
+            (
+                {
+                    "mm": {
+                        "thp": {
+                            "enabled": "always",
+                            "defrag": "madvise",
+                            "use_zero_page": True,
+                            "hpage_pmd_size": 2097152,
+                            "sizes": {
+                                "8kB": {"shmem_enabled": "never"},
+                                "2048kB": {"enabled": "inherit"},
+                            },
+                        },
+                        "hugetlb": {
+                            "2048kB": {
+                                "nr_hugepages": 0,
+                                "nr_overcommit_hugepages": 0,
+                            }
+                        },
+                        "lru_gen": {"enabled": "0x0007", "min_ttl_ms": 0},
+                        "zswap": {"enabled": False, "compressor": "lzo"},
+                        "ksm": {"run": 0, "merge_across_nodes": True},
+                        "numa": {
+                            "balancing": 0,
+                            "demotion_enabled": False,
+                            "distances": [[10, 20], [20, 10]],
+                        },
+                        "swap": {"vma_ra_enabled": True, "page_cluster": 3},
+                        "vm": {"swappiness": 60, "max_map_count": 1048576},
+                    }
+                },
+                None,
+            ),
+            ({"mm": {"unknown": {}}}, "Additional properties"),
+            (
+                {"mm": {"thp": {"sizes": {"bad": {"enabled": "never"}}}}},
+                "does not match any of the regexes",
+            ),
+            (
+                {"mm": {"hugetlb": {"2048kB": {"nr_hugepages": -1}}}},
+                "less than the minimum",
+            ),
+            ({"mm": {"numa": {"distances": [[10, 20]]}}}, "too short"),
+        )
+        for held, problem in cases:
+            with self.subTest(held=held):
+                files = good()
+                first_entry(files, TEST)["invocations"][0]["machine"] |= held
+                if problem is None:
+                    self.assertEqual(problems(files), [])
+                else:
+                    self.assert_problem(files, TEST, problem)
+
     def test_a_run_names_the_kernel_log_its_commit_keeps(self) -> None:
         log = "[    1.000000] WARNING: at block/blk-core.c:1\n"
         digest = hashlib.sha256(log.encode()).hexdigest()

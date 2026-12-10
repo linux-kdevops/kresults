@@ -352,6 +352,40 @@ Words in double quotes are one word, as the kernel reads them. A device
 by the kernel's name stays, as `root=/dev/nvme0n1p2`: it holds no serial
 number. A command line with no word left is not recorded.
 
+A `machine` whose `/proc/meminfo` has a nonzero `SwapTotal` records that
+configured swap size in bytes as `swap`. Where its producer kept a
+`memory` file of `key=value` lines beside its other facts, `machine`
+also records:
+
+- `page_size`: the kernel's base page size in bytes (`getconf PAGESIZE`);
+- `mm`: how the kernel's memory management was configured as the run
+  started, with any group absent on that kernel left out:
+  - `thp`: `enabled`, `defrag`, `shmem_enabled` (the bracketed choice of
+    each sysfs file under `/sys/kernel/mm/transparent_hugepage`),
+    `use_zero_page`, `shrink_underused`, `hpage_pmd_size`, `khugepaged`
+    (its configuration knobs, without its scan or collapse counters),
+    and `sizes` (each `hugepages-<size>kB` directory's `enabled` and
+    `shmem_enabled` where present);
+  - `hugetlb`: each `hugepages-<size>kB` pool under
+    `/sys/kernel/mm/hugepages`, with `nr_hugepages` and
+    `nr_overcommit_hugepages`;
+  - `lru_gen`: `enabled` and `min_ttl_ms` from `/sys/kernel/mm/lru_gen`;
+  - `zswap`: `enabled`, `compressor`, `max_pool_percent` and
+    `shrinker_enabled` from `/sys/module/zswap/parameters`;
+  - `ksm`: `run` and `merge_across_nodes` from `/sys/kernel/mm/ksm`;
+  - `numa`: `balancing` (`/proc/sys/kernel/numa_balancing`),
+    `demotion_enabled` (`/sys/kernel/mm/numa/demotion_enabled`) and, on
+    a machine of two or more nodes, `distances`
+    (`/sys/devices/system/node/node*/distance`);
+  - `swap`: `vma_ra_enabled` (`/sys/kernel/mm/swap/vma_ra_enabled`) and
+    `page_cluster` (`/proc/sys/vm/page-cluster`);
+  - `vm`: the virtual memory sysctls of `/proc/sys/vm` (`swappiness`,
+    `vfs_cache_pressure`, `min_free_kbytes`, `watermark_scale_factor`,
+    `dirty_ratio`, `dirty_background_ratio`, `dirty_bytes`,
+    `dirty_background_bytes`, `dirty_expire_centisecs`,
+    `dirty_writeback_centisecs`, `overcommit_memory`,
+    `overcommit_ratio`, `max_map_count` and `zone_reclaim_mode`).
+
 A `machine` may also say whether it is `virtual`, a guest of a
 hypervisor: `true` or `false`, and absent where the producer does not
 say. `krecord sample` writes `true` for a run given the QEMU the machine
