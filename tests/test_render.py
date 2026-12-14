@@ -8913,5 +8913,168 @@ class PairedDiffs(unittest.TestCase):
         self.assertIn("+2 h", dev_html)
 
 
+class SplitTargets(unittest.TestCase):
+    """Preserve distinct target configs inside a single measured entry."""
+
+    def test_splits_distinct_lba_formats_and_queue_tuning(self) -> None:
+        """Invocations differing in nvme or queue split; identical ones stay merged."""
+
+        def inv(
+            started: str, lbads: int, scheduler: str, val: float
+        ) -> dict[str, object]:
+            return invocation(
+                started=started,
+                machine=MACHINE
+                | {
+                    "device": {
+                        "model": "NVMe",
+                        "size": 2**40,
+                        "nvme": {"lbads": lbads, "mdts": 7},
+                        "queue": {
+                            "logical_block_size": str(1 << lbads),
+                            "scheduler": scheduler,
+                        },
+                    }
+                },
+                metrics=[
+                    {"name": "ttft_p50", "value": val, "unit": "s", "better": "lower"}
+                ],
+            )
+
+        found = entry(command="kvcache-bench")
+        found["invocations"] = [
+            inv("2026-12-14T01:00:00Z", 9, "[none]", 0.8),
+            inv("2026-12-14T02:00:00Z", 9, "[none]", 0.9),
+            inv("2026-12-14T03:00:00Z", 12, "[none]", 0.6),
+            inv("2026-12-14T04:00:00Z", 12, "[mq-deadline]", 0.7),
+        ]
+        parsed = render.parse_entry(found)
+        slices = render.split_targets(parsed)
+        self.assertEqual(len(slices), 3)
+        self.assertEqual([s.runs for s in slices], [2, 1, 1])
+        self.assertEqual(
+            [
+                (
+                    dict(s.host.device.nvme)["lbads"],
+                    dict(s.host.device.queue)["scheduler"],
+                )
+                for s in slices
+                if s.host and s.host.device
+            ],
+            [(9, "[none]"), (12, "[none]"), (12, "[mq-deadline]")],
+        )
+
+        single = entry(command="kvcache-bench")
+        single["invocations"] = [
+            inv("2026-12-14T01:00:00Z", 9, "[none]", 0.8),
+            inv("2026-12-14T02:00:00Z", 9, "[none]", 0.9),
+        ]
+        parsed_single = render.parse_entry(single)
+        self.assertEqual(render.split_targets(parsed_single), (parsed_single,))
+
+    def test_order_insensitive_queue_and_no_dropped_invocations(self) -> None:
+        """Queue key order does not split; mixed measured/unmeasured stays intact."""
+        inv_a = invocation(
+            started="2026-12-14T01:00:00Z",
+            machine=MACHINE
+            | {
+                "device": {
+                    "model": "NVMe",
+                    "size": 2**40,
+                    "queue": {"a": "1", "b": "2"},
+                }
+            },
+            metrics=[
+                {"name": "ttft_p50", "value": 0.8, "unit": "s", "better": "lower"}
+            ],
+        )
+        inv_b = invocation(
+            started="2026-12-14T02:00:00Z",
+            machine=MACHINE
+            | {
+                "device": {
+                    "model": "NVMe",
+                    "size": 2**40,
+                    "queue": {"b": "2", "a": "1"},
+                }
+            },
+            metrics=[
+                {"name": "ttft_p50", "value": 0.9, "unit": "s", "better": "lower"}
+            ],
+        )
+        same_q_raw = entry(command="kvcache-bench")
+        same_q_raw["invocations"] = [inv_a, inv_b]
+        same_q = render.parse_entry(same_q_raw)
+        self.assertEqual(render.split_targets(same_q), (same_q,))
+
+        mixed_raw = entry(command="kvcache-bench")
+        mixed_raw["invocations"] = [
+            invocation(
+                started="2026-12-14T01:00:00Z",
+                machine=MACHINE | {"cmdline": "iommu.passthrough=0"},
+                metrics=[
+                    {
+                        "name": "ttft_p50",
+                        "value": 0.8,
+                        "unit": "s",
+                        "better": "lower",
+                    }
+                ],
+            ),
+            invocation(
+                started="2026-12-14T02:00:00Z",
+                machine=MACHINE | {"cmdline": "iommu.passthrough=1"},
+            ),
+        ]
+        mixed = render.parse_entry(mixed_raw)
+        mixed_slices = render.split_targets(mixed)
+        self.assertEqual(len(mixed_slices), 2)
+        self.assertEqual(sum(s.runs for s in mixed_slices), 2)
+
+    def test_ran_same_matches_split_base_slice_by_target_and_kind(self) -> None:
+        """Cross-commit ran_same() picks matching LBA/queue slice over latest."""
+
+        def rec(started: str, lbads: int, scheduler: str, val: float) -> render.Record:
+            raw = entry(command="kvcache-bench")
+            raw["invocations"] = [
+                invocation(
+                    started=started,
+                    machine=MACHINE
+                    | {
+                        "device": {
+                            "model": "NVMe",
+                            "size": 2**40,
+                            "nvme": {"lbads": lbads},
+                            "queue": {"scheduler": scheduler},
+                        }
+                    },
+                    metrics=[
+                        {
+                            "name": "ttft_p50",
+                            "value": val,
+                            "unit": "s",
+                            "better": "lower",
+                        }
+                    ],
+                )
+            ]
+            return render.parse_entry(raw)
+
+        base_512 = rec("2026-12-14T01:00:00Z", 9, "[none]", 0.8)
+        base_4k = rec("2026-12-14T02:00:00Z", 12, "[none]", 0.6)
+        base_4k_mq = rec("2026-12-14T03:00:00Z", 12, "[mq-deadline]", 0.7)
+
+        series_512 = rec("2026-12-14T04:00:00Z", 9, "[none]", 0.75)
+        self.assertIs(
+            render.ran_same(series_512, [base_512, base_4k, base_4k_mq]), base_512
+        )
+
+        # A kernel series that changes device.queue still matches its Host.kind base.
+        series_512_mq = rec("2026-12-14T05:00:00Z", 9, "[mq-deadline]", 0.72)
+        self.assertIs(
+            render.ran_same(series_512_mq, [base_512, base_4k, base_4k_mq]), base_512
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2153,6 +2153,50 @@ def commit_files(commit: Path) -> list[Path]:
 type Built = tuple[Record, ...] | Unreadable
 
 
+def _target_key(host: Host) -> tuple[object, ...]:
+    """Target configuration key on one commit: Host.kind plus device queue."""
+    queue = tuple(sorted(host.device.queue)) if host.device else ()
+    return (host.kind, queue)
+
+
+def split_targets(entry: Record) -> tuple[Record, ...]:
+    """Split a measured entry whose invocations span distinct target configs."""
+    if not any(inv.metrics or inv.histograms for inv in entry.invocations):
+        return (entry,)
+    groups: dict[tuple[object, ...], list[Invocation]] = {}
+    for inv in entry.invocations:
+        groups.setdefault(_target_key(inv.host), []).append(inv)
+    if len(groups) <= 1:
+        return (entry,)
+    slices: list[Record] = []
+    for invoked in groups.values():
+        last = latest(invoked, lambda invocation: invocation.started)
+        slices.append(
+            dataclasses.replace(
+                entry,
+                seconds=last.seconds,
+                crash=last.crash,
+                line=last.line,
+                job_url=last.job_url,
+                started=last.started,
+                first=min(invocation.started for invocation in invoked),
+                producer=last.producer,
+                host=last.host,
+                origin=last.origin,
+                run=last.run,
+                resources=last.resources,
+                server=last.server,
+                resources_meta=last.resources_meta,
+                server_meta=last.server_meta,
+                runs=len(invoked),
+                invocations=tuple(
+                    sorted(invoked, key=lambda invocation: invocation.started)
+                ),
+            )
+        )
+    return tuple(slices)
+
+
 def by_build(records: Path, file: Path) -> dict[Build | None, Built]:
     """The entries of a record file by the build each names, None for none.
 
@@ -2177,7 +2221,7 @@ def by_build(records: Path, file: Path) -> dict[Build | None, Built]:
                 found[build] = Unreadable(where, f"entry {number}: {error}")
             continue
         if isinstance(held := found.setdefault(build, []), list):
-            held.append(entry)
+            held.extend(split_targets(entry))
     return {
         build: held if isinstance(held, Unreadable) else tuple(held)
         for build, held in found.items()
@@ -3033,6 +3077,17 @@ def compare_entry(
 def ran_same(now: Record, base: Iterable[Record]) -> Record | None:
     """The base's entry stand_in() sets now against, whatever its tools."""
     runs = list(base)
+    if now.host is not None and len(runs) > 1:
+        key = _target_key(now.host)
+        exact = [r for r in runs if r.host is not None and _target_key(r.host) == key]
+        if exact:
+            runs = exact
+        else:
+            same_kind = [
+                r for r in runs if r.host is not None and r.host.kind == now.host.kind
+            ]
+            if same_kind:
+                runs = same_kind
     based = list(map(timed, runs))
     then = stand_in(timed(now), based)
     return next(
