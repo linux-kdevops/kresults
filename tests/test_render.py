@@ -8903,7 +8903,7 @@ class PairedDiffs(unittest.TestCase):
         dev_html = render.device_html(parsed, None, anchor="r-kv-1")
         self.assertIn("SMART log", dev_html)
         self.assertIn("<th>Field</th><th>Before</th><th>Run</th>", dev_html)
-        self.assertIn("325 K (52 \N{DEGREE SIGN}C)", dev_html)
+        self.assertIn("325 K (52 \N{DEGREE SIGN}C) (+15 K)", dev_html)
 
 
 if __name__ == "__main__":
