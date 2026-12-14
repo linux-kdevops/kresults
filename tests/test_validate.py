@@ -1439,17 +1439,20 @@ class Validate(unittest.TestCase):
         run["resources"] = {
             "cpu": {"seconds": 1.0},
             "unit": "kdevops-bench.service",
+            "cgroup": "/user.slice/user-1000.slice/kdevops-bench.service",
             "processes": ["fio", "python3"],
         }
         run["server"] = {
             "memory": {"peak": 8192},
             "unit": "vllm@lmcache-fs.service",
+            "cgroup": "/user.slice/user-1000.slice/vllm@lmcache-fs.service",
             "processes": [".vllm-wrapped", "VLLM::EngineCor", "python3.13"],
         }
         self.assertEqual(problems(files), [])
 
         bad_cases: tuple[dict[str, object], ...] = (
             {"unit": ""},
+            {"cgroup": ""},
             {"processes": []},
             {"processes": ["fio", "fio"]},
             {"processes": [""]},

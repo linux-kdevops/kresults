@@ -559,12 +559,19 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(run["server"], {"memory": {"peak": 8192}})
 
     def test_resources_and_server_unit_and_processes(self) -> None:
-        for name, peak, unit, procs in (
-            ("cgroup", 4096, "bench.service\n", "fio\n\nfio\n"),
+        for name, peak, unit, cgroup_path, procs in (
+            (
+                "cgroup",
+                4096,
+                "bench.service\n",
+                "/user.slice/bench.service\n",
+                "fio\n\nfio\n",
+            ),
             (
                 "server",
                 8192,
                 "vllm@lmcache-fs.service\n",
+                "/user.slice/vllm@lmcache-fs.service\n",
                 "python3.13\n.vllm-wrapped\nVLLM::EngineCor\npython3.13\n",
             ),
         ):
@@ -572,6 +579,7 @@ class SampleTest(unittest.TestCase):
             directory.mkdir()
             (directory / "memory.peak").write_text(f"{peak}\n")
             (directory / "unit").write_text(unit)
+            (directory / "cgroup").write_text(cgroup_path)
             (directory / "processes").write_text(procs)
         self.file(
             f"--resources={self.home / 'cgroup'}", f"--server={self.home / 'server'}"
@@ -583,6 +591,7 @@ class SampleTest(unittest.TestCase):
             {
                 "memory": {"peak": 4096},
                 "unit": "bench.service",
+                "cgroup": "/user.slice/bench.service",
                 "processes": ["fio"],
             },
         )
@@ -591,6 +600,7 @@ class SampleTest(unittest.TestCase):
             {
                 "memory": {"peak": 8192},
                 "unit": "vllm@lmcache-fs.service",
+                "cgroup": "/user.slice/vllm@lmcache-fs.service",
                 "processes": [".vllm-wrapped", "VLLM::EngineCor", "python3.13"],
             },
         )

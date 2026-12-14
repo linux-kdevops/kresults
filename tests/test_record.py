@@ -1093,6 +1093,7 @@ class RecordTest(unittest.TestCase):
         left = (
             "cpu.stat:usage_usec 500000",
             "unit:vllm@lmcache-fs.service",
+            "cgroup:/user.slice/user-1000.slice/vllm@lmcache-fs.service",
             "processes:python3.13",
             "processes:.vllm-wrapped",
             "processes:python3.13",
@@ -1114,6 +1115,10 @@ class RecordTest(unittest.TestCase):
         self.make(f"--unit={self.printed}", *lines)
         (invocation,) = self.entries()[0]["invocations"]
         self.assertEqual(invocation["resources"]["unit"], "vllm@lmcache-fs.service")
+        self.assertEqual(
+            invocation["resources"]["cgroup"],
+            "/user.slice/user-1000.slice/vllm@lmcache-fs.service",
+        )
         self.assertEqual(
             invocation["resources"]["processes"], [".vllm-wrapped", "python3.13"]
         )

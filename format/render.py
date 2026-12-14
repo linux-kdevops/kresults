@@ -345,8 +345,14 @@ svg.bar { display: block; width: 100%; height: 10px; }
 dl { display: grid; grid-template-columns: 120px 1fr; gap: 4px 8px; margin: 0; }
 dt { font-weight: 600; color: var(--text-muted); }
 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-dl.meta { padding: 6px 8px; grid-template-columns: 90px 1fr; gap: 3px 10px;
+dl.meta { padding: 6px 8px; grid-template-columns: 125px 1fr; gap: 3px 10px;
   font-size: .85em; color: var(--text-muted); }
+dl.meta .meta-row { grid-column: 1 / -1; display: grid;
+  grid-template-columns: 125px 1fr; gap: 3px 10px; margin: 0 -5px;
+  padding: 1px 4px; border: 1px solid transparent; border-radius: 3px; }
+dl.meta .meta-row:target {
+  background: color-mix(in srgb, var(--link) 12%, transparent);
+  border-color: var(--link); }
 dl.meta dt { font-weight: 600; color: var(--text-dim); }
 dl.meta dd { color: var(--text); }
 dl.meta + dl.meta { padding-top: 0; }
@@ -421,6 +427,7 @@ table.pairs tbody tr:target td:last-child {
   margin-left: 6px; opacity: 0; }
 table.metrics tbody tr:hover .field-link,
 table.pairs tbody tr:hover .field-link,
+.meta-row:hover .field-link,
 .field-link:focus { opacity: 1; color: var(--link); }
 .field-link::after { content: "#"; }
 details.histograms details[data-monitor] { border-left: 3px solid transparent; }
@@ -673,8 +680,10 @@ const openTarget = () => {
       opened = true;
     }
   }
-  if (opened || target.tagName === "TR") {
-    const block = target.tagName === "TR" ? "center" : "start";
+  const center =
+    target.tagName === "TR" || target.classList.contains("meta-row");
+  if (opened || center) {
+    const block = center ? "center" : "start";
     requestAnimationFrame(() => target.scrollIntoView({ block }));
   }
 };
@@ -1085,9 +1094,10 @@ class Histogram:
 
 @dataclass(frozen=True, slots=True)
 class ResourceMeta:
-    """The systemd unit and process names observed in a cgroup."""
+    """The systemd unit, cgroup path and process names observed in a cgroup."""
 
     unit: str | None = None
+    cgroup: str | None = None
     processes: tuple[str, ...] = ()
 
 
@@ -1542,14 +1552,17 @@ def parse_figure(field: str, group: str, name: str, value: object) -> Figure:
     return Figure(label, word, measure, value)
 
 
-RESOURCE_META = frozenset({"unit", "processes"})
+RESOURCE_META = frozenset({"unit", "cgroup", "processes"})
 
 
 def parse_resource_meta(fields: Mapping[str, object], field: str) -> ResourceMeta:
-    """Optional unit and process list on a resources or server object."""
+    """Optional unit, cgroup path and process list on a resources or server object."""
     unit = optional(fields, "unit", str, "a string")
     if unit is not None and not unit:
         raise RecordError(f"{field}: unit is empty")
+    cgroup = optional(fields, "cgroup", str, "a string")
+    if cgroup is not None and not cgroup:
+        raise RecordError(f"{field}: cgroup is empty")
     processes: tuple[str, ...] = ()
     if "processes" in fields:
         raw = items(fields, "processes", empty=False)
@@ -1559,7 +1572,7 @@ def parse_resource_meta(fields: Mapping[str, object], field: str) -> ResourceMet
                 raise RecordError(f"{field}: a process is not a non-empty string")
             names.append(one)
         processes = tuple(names)
-    return ResourceMeta(unit, processes)
+    return ResourceMeta(unit, cgroup, processes)
 
 
 def parse_resources(
@@ -6161,16 +6174,22 @@ def joined_parts(parts: Sequence[str]) -> str:
     return '<span class="sep">\N{MIDDLE DOT}</span>'.join(parts)
 
 
-def device_rows(host: Host) -> list[tuple[str, str]]:
-    """A device's hardware and file system as metadata rows."""
-    if not (device := host.device):
-        return []
+def _device_parts(device: Device) -> list[str]:
+    """Escaped model, firmware, transport and size of a device."""
     parts = [escape(device.model)]
     if device.firmware:
         parts.append(f"firmware {escape(device.firmware)}")
     if device.transport:
         parts.append(escape(device.transport))
     parts.append(bytes_text(device.size))
+    return parts
+
+
+def device_rows(host: Host) -> list[tuple[str, str]]:
+    """A device's hardware and file system as metadata rows."""
+    if not (device := host.device):
+        return []
+    parts = _device_parts(device)
     if host.virtual is not None:
         parts.append("virtual" if host.virtual else "not virtual")
     rows = [("Device", joined_parts(parts))]
@@ -6247,6 +6266,60 @@ def _section_anchor(anchor: str, section: str, label: str) -> tuple[str, str]:
     return f' id="{href}"', link
 
 
+def _meta_anchor(anchor: str, label: str) -> str:
+    """Stable anchor id for a row in invocation_html()'s <dl class="meta">."""
+    slug = re.sub(r"-+", "-", ANCHOR.sub("-", label.lower())).strip("-")
+    return f"{anchor}-meta-{slug}"
+
+
+def _cgroup_meta_value(meta: ResourceMeta) -> str:
+    """Joined unit, cgroup path and process names for a metadata grid row, or ''."""
+    parts: list[str] = []
+    if meta.unit:
+        parts.append(mono(meta.unit))
+    if meta.cgroup:
+        parts.append(mono(meta.cgroup))
+    if meta.processes:
+        parts.append(escape(", ".join(meta.processes)))
+    return joined_parts(parts) if parts else ""
+
+
+def cgroup_rows(record: Record) -> list[tuple[str, str]]:
+    """Cgroup metadata rows for client and server when unit/cgroup/processes exist."""
+    client_val = _cgroup_meta_value(record.resources_meta)
+    server_val = _cgroup_meta_value(record.server_meta)
+    has_server = bool(server_val) or bool(
+        figures_of(taken(record, record.host, "server"))
+    )
+    rows: list[tuple[str, str]] = []
+    if client_val:
+        label = "Cgroup (client)" if has_server else "Cgroup"
+        rows.append((label, client_val))
+    if server_val:
+        rows.append(("Cgroup (server)", server_val))
+    return rows
+
+
+def _meta_dl_html(rows: Sequence[tuple[str, str]], anchor: str) -> str:
+    """Metadata grid <dl class="meta">, with linkable rows when anchor is set."""
+    if not anchor:
+        body = "".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in rows)
+        return f'<dl class="meta">{body}</dl>'
+    parts: list[str] = []
+    for label, value in rows:
+        rid = escape(_meta_anchor(anchor, label))
+        esc_label = escape(label)
+        link = (
+            f'<a class="field-link" href="#{rid}"'
+            f' title="Link to {esc_label}" aria-label="Link to {esc_label}"></a>'
+        )
+        parts.append(
+            f'<div class="meta-row" id="{rid}">'
+            f"<dt>{label}{link}</dt><dd>{value}</dd></div>"
+        )
+    return f'<dl class="meta">{"".join(parts)}</dl>'
+
+
 def invocation_html(record: Record, job: str = "", *, anchor: str = "") -> str:
     """A record's latest run: its name, lab, start, time, machine and command line.
 
@@ -6270,11 +6343,8 @@ def invocation_html(record: Record, job: str = "", *, anchor: str = "") -> str:
     rows = [("Run", joined_parts(run)), *model_rows(job)]
     if record.host:
         rows.extend(machine_rows(record.host))
-    shown = (
-        '<dl class="meta">'
-        + "".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in rows)
-        + "</dl>"
-    )
+    rows.extend(cgroup_rows(record))
+    shown = _meta_dl_html(rows, anchor)
     if record.crash:
         shown += '<p class="note text-muted-sm">The test left no result. '
         shown += f"The machine console shows {mono(record.crash)}, "
@@ -6386,8 +6456,8 @@ def _resource_notes(
     has_server: bool,
     anchor: str,
 ) -> list[str]:
-    """Scope, GPU link and process notes for a resources_html() block."""
-    notes: list[str] = []
+    """Scope and deep-link notes for a resources_html() block."""
+    has_meta = bool(_cgroup_meta_value(meta))
     if field == "server":
         has_gpu = any(
             m.name == "server_gpu_memory" for m in samples(record, record.host)
@@ -6398,15 +6468,33 @@ def _resource_notes(
             if anchor and has_gpu
             else "server_gpu_memory"
         )
-        notes.append(
-            f"Server cgroup accounting (host RAM only; GPU VRAM is in {gpu_ref})."
+        if anchor and has_meta:
+            cg_href = escape(_meta_anchor(anchor, "Cgroup (server)"))
+            cg_ref = f'<a href="#{cg_href}">Cgroup (server)</a>; '
+        else:
+            cg_ref = ""
+        note = (
+            f"Server cgroup accounting ({cg_ref}host RAM only; GPU VRAM is in"
+            f" {gpu_ref})."
         )
-    elif has_server:
-        notes.append(RESOURCE_NOTES["client"])
-    if meta.processes:
-        procs = ", ".join(escape(name) for name in meta.processes)
-        notes.append(f"Processes: {procs}.")
-    return notes
+        return [note]
+    if has_server:
+        if anchor and has_meta:
+            cg_href = escape(_meta_anchor(anchor, "Cgroup (client)"))
+            note = (
+                "Cgroup accounting for the benchmark command"
+                f' (<a href="#{cg_href}">Cgroup (client)</a>).'
+            )
+            return [note]
+        return [RESOURCE_NOTES["client"]]
+    if anchor and has_meta:
+        cg_href = escape(_meta_anchor(anchor, "Cgroup"))
+        note = (
+            "Cgroup accounting for the benchmark command"
+            f' (<a href="#{cg_href}">Cgroup</a>).'
+        )
+        return [note]
+    return []
 
 
 def resources_html(
@@ -6431,7 +6519,6 @@ def resources_html(
     )
     meta: ResourceMeta = getattr(record, f"{field}_meta")
     title = CLIENT_TITLE if field == "resources" and has_server else TITLES[field]
-    heading = f"{title} ({escape(meta.unit)})" if meta.unit else title
     base = getattr(comparison, field) if comparison else ()
     theirs = figures_of(base)
     several = record.repeated or len(base) > 1
@@ -6460,7 +6547,7 @@ def resources_html(
     note = f'<p class="note text-muted-sm">{" ".join(notes)}</p>' if notes else ""
     id_attr, link = _section_anchor(anchor, field, title)
     return (
-        f'<details class="resources"{id_attr}><summary class="text-muted-sm">{heading}:'
+        f'<details class="resources"{id_attr}><summary class="text-muted-sm">{title}:'
         f" {said}{link}</summary>"
         f"{pairs_table(['Resource', *sides], rows, anchor=anchor, section=field)}"
         f"{note}</details>"
@@ -6558,6 +6645,12 @@ def device_html(
     """
     if not (record.host and (device := record.host.device)):
         return ""
+    dev_note = (
+        '<p class="note text-muted-sm">Target: '
+        f'<a href="#{escape(_meta_anchor(anchor, "Device"))}">Device</a>.</p>'
+        if anchor
+        else ""
+    )
     tables = ""
     if device.queue:
         ours = dict(device.queue)
@@ -6575,6 +6668,7 @@ def device_html(
         tables += (
             f'<details{id_attr}{opened}><summary class="text-muted-sm">'
             f"Queue attributes in sysfs{against} ({len(rows)}){link}</summary>"
+            f"{dev_note}"
             f"{pairs_table(head, rows, unlike, anchor=anchor, section='queue')}"
             "</details>"
         )
@@ -6586,7 +6680,7 @@ def device_html(
         tables += (
             f'<details{id_attr}><summary class="text-muted-sm">'
             f"NVMe Identify fields ({len(device.nvme)}){link}</summary>"
-            f"{nvme_table}</details>"
+            f"{dev_note}{nvme_table}</details>"
         )
     if device.smart:
         during = smart_during(record)
@@ -6615,7 +6709,7 @@ def device_html(
         tables += (
             f'<details{id_attr}><summary class="text-muted-sm">'
             f"{label}{smart_summary(device.smart, during)}{link}</summary>"
-            f"{smart_table}</details>"
+            f"{dev_note}{smart_table}</details>"
         )
     return tables
 
@@ -6934,23 +7028,27 @@ class ScopeContext:
     cgroup: ResourceMeta = ResourceMeta()
     device: str | None = None
     gpu: str | None = None
+    anchor: str = ""
 
 
-def scope_context(entry: Record) -> ScopeContext:
+def scope_context(entry: Record, *, anchor: str = "") -> ScopeContext:
     """Concrete monitor scope context from an entry's server, resources and host."""
-    has_server = bool(figures_of(taken(entry, entry.host, "server")))
+    has_server = bool(figures_of(taken(entry, entry.host, "server"))) or bool(
+        _cgroup_meta_value(entry.server_meta)
+    )
     cgroup = entry.server_meta if has_server else entry.resources_meta
     device = entry.host.device.model if entry.host and entry.host.device else None
     gpu = entry.host.gpu[0] if entry.host and entry.host.gpu else None
-    return ScopeContext(has_server, cgroup, device, gpu)
+    return ScopeContext(has_server, cgroup, device, gpu, anchor)
 
 
 def _cgroup_text(meta: ResourceMeta) -> str:
-    """Unit name and observed processes, or '' when neither is recorded."""
+    """Unit, cgroup path and observed processes, or '' when none are recorded."""
+    head = " \N{MIDDLE DOT} ".join(part for part in (meta.unit, meta.cgroup) if part)
     procs = ", ".join(meta.processes)
-    if meta.unit and procs:
-        return f"{meta.unit} ({procs})"
-    return meta.unit or procs
+    if head and procs:
+        return f"{head} ({procs})"
+    return head or procs
 
 
 def _scope_detail(scope: str, context: ScopeContext) -> str:
@@ -6964,8 +7062,24 @@ def _scope_detail(scope: str, context: ScopeContext) -> str:
     return ""
 
 
+def _scope_item_html(scope: str, context: ScopeContext) -> str:
+    """One scope label, linked to its top <dl class="meta"> row when available."""
+    if scope == "cgroup":
+        label = "cgroup (server)" if context.has_server else "cgroup (client)"
+        meta_label = "Cgroup (server)" if context.has_server else "Cgroup"
+        if context.anchor and _cgroup_meta_value(context.cgroup):
+            href = escape(_meta_anchor(context.anchor, meta_label))
+            return f'<a href="#{href}">{label}</a>'
+        return label
+    if scope == "device" and context.anchor and context.device:
+        return f'<a href="#{escape(_meta_anchor(context.anchor, "Device"))}">device</a>'
+    if scope == "gpu" and context.anchor and context.gpu:
+        return f'<a href="#{escape(_meta_anchor(context.anchor, "GPU"))}">gpu</a>'
+    return scope
+
+
 def _scope_context_html(monitors: Iterable[str], context: ScopeContext | None) -> str:
-    """Compact muted line of concrete cgroup, device and GPU details, or ''."""
+    """Compact muted line of scopes present, linked to top metadata rows."""
     if context is None:
         return ""
     scopes = {
@@ -6974,13 +7088,13 @@ def _scope_context_html(monitors: Iterable[str], context: ScopeContext | None) -
         if (found := MONITOR_SCOPES.get(mon)) and (scope := found[0])
     }
     items_html = [
-        f"{scope}: {escape(detail)}"
-        for scope in ("cgroup", "device", "gpu")
-        if scope in scopes and (detail := _scope_detail(scope, context))
+        _scope_item_html(scope, context)
+        for scope in ("cgroup", "device", "gpu", "system")
+        if scope in scopes
     ]
     if not items_html:
         return ""
-    return f'<p class="note text-muted-sm">{joined_parts(items_html)}</p>'
+    return f'<p class="note text-muted-sm">Scopes: {joined_parts(items_html)}</p>'
 
 
 def monitor_scope(
@@ -6999,7 +7113,12 @@ def monitor_scope(
     text = desc.format(cgroup=cgroup)
     if context is not None and (detail := _scope_detail(scope, context)):
         text = f"{text} ({detail})"
-    return scope, text
+    badge = (
+        ("cgroup (server)" if server else "cgroup (client)")
+        if scope == "cgroup"
+        else scope
+    )
+    return badge, text
 
 
 def _monitor_bar_html(
@@ -7254,7 +7373,11 @@ def metrics_html(
     )
     return (
         metric_tables_html(
-            head, suite_rows, monitor_rows, anchor=anchor, scope=scope_context(entry)
+            head,
+            suite_rows,
+            monitor_rows,
+            anchor=anchor,
+            scope=scope_context(entry, anchor=anchor),
         )
         + f'<p class="note text-muted-sm">{note}</p>'
     )
@@ -7655,7 +7778,7 @@ def histograms_html(entry: Record, *, anchor: str = "") -> str:
         if multi
         else {}
     )
-    ctx = scope_context(entry)
+    ctx = scope_context(entry, anchor=anchor)
     bar = (
         _monitor_bar_html(counts_by_mon, palette, context=ctx)
         if multi

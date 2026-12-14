@@ -892,6 +892,11 @@
           "type": "string",
           "minLength": 1
         },
+        "cgroup": {
+          "description": "The cgroup v2 path of the unit",
+          "type": "string",
+          "minLength": 1
+        },
         "processes": {
           "description": "Distinct process names observed in the unit's cgroup",
           "type": "array",

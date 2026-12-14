@@ -1982,8 +1982,11 @@ class NotApplied(unittest.TestCase):
         self.assertIn('<span class="badge fail">fail</span>', page)
         sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         self.assertIn(
-            f"{sep}1 s{sep}exit 1</dd>"
-            f"<dt>Machine</dt><dd>AMD Ryzen 9{sep}32 CPUs{sep}128 GiB</dd>",
+            f"{sep}1 s{sep}exit 1</dd></div>"
+            '<div class="meta-row" id="r-b4-shazam-meta-machine">'
+            '<dt>Machine<a class="field-link" href="#r-b4-shazam-meta-machine"'
+            ' title="Link to Machine" aria-label="Link to Machine"></a></dt>'
+            f"<dd>AMD Ryzen 9{sep}32 CPUs{sep}128 GiB</dd></div>",
             page,
         )
         self.assertIn(
@@ -7601,7 +7604,10 @@ class Format(unittest.TestCase):
         self.assertIn("<dt>Machine</dt><dd>Example, 4 CPUs, 8 GiB</dd>", build)
         sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         self.assertIn(
-            '<dt>Run</dt><dd><span class="mono">run-1</span>'
+            '<div class="meta-row" id="r-make-all-meta-run">'
+            '<dt>Run<a class="field-link" href="#r-make-all-meta-run"'
+            ' title="Link to Run" aria-label="Link to Run"></a></dt>'
+            '<dd><span class="mono">run-1</span>'
             f'{sep}lab <span class="mono">lab-a</span>',
             build,
         )
@@ -7647,10 +7653,16 @@ class Format(unittest.TestCase):
         )
         self.assertIn(
             '<p class="step mono"><span class="prompt">$</span> make</p>'
-            '<dl class="meta"><dt>Run</dt><dd><span class="mono">run-1</span>'
+            '<dl class="meta"><div class="meta-row" id="r-make-all-meta-run">'
+            '<dt>Run<a class="field-link" href="#r-make-all-meta-run"'
+            ' title="Link to Run" aria-label="Link to Run"></a></dt>'
+            '<dd><span class="mono">run-1</span>'
             f'{sep}lab <span class="mono">lab-a</span>{sep}'
-            f"started 2026-01-02T03:04:05Z{sep}3 s{sep}exit 0</dd>"
-            f"<dt>Machine</dt><dd>Example{sep}4 CPUs{sep}8 GiB</dd></dl>"
+            f"started 2026-01-02T03:04:05Z{sep}3 s{sep}exit 0</dd></div>"
+            '<div class="meta-row" id="r-make-all-meta-machine">'
+            '<dt>Machine<a class="field-link" href="#r-make-all-meta-machine"'
+            ' title="Link to Machine" aria-label="Link to Machine"></a></dt>'
+            f"<dd>Example{sep}4 CPUs{sep}8 GiB</dd></div></dl>"
             '<details class="resources" id="r-make-all-resources">'
             '<summary class="text-muted-sm">Resource'
             " usage: CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB"
@@ -7661,8 +7673,11 @@ class Format(unittest.TestCase):
         )
         other = self.page("linux", "v1.2", test_validate.TINY, "index.html")
         self.assertIn(
-            f"{sep}3 s{sep}exit 0</dd>"
-            f"<dt>Machine</dt><dd>Example{sep}4 CPUs{sep}8 GiB</dd></dl>",
+            f"{sep}3 s{sep}exit 0</dd></div>"
+            '<div class="meta-row" id="r-make-all-meta-machine">'
+            '<dt>Machine<a class="field-link" href="#r-make-all-meta-machine"'
+            ' title="Link to Machine" aria-label="Link to Machine"></a></dt>'
+            f"<dd>Example{sep}4 CPUs{sep}8 GiB</dd></div></dl>",
             other,
         )
         self.assertNotIn("CPU time", other)
@@ -8217,7 +8232,7 @@ class JobAndHead(unittest.TestCase):
         self.assertIn("server_gpu_memory", server_html)
 
         m_html = render.metrics_html(parsed, None, series=False, anchor="r-kv-1")
-        self.assertIn('<span class="mon-scope">cgroup</span>', m_html)
+        self.assertIn('<span class="mon-scope">cgroup (server)</span>', m_html)
         self.assertIn('<span class="mon-scope">device</span>', m_html)
         self.assertIn('<span class="mon-scope">system</span>', m_html)
         self.assertIn('<span class="mon-scope">gpu</span>', m_html)
@@ -8575,20 +8590,32 @@ class PairedDiffs(unittest.TestCase):
 
     def test_resource_meta_gpu_link_and_scope_context(self) -> None:
         sep = '<span class="sep">\N{MIDDLE DOT}</span>'
+        client_cg = "/user.slice/user-1000.slice/kvcache-bench.service"
+        server_cg = "/user.slice/user-1000.slice/vllm@lmcache-fs.service"
         client_res = {
             "cpu": {"seconds": 11.177},
             "memory": {"peak": 1024},
             "unit": "kvcache-bench.service",
+            "cgroup": client_cg,
             "processes": ["kvcache-bench"],
         }
         server_res = {
             "cpu": {"seconds": 361.998},
             "memory": {"peak": 2048},
             "unit": "vllm@lmcache-fs.service",
+            "cgroup": server_cg,
             "processes": [".vllm-wrapped", "VLLM::EngineCor", "python3.13"],
         }
         machine = MACHINE | {
-            "device": {"model": "SAMSUNG MZALC4T0HBL1-00B07", "size": 2**40},
+            "device": {
+                "model": "SAMSUNG MZALC4T0HBL1-00B07",
+                "size": 2**40,
+                "firmware": "FW1",
+                "transport": "pcie",
+                "queue": {"nr_requests": "128"},
+                "nvme": {"mdts": 7},
+                "smart": {"temperature": 320},
+            },
             "gpu": {"model": "NVIDIA GB10", "count": 1, "driver": "580.126.09"},
         }
         found = entry(command="kvcache-bench")
@@ -8627,29 +8654,61 @@ class PairedDiffs(unittest.TestCase):
             )
         ]
         parsed = render.parse_entry(found)
+        inv_html = render.invocation_html(parsed, anchor="r-kv-1")
+        self.assertIn('<div class="meta-row" id="r-kv-1-meta-device">', inv_html)
+        self.assertIn('<div class="meta-row" id="r-kv-1-meta-gpu">', inv_html)
+        self.assertIn(
+            '<div class="meta-row" id="r-kv-1-meta-cgroup-client">'
+            '<dt>Cgroup (client)<a class="field-link" href="#r-kv-1-meta-cgroup-client"'
+            ' title="Link to Cgroup (client)" aria-label="Link to Cgroup (client)"></a>'
+            '</dt><dd><span class="mono">kvcache-bench.service</span>'
+            f'{sep}<span class="mono">{client_cg}</span>{sep}kvcache-bench</dd></div>',
+            inv_html,
+        )
+        self.assertIn(
+            '<div class="meta-row" id="r-kv-1-meta-cgroup-server">'
+            '<dt>Cgroup (server)<a class="field-link" href="#r-kv-1-meta-cgroup-server"'
+            ' title="Link to Cgroup (server)" aria-label="Link to Cgroup (server)"></a>'
+            '</dt><dd><span class="mono">vllm@lmcache-fs.service</span>'
+            f'{sep}<span class="mono">{server_cg}</span>{sep}'
+            ".vllm-wrapped, VLLM::EngineCor, python3.13</dd></div>",
+            inv_html,
+        )
         client_html = render.resources_html(parsed, None, anchor="r-kv-1")
         server_html = render.resources_html(parsed, None, "server", anchor="r-kv-1")
-        self.assertIn(">Client's resource usage (kvcache-bench.service):", client_html)
-        self.assertIn("Processes: kvcache-bench.", client_html)
+        self.assertIn(">Client's resource usage: CPU time", client_html)
         self.assertIn(
-            ">Server's resource usage (vllm@lmcache-fs.service):", server_html
+            "Cgroup accounting for the benchmark command"
+            ' (<a href="#r-kv-1-meta-cgroup-client">Cgroup (client)</a>).',
+            client_html,
         )
+        self.assertIn(">Server's resource usage: CPU time", server_html)
         self.assertIn(
-            "Processes: .vllm-wrapped, VLLM::EngineCor, python3.13.", server_html
-        )
-        self.assertIn(
-            '<a href="#r-kv-1-m-server_gpu_memory"><code>server_gpu_memory</code></a>',
+            "Server cgroup accounting"
+            ' (<a href="#r-kv-1-meta-cgroup-server">Cgroup (server)</a>;'
+            " host RAM only; GPU VRAM is in"
+            ' <a href="#r-kv-1-m-server_gpu_memory"><code>server_gpu_memory</code>'
+            "</a>).",
             server_html,
         )
-        # Without anchor, server_gpu_memory stays plain text.
+        # Without anchor, links are omitted.
         self.assertNotIn("<a ", render.resources_html(parsed, None, "server"))
 
-        m_html = render.metrics_html(parsed, None, series=False, anchor="r-kv-1")
-        self.assertIn(
-            "Syscalls of the server cgroup."
-            " (vllm@lmcache-fs.service (.vllm-wrapped, VLLM::EngineCor, python3.13))",
-            m_html,
+        # Device target link appears inside queue, nvme and smart details blocks.
+        dev_html = render.device_html(parsed, None, anchor="r-kv-1")
+        dev_note = (
+            '<p class="note text-muted-sm">Target: '
+            '<a href="#r-kv-1-meta-device">Device</a>.</p>'
         )
+        self.assertEqual(dev_html.count(dev_note), 3)
+        self.assertNotIn("Target:", render.device_html(parsed, None))
+
+        cg_detail = (
+            f"vllm@lmcache-fs.service \N{MIDDLE DOT} {server_cg}"
+            " (.vllm-wrapped, VLLM::EngineCor, python3.13)"
+        )
+        m_html = render.metrics_html(parsed, None, series=False, anchor="r-kv-1")
+        self.assertIn(f"Syscalls of the server cgroup. ({cg_detail})", m_html)
         self.assertIn(
             "NVMe commands on the target block device. (SAMSUNG MZALC4T0HBL1-00B07)",
             m_html,
@@ -8659,30 +8718,103 @@ class PairedDiffs(unittest.TestCase):
             m_html,
         )
         self.assertIn(
-            "cgroup: vllm@lmcache-fs.service"
-            f" (.vllm-wrapped, VLLM::EngineCor, python3.13){sep}"
-            f"device: SAMSUNG MZALC4T0HBL1-00B07{sep}gpu: NVIDIA GB10",
+            '<p class="note text-muted-sm">Scopes: '
+            f'<a href="#r-kv-1-meta-cgroup-server">cgroup (server)</a>{sep}'
+            f'<a href="#r-kv-1-meta-device">device</a>{sep}'
+            '<a href="#r-kv-1-meta-gpu">gpu</a></p>',
             m_html,
         )
 
         h_html = render.histograms_html(parsed, anchor="r-kv-1")
         self.assertIn(
-            "cgroup: vllm@lmcache-fs.service"
-            f" (.vllm-wrapped, VLLM::EngineCor, python3.13){sep}"
-            "device: SAMSUNG MZALC4T0HBL1-00B07",
+            '<p class="note text-muted-sm">Scopes: '
+            f'<a href="#r-kv-1-meta-cgroup-server">cgroup (server)</a>{sep}'
+            '<a href="#r-kv-1-meta-device">device</a></p>',
             h_html,
         )
-        self.assertNotIn("gpu: NVIDIA GB10", h_html)
+        self.assertNotIn("#r-kv-1-meta-gpu", h_html)
 
-        # Standalone resource usage (no server) uses resources unit.
+    def test_resource_meta_solo_and_invalid(self) -> None:
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
+        client_cg = "/user.slice/user-1000.slice/kvcache-bench.service"
+        client_res = {
+            "cpu": {"seconds": 11.177},
+            "memory": {"peak": 1024},
+            "unit": "kvcache-bench.service",
+            "cgroup": client_cg,
+            "processes": ["kvcache-bench"],
+        }
+        # Standalone resource usage (no server) links to Cgroup and cgroup (client).
         solo = entry(command="fio a.fio")
-        solo["invocations"] = [invocation(resources=client_res)]
-        solo_html = render.resources_html(render.parse_entry(solo), None)
-        self.assertIn(">Resource usage (kvcache-bench.service):", solo_html)
-        self.assertIn("Processes: kvcache-bench.", solo_html)
+        solo["invocations"] = [
+            invocation(
+                resources=client_res,
+                metrics=[
+                    {
+                        "name": "syscall_read_calls",
+                        "value": 5,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "vmstat_pgfault",
+                        "value": 1,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                ],
+            )
+        ]
+        solo_parsed = render.parse_entry(solo)
+        self.assertIn(
+            '<dt>Cgroup</dt><dd><span class="mono">kvcache-bench.service</span>'
+            f'{sep}<span class="mono">{client_cg}</span>{sep}kvcache-bench</dd>',
+            render.invocation_html(solo_parsed),
+        )
+        self.assertIn(
+            '<div class="meta-row" id="r-s-meta-cgroup">',
+            render.invocation_html(solo_parsed, anchor="r-s"),
+        )
+        solo_html = render.resources_html(solo_parsed, None, anchor="r-s")
+        self.assertIn(">Resource usage: CPU time", solo_html)
+        self.assertIn(
+            "Cgroup accounting for the benchmark command"
+            ' (<a href="#r-s-meta-cgroup">Cgroup</a>).',
+            solo_html,
+        )
+        self.assertIn(
+            '<p class="note text-muted-sm">Scopes: '
+            f'<a href="#r-s-meta-cgroup">cgroup (client)</a>{sep}system</p>',
+            render.metrics_html(solo_parsed, None, series=False, anchor="r-s"),
+        )
+
+        # Older record without unit/cgroup/processes has plain cgroup (client), no link.
+        legacy = entry(command="fio a.fio")
+        legacy["invocations"] = [
+            invocation(
+                metrics=[
+                    {
+                        "name": "syscall_read_calls",
+                        "value": 5,
+                        "unit": "count",
+                        "better": "lower",
+                    }
+                ]
+            )
+        ]
+        legacy_parsed = render.parse_entry(legacy)
+        self.assertIn(
+            '<p class="note text-muted-sm">Scopes: cgroup (client)</p>',
+            render.metrics_html(legacy_parsed, None, series=False, anchor="r-l"),
+        )
+        self.assertIn(
+            '<p class="note text-muted-sm">Scopes: cgroup (client)</p>',
+            render.histograms_html(legacy_parsed, anchor="r-l"),
+        )
 
         bad_cases: tuple[tuple[dict[str, object], str], ...] = (
             ({"unit": ""}, "resources: unit is empty"),
+            ({"cgroup": ""}, "resources: cgroup is empty"),
             ({"processes": []}, "processes is empty"),
             ({"processes": [""]}, "a process is not a non-empty string"),
         )
