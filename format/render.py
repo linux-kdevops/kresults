@@ -700,12 +700,24 @@ COMPARE = """\
       return Math.round(val) + " ns";
     }
     if (unit === "K") {
-      if (isDiff) return Math.round(val) + " K";
+      if (isDiff) {
+        const k = (Number.isInteger(val) ? val : Number(val.toFixed(1))) + 0;
+        return k + " K";
+      }
       return Math.round(val) + " K (" + Math.round(val - 273.15) + " °C)";
     }
-    if (unit === "C") return Math.round(val) + " °C";
-    if (unit === "count") return Math.round(val).toLocaleString("en-US");
-    if (unit === "%") return Number(val).toFixed(1) + "%";
+    if (unit === "C") {
+      const c = (Number.isInteger(val) ? val : Number(val.toFixed(1))) + 0;
+      return c + " °C";
+    }
+    if (unit === "count") {
+      const n = (Number.isInteger(val) ? val : Number(val.toFixed(1))) + 0;
+      return n.toLocaleString("en-US");
+    }
+    if (unit === "%") {
+      const p = (Number(val.toFixed(1)) + 0).toFixed(1);
+      return p + (isDiff ? " pp" : "%");
+    }
     if (val === 0) return unit ? "0 " + unit : "0";
     const num = Math.abs(val) >= 100
       ? Number(val).toFixed(2)
@@ -717,12 +729,16 @@ COMPARE = """\
     if (!isNum(a) || !isNum(b)) return "—";
     const diff = b - a;
     if (diff === 0) return "0";
+    const mag = fmtVal(Math.abs(diff), unit, true);
+    const absTxt = /^0(\\.0+)?(\\s|$)/.test(mag)
+      ? mag
+      : (diff > 0 ? "+" : "-") + mag;
     if (a !== 0) {
       const pct = Math.round((diff / Math.abs(a)) * 1000) / 10 + 0;
-      if (pct === 0) return "0.0%";
-      return (pct > 0 ? "+" : "") + pct.toFixed(1) + "%";
+      const pctTxt = pct === 0 ? "0.0%" : (pct > 0 ? "+" : "") + pct.toFixed(1) + "%";
+      return pctTxt + " (" + absTxt + ")";
     }
-    return (diff > 0 ? "+" : "") + fmtVal(diff, unit, true);
+    return absTxt;
   }
 
   function deltaClass(a, b, better) {
