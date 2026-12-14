@@ -170,6 +170,11 @@
           "reads": "build"
         },
         {
+          "command": "syscall_replayer CAPTURE",
+          "record": "syscall-replay/*/*.json",
+          "reads": "build"
+        },
+        {
           "command": "scripts/checkpatch.pl --git RANGE",
           "record": "checkpatch.pl.json",
           "reads": "commit"

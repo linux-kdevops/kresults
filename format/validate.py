@@ -116,7 +116,7 @@ DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 GROUP_FIELDS = frozenset({"shape", "tests"})
 SUITES = frozenset({"blktests", "fstests", "pynfs"})
 # The benchmarks, whose entries name the shape of the machine as well.
-BENCHMARKS = frozenset({"fio"})
+BENCHMARKS = frozenset({"fio", "kvcache-bench", "syscall-replay"})
 GROUP_DEPTH = 2
 # A .config kept under its commit, by the SHA-256 of what it holds.
 KEPT = re.compile(r"([0-9a-f]{64})\.config")
