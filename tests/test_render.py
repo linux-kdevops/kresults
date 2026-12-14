@@ -9075,6 +9075,114 @@ class SplitTargets(unittest.TestCase):
             render.ran_same(series_512_mq, [base_512, base_4k, base_4k_mq]), base_512
         )
 
+    def test_compare_payload_html_emits_config_and_metrics(self) -> None:
+        """Measured entries emit Pin-A controls and JSON payload; unmeasured do not."""
+        cfg_hash = "sha256:" + "a" * 64
+        job_hash = "sha256:" + "b" * 64
+        raw = entry(command="kvcache-bench", config=cfg_hash, job=job_hash)
+        raw["invocations"] = [
+            invocation(
+                started="2026-12-14T01:00:00Z",
+                machine=MACHINE
+                | {
+                    "cmdline": "iommu.passthrough=0",
+                    "numa_nodes": 1,
+                    "smt": False,
+                    "swap": 0,
+                    "gpu": {
+                        "model": "NVIDIA GB10",
+                        "count": 1,
+                        "driver": "580.126.09",
+                        "cuda": "13.0",
+                    },
+                    "device": {
+                        "model": "NVMe",
+                        "size": 2**40,
+                        "nvme": {"lbads": 12, "mdts": 5},
+                        "queue": {"logical_block_size": "4096", "scheduler": "[none]"},
+                    },
+                },
+                metrics=[
+                    {"name": "ttft_p50", "value": 0.5, "unit": "s", "better": "lower"}
+                ],
+            ),
+            invocation(
+                started="2026-12-14T02:00:00Z",
+                machine=MACHINE
+                | {
+                    "cmdline": "iommu.passthrough=0",
+                    "numa_nodes": 1,
+                    "smt": False,
+                    "swap": 0,
+                    "gpu": {
+                        "model": "NVIDIA GB10",
+                        "count": 1,
+                        "driver": "580.126.09",
+                        "cuda": "13.0",
+                    },
+                    "device": {
+                        "model": "NVMe",
+                        "size": 2**40,
+                        "nvme": {"lbads": 12, "mdts": 5},
+                        "queue": {"logical_block_size": "4096", "scheduler": "[none]"},
+                    },
+                },
+                metrics=[
+                    {"name": "ttft_p50", "value": 0.7, "unit": "s", "better": "lower"}
+                ],
+            ),
+        ]
+        parsed = render.parse_entry(raw)
+        tree = render.Tree(
+            project="linux",
+            commit="v7.3",
+            series=None,
+            build=render.Build(("defconfig",), "x86_64", "gcc"),
+            config=None,
+            recorded=None,
+            records={"kvcache-bench/lmcache-fs/nvme/swebench": parsed},
+            runs={"kvcache-bench/lmcache-fs/nvme/swebench": (parsed,)},
+        )
+        page = render.Page(tree=tree, series=None, base=None, comparisons={})
+        html = render.compare_payload_html(
+            page,
+            "kvcache-bench/lmcache-fs/nvme/swebench",
+            parsed,
+            "r-kv-1",
+            "Qwen/Qwen3-14B</script>",
+        )
+        self.assertIn('data-compare-id="r-kv-1"', html)
+        self.assertIn('aria-pressed="false"', html)
+        self.assertIn('"config":"aaaaaaaaaaaa"', html)
+        self.assertIn('"job":"bbbbbbbbbbbb"', html)
+        self.assertIn(
+            '"machine.gpu":"1x NVIDIA GB10, driver 580.126.09, CUDA 13.0"', html
+        )
+        self.assertIn('"machine.smt":"no"', html)
+        self.assertIn('"device.size":"1.0 TiB"', html)
+        self.assertIn('"nvme.lbads":"12"', html)
+        self.assertIn('"queue.logical_block_size":"4096"', html)
+        self.assertIn(
+            '"ttft_p50":{"value":0.6,"unit":"s","better":"lower","n":2}', html
+        )
+        self.assertNotIn("</script></script>", html)
+        self.assertIn("\\u003c/script>", html)
+        self.assertIn("compare.js", render.RESERVED)
+
+        no_host = dataclasses.replace(parsed, host=None)
+        self.assertEqual(
+            render.compare_payload_html(
+                page, "kvcache-bench/lmcache-fs/nvme/swebench", no_host, "r-kv-2", None
+            ),
+            "",
+        )
+
+        unmeasured = render.parse_entry(entry(command="make"))
+        self.assertEqual(
+            render.compare_payload_html(page, "make/all", unmeasured, "r-m-1", None),
+            "",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

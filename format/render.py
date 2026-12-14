@@ -202,6 +202,7 @@ RESERVED = frozenset(
         "search.js",
         "settings.js",
         "stats.js",
+        "compare.js",
     }
 )
 # A build's .config, beside its page.
@@ -576,9 +577,431 @@ button.stats-link:hover { text-decoration: underline; }
   box-shadow: 0 1px 2px rgba(0, 0, 0, .05); }
 .github a:hover { background: var(--hover); text-decoration: none; }
 .github svg { width: 20px; height: 20px; fill: currentColor; }
+.compare-actions { display: flex; flex-wrap: wrap; align-items: center;
+  gap: 8px; margin: 6px 0 8px; }
+.compare-btn { padding: 3px 9px; font: inherit; font-size: .85em;
+  color: var(--text); background: var(--card-bg);
+  border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
+.compare-btn:hover { background: var(--hover); }
+.compare-btn:focus-visible, .cmp-filter:focus-visible {
+  outline: 2px solid var(--link); outline-offset: 2px; }
+.compare-btn.pinned { border-color: var(--link); color: var(--link);
+  font-weight: 600; }
+body.has-compare-bar { padding-bottom: 64px; }
+#compare-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 8px 16px; background: var(--card-bg); color: var(--text);
+  border-top: 2px solid var(--link); box-shadow: 0 -2px 8px rgba(0,0,0,.12);
+  font-size: .9em; overflow-wrap: anywhere; }
+#compare-bar[hidden] { display: none; }
+#compare-panel { width: min(94vw, 1100px); max-height: 88vh;
+  margin: auto; padding: 18px 20px; border-radius: 8px;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--border-light);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .28); overflow-y: auto; }
+#compare-panel::backdrop { background: rgba(0, 0, 0, .5); }
+.cmp-head { display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: 8px; padding-bottom: 10px;
+  border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.cmp-head h2 { margin: 0; font-size: 1.15em; }
+.cmp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cmp-filter { padding: 4px 8px; font: inherit; font-size: .88em;
+  color: var(--text); background: var(--card-bg);
+  border: 1px solid var(--border); border-radius: 4px; }
+.cmp-good { color: var(--status-reviewed); font-weight: 600; }
+.cmp-bad { color: var(--status-failed); font-weight: 600; }
+.cmp-sub { margin: 14px 0 6px; font-size: 1em; }
 """
 STYLE = TOKENS + CSS
 STYLE_HASH = hashlib.sha256(STYLE.encode()).hexdigest()[:8]
+
+COMPARE = """\
+(() => {
+  const KEY = "kresults.compareA";
+  const local = new Map();
+  for (const script of document.querySelectorAll("script.compare-data")) {
+    try {
+      const data = JSON.parse(script.textContent || "{}");
+      if (data && typeof data.id === "string" && typeof data.page === "string") {
+        local.set(data.id, data);
+      }
+    } catch {}
+  }
+
+  function validItem(x) {
+    return (
+      typeof x === "object" &&
+      x !== null &&
+      typeof x.id === "string" &&
+      typeof x.label === "string" &&
+      typeof x.page === "string"
+    );
+  }
+  function loadA() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      const obj = raw ? JSON.parse(raw) : null;
+      return validItem(obj) ? obj : null;
+    } catch { return null; }
+  }
+  function saveA(item) {
+    try {
+      if (item) localStorage.setItem(KEY, JSON.stringify(item));
+      else localStorage.removeItem(KEY);
+    } catch {}
+  }
+  function isLocal(x) {
+    return !!(x && local.has(x.id) && local.get(x.id).page === x.page);
+  }
+
+  let pinnedA = loadA();
+  let currentB = null;
+  let lastTrigger = null;
+  if (!local.size && !pinnedA) return;
+
+  function isNum(v) {
+    return typeof v === "number" && Number.isFinite(v);
+  }
+
+  function fmtVal(val, unit, isDiff) {
+    if (!isNum(val)) return "—";
+    if (unit === "B") {
+      const abs = Math.abs(val);
+      const units = [
+        [1024 ** 4, "TiB"],
+        [1024 ** 3, "GiB"],
+        [1024 ** 2, "MiB"],
+        [1024, "KiB"],
+      ];
+      for (const [s, u] of units) if (abs >= s) return (val / s).toFixed(1) + " " + u;
+      return Math.round(val) + " B";
+    }
+    if (unit === "ns") {
+      const abs = Math.abs(val);
+      if (abs >= 1e9) return (val / 1e9).toFixed(3) + " s";
+      if (abs >= 1e6) return (val / 1e6).toFixed(2) + " ms";
+      if (abs >= 1e3) return (val / 1e3).toFixed(1) + " µs";
+      return Math.round(val) + " ns";
+    }
+    if (unit === "K") {
+      if (isDiff) return Math.round(val) + " K";
+      return Math.round(val) + " K (" + Math.round(val - 273.15) + " °C)";
+    }
+    if (unit === "C") return Math.round(val) + " °C";
+    if (unit === "count") return Math.round(val).toLocaleString("en-US");
+    if (unit === "%") return Number(val).toFixed(1) + "%";
+    if (val === 0) return unit ? "0 " + unit : "0";
+    const num = Math.abs(val) >= 100
+      ? Number(val).toFixed(2)
+      : Number(val).toPrecision(4);
+    return unit ? num + " " + unit : num;
+  }
+
+  function fmtDelta(a, b, unit) {
+    if (!isNum(a) || !isNum(b)) return "—";
+    const diff = b - a;
+    if (diff === 0) return "0";
+    if (a !== 0) {
+      const pct = Math.round((diff / Math.abs(a)) * 1000) / 10 + 0;
+      if (pct === 0) return "0.0%";
+      return (pct > 0 ? "+" : "") + pct.toFixed(1) + "%";
+    }
+    return (diff > 0 ? "+" : "") + fmtVal(diff, unit, true);
+  }
+
+  function deltaClass(a, b, better) {
+    if (!isNum(a) || !isNum(b) || !better || a === b) return "";
+    if (a !== 0 && Math.abs((b - a) / Math.abs(a)) < 0.001) return "";
+    const improved = better === "higher" ? b > a : b < a;
+    return improved ? "cmp-good" : "cmp-bad";
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  const bar = el("div");
+  bar.id = "compare-bar";
+  bar.hidden = true;
+  document.body.appendChild(bar);
+
+  const panel = el("dialog");
+  panel.id = "compare-panel";
+  panel.setAttribute("aria-label", "A/B comparison");
+  panel.addEventListener("click", (ev) => {
+    if (ev.target === panel) panel.close();
+  });
+  panel.addEventListener("close", () => {
+    if (lastTrigger && document.contains(lastTrigger)) lastTrigger.focus();
+  });
+  document.body.appendChild(panel);
+
+  function renderPanel(focusSwap) {
+    if (!pinnedA || !currentB) {
+      if (panel.open) panel.close();
+      return;
+    }
+    panel.textContent = "";
+    const head = el("div", "cmp-head");
+    head.appendChild(el("h2", "", "A/B comparison"));
+    const tools = el("div", "cmp-tools");
+    const filter = el("input", "cmp-filter");
+    filter.type = "search";
+    filter.placeholder = "Filter metrics…";
+    filter.setAttribute("aria-label", "Filter metrics");
+    let showAllCfg = false;
+    const swapBtn = el("button", "compare-btn", "Swap A ↔ B");
+    swapBtn.type = "button";
+    swapBtn.addEventListener("click", () => {
+      const tmp = pinnedA;
+      pinnedA = currentB;
+      currentB = tmp;
+      saveA(pinnedA);
+      syncUI();
+      renderPanel(true);
+    });
+    tools.appendChild(filter);
+    tools.appendChild(swapBtn);
+    if (isLocal(pinnedA) && isLocal(currentB)) {
+      const copyBtn = el("button", "compare-btn", "Copy link");
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", () => {
+        const u = new URL(location.href);
+        u.hash = "";
+        u.searchParams.set("compare", pinnedA.id + "," + currentB.id);
+        const clip = navigator.clipboard;
+        if (!clip || !clip.writeText) {
+          copyBtn.textContent = "Copy unsupported";
+          return;
+        }
+        clip.writeText(u.toString()).then(
+          () => {
+            copyBtn.textContent = "Copied";
+            setTimeout(() => { copyBtn.textContent = "Copy link"; }, 1200);
+          },
+          () => { copyBtn.textContent = "Copy failed"; }
+        );
+      });
+      tools.appendChild(copyBtn);
+    }
+    const closeBtn = el("button", "compare-btn", "Close");
+    closeBtn.type = "button";
+    closeBtn.addEventListener("click", () => panel.close());
+    tools.appendChild(closeBtn);
+    head.appendChild(tools);
+    panel.appendChild(head);
+
+    const summary = el("p", "note text-muted-sm");
+    summary.appendChild(el("strong", "", "A: "));
+    summary.appendChild(
+      document.createTextNode(pinnedA.label + " (" + pinnedA.page + ")")
+    );
+    summary.appendChild(document.createTextNode("  vs  "));
+    summary.appendChild(el("strong", "", "B: "));
+    summary.appendChild(
+      document.createTextNode(currentB.label + " (" + currentB.page + ")")
+    );
+    panel.appendChild(summary);
+
+    const cfgHead = el("div", "cmp-tools");
+    cfgHead.appendChild(el("h3", "cmp-sub", "What changed between A and B"));
+    const cfgToggle = el("button", "compare-btn", "Show unchanged");
+    cfgToggle.type = "button";
+    cfgToggle.setAttribute("aria-pressed", "false");
+    cfgHead.appendChild(cfgToggle);
+    panel.appendChild(cfgHead);
+
+    const cfgWrap = el("div", "scroll");
+    const cfgTable = el("table", "pairs");
+    const cfgThead = el("thead");
+    const cfgHr = el("tr");
+    for (const h of ["Field", "A", "B"]) cfgHr.appendChild(el("th", "", h));
+    cfgThead.appendChild(cfgHr);
+    cfgTable.appendChild(cfgThead);
+    const cfgBody = el("tbody");
+    cfgTable.appendChild(cfgBody);
+    cfgWrap.appendChild(cfgTable);
+    panel.appendChild(cfgWrap);
+
+    const cfgA = pinnedA.config || {};
+    const cfgB = currentB.config || {};
+    const cfgKeys = Array.from(
+      new Set([...Object.keys(cfgA), ...Object.keys(cfgB)])
+    ).sort();
+    function fillCfg() {
+      cfgBody.textContent = "";
+      let shown = 0;
+      for (const k of cfgKeys) {
+        const va = Object.hasOwn(cfgA, k) ? cfgA[k] : "";
+        const vb = Object.hasOwn(cfgB, k) ? cfgB[k] : "";
+        if (!showAllCfg && va === vb) continue;
+        const tr = el("tr");
+        tr.appendChild(el("td", "mono", k));
+        tr.appendChild(el("td", "mono", String(va || "—")));
+        tr.appendChild(el("td", "mono", String(vb || "—")));
+        cfgBody.appendChild(tr);
+        shown++;
+      }
+      if (!shown) {
+        const tr = el("tr");
+        const td = el("td", "text-muted-sm", "No configuration differences recorded.");
+        td.colSpan = 3;
+        tr.appendChild(td);
+        cfgBody.appendChild(tr);
+      }
+    }
+    cfgToggle.addEventListener("click", () => {
+      showAllCfg = !showAllCfg;
+      cfgToggle.textContent = showAllCfg ? "Hide unchanged" : "Show unchanged";
+      cfgToggle.setAttribute("aria-pressed", String(showAllCfg));
+      fillCfg();
+    });
+    fillCfg();
+
+    panel.appendChild(el("h3", "cmp-sub", "Metrics (A vs B)"));
+    const metWrap = el("div", "scroll");
+    const metTable = el("table", "pairs cmp-metrics");
+    const metThead = el("thead");
+    const metHr = el("tr");
+    for (const h of ["Metric", "A", "B", "Delta"]) metHr.appendChild(el("th", "", h));
+    metThead.appendChild(metHr);
+    metTable.appendChild(metThead);
+    const metBody = el("tbody");
+    metTable.appendChild(metBody);
+    metWrap.appendChild(metTable);
+    panel.appendChild(metWrap);
+
+    const mA = pinnedA.metrics || {};
+    const mB = currentB.metrics || {};
+    const mKeys = Array.from(new Set([...Object.keys(mA), ...Object.keys(mB)]));
+    function fillMetrics() {
+      metBody.textContent = "";
+      const q = filter.value.trim().toLowerCase();
+      let shown = 0;
+      for (const k of mKeys) {
+        if (q && !k.toLowerCase().includes(q)) continue;
+        const a = Object.hasOwn(mA, k) ? mA[k] : null;
+        const b = Object.hasOwn(mB, k) ? mB[k] : null;
+        const unit = (b && b.unit) || (a && a.unit) || "";
+        const better = (b && b.better) || (a && a.better) || "";
+        const tr = el("tr");
+        tr.appendChild(el("td", "mono", unit ? k + " (" + unit + ")" : k));
+        const aTxt = a ? fmtVal(a.value, unit, false) + " (" + a.n + ")" : "—";
+        const bTxt = b ? fmtVal(b.value, unit, false) + " (" + b.n + ")" : "—";
+        const av = a ? a.value : null;
+        const bv = b ? b.value : null;
+        tr.appendChild(el("td", "mono", aTxt));
+        tr.appendChild(el("td", "mono", bTxt));
+        const dCls = ("mono " + deltaClass(av, bv, better)).trim();
+        tr.appendChild(el("td", dCls, fmtDelta(av, bv, unit)));
+        metBody.appendChild(tr);
+        shown++;
+      }
+      if (!shown) {
+        const tr = el("tr");
+        const td = el("td", "text-muted-sm", "No metrics match this filter.");
+        td.colSpan = 4;
+        tr.appendChild(td);
+        metBody.appendChild(tr);
+      }
+    }
+    filter.addEventListener("input", fillMetrics);
+    fillMetrics();
+
+    if (!panel.open) panel.showModal();
+    if (focusSwap) swapBtn.focus();
+    else closeBtn.focus();
+  }
+
+  function syncUI() {
+    for (const box of document.querySelectorAll(".compare-actions[data-compare-id]")) {
+      const id = box.getAttribute("data-compare-id");
+      const pinBtn = box.querySelector("[data-act='pin']");
+      const cmpBtn = box.querySelector("[data-act='cmp']");
+      const item = id ? local.get(id) : null;
+      const isA = !!(
+        pinnedA && item && pinnedA.id === id && pinnedA.page === item.page
+      );
+      if (pinBtn) {
+        pinBtn.textContent = isA ? "Pinned as A" : "Pin as A";
+        pinBtn.classList.toggle("pinned", isA);
+        pinBtn.setAttribute("aria-pressed", String(isA));
+      }
+      if (cmpBtn) cmpBtn.hidden = !pinnedA || isA;
+    }
+    bar.textContent = "";
+    if (!pinnedA) {
+      bar.hidden = true;
+      document.body.classList.remove("has-compare-bar");
+      return;
+    }
+    bar.hidden = false;
+    document.body.classList.add("has-compare-bar");
+    bar.appendChild(el("span", "", "Baseline A: "));
+    bar.appendChild(el("strong", "mono", pinnedA.label));
+    bar.appendChild(el("span", "text-muted-sm", "(" + pinnedA.page + ")"));
+    if (currentB) {
+      const openBtn = el("button", "compare-btn", "Show A/B");
+      openBtn.type = "button";
+      openBtn.addEventListener("click", () => {
+        lastTrigger = openBtn;
+        renderPanel(false);
+      });
+      bar.appendChild(openBtn);
+    }
+    const clearBtn = el("button", "compare-btn", "Clear A");
+    clearBtn.type = "button";
+    clearBtn.addEventListener("click", () => {
+      pinnedA = null;
+      currentB = null;
+      saveA(null);
+      if (panel.open) panel.close();
+      syncUI();
+    });
+    bar.appendChild(clearBtn);
+  }
+
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target instanceof Element
+      ? ev.target.closest(".compare-btn[data-act]")
+      : null;
+    if (!btn) return;
+    const box = btn.closest(".compare-actions[data-compare-id]");
+    const id = box ? box.getAttribute("data-compare-id") : null;
+    const item = id ? local.get(id) : null;
+    if (!item) return;
+    const act = btn.getAttribute("data-act");
+    if (act === "pin") {
+      pinnedA = item;
+      saveA(item);
+      syncUI();
+    } else if (act === "cmp" && pinnedA) {
+      lastTrigger = btn;
+      currentB = item;
+      syncUI();
+      renderPanel(false);
+    }
+  });
+
+  syncUI();
+  const param = new URLSearchParams(location.search).get("compare");
+  if (param) {
+    const parts = param.split(",");
+    if (parts.length === 2 && parts[0] !== parts[1]) {
+      const [aId, bId] = parts;
+      if (local.has(aId) && local.has(bId)) {
+        pinnedA = local.get(aId);
+        currentB = local.get(bId);
+        syncUI();
+        renderPanel(false);
+      }
+    }
+  }
+})();
+"""
 
 # Every page's first script, in its head: the settings saved by settings.html,
 # as data-theme and data-colorblind on <html>. Without it, or without the
@@ -8263,6 +8686,146 @@ def outputs_of(
     return body
 
 
+def _compare_device_config(dev: Device) -> dict[str, str]:
+    """Flatten device, filesystem, NVMe Identify, and queue fields."""
+    cfg: dict[str, str] = {
+        "device.model": dev.model,
+        "device.size": bytes_text(dev.size),
+    }
+    if dev.firmware:
+        cfg["device.firmware"] = dev.firmware
+    if dev.transport:
+        cfg["device.transport"] = dev.transport
+    if dev.filesystem:
+        fs_type, opts = dev.filesystem
+        cfg["device.filesystem"] = f"{fs_type} ({','.join(opts)})" if opts else fs_type
+    for k, v in dev.nvme:
+        cfg[f"nvme.{k}"] = str(v)
+    for k, v in dev.queue:
+        cfg[f"queue.{k}"] = v
+    return cfg
+
+
+def _compare_host_extras(host: Host) -> dict[str, str]:
+    """Flatten optional GPU, cache, NUMA, SMT, and swap fields."""
+    cfg: dict[str, str] = {}
+    if host.gpu:
+        gpu_model, count, driver, cuda = host.gpu
+        parts = [f"{count}x {gpu_model}", f"driver {driver}"]
+        if cuda:
+            parts.append(f"CUDA {cuda}")
+        cfg["machine.gpu"] = ", ".join(parts)
+    if host.caches:
+        cfg["machine.caches"] = ", ".join(
+            f"{lvl} {bytes_text(sz)} ({n})" for lvl, sz, n in host.caches
+        )
+    if host.numa_nodes is not None:
+        cfg["machine.numa_nodes"] = str(host.numa_nodes)
+    if host.smt is not None:
+        cfg["machine.smt"] = "yes" if host.smt else "no"
+    if host.swap is not None:
+        cfg["machine.swap"] = bytes_text(host.swap)
+    return cfg
+
+
+def _compare_host_config(host: Host) -> dict[str, str]:
+    """Flatten host, device, NVMe, queue, and MM fields for A/B config diffing."""
+    cfg: dict[str, str] = {
+        "machine.arch": host.machine,
+        "machine.cpu": host.label,
+    }
+    if host.virtual is not None:
+        cfg["machine.virtual"] = "yes" if host.virtual else "no"
+    if host.os:
+        cfg["machine.os"] = " ".join(p for p in host.os if p)
+    if host.governor:
+        cfg["machine.governor"] = host.governor
+    if host.cmdline:
+        cfg["machine.cmdline"] = host.cmdline
+    if host.page_size is not None:
+        cfg["machine.page_size"] = str(host.page_size)
+    cfg.update(_compare_host_extras(host))
+    for k, v in host.mm:
+        cfg[f"mm.{k}"] = v
+    if host.device:
+        cfg.update(_compare_device_config(host.device))
+    return cfg
+
+
+def _compare_config(page: Page, entry: Record, model: str | None) -> dict[str, str]:
+    """Non-metric configuration attributes of a rendered entry for A/B diffing."""
+    cfg: dict[str, str] = {
+        "project": page.tree.project,
+        "commit": page.tree.commit,
+        "build": page.tree.named,
+        "command": entry.command,
+        "status": entry.status.value,
+        "exit": str(entry.exit),
+    }
+    if entry.config:
+        cfg["config"] = short(entry.config)
+    if entry.job:
+        cfg["job"] = short(entry.job)
+    if entry.shape:
+        cfg["shape"] = short(entry.shape)
+    if model:
+        cfg["model"] = model
+    for k, v in entry.env:
+        cfg[f"env.{k}"] = v
+    for tool in entry.tools:
+        ver = tool.version or "-"
+        cfg[f"tool.{tool.name}"] = f"{ver} ({tool.build})" if tool.build else ver
+    if entry.host:
+        cfg.update(_compare_host_config(entry.host))
+    return cfg
+
+
+def _compare_metrics(entry: Record) -> dict[str, dict[str, object]]:
+    """Median metric values of a rendered entry, preserving display order."""
+    by_name: dict[str, list[Metric]] = {}
+    for metric in samples(entry, entry.host):
+        if math.isfinite(metric.value):
+            by_name.setdefault(metric.name, []).append(metric)
+    out: dict[str, dict[str, object]] = {}
+    for name, held in by_name.items():
+        last = held[-1]
+        out[name] = {
+            "value": median(m.value for m in held),
+            "unit": last.unit,
+            "better": "higher" if last.higher else "lower",
+            "n": len(held),
+        }
+    return out
+
+
+def compare_payload_html(
+    page: Page, key: str, entry: Record, anchor: str, model: str | None
+) -> str:
+    """Interactive Pin-A / Compare-B controls and JSON payload for a measured entry."""
+    metrics = _compare_metrics(entry)
+    if not metrics:
+        return ""
+    payload = {
+        "id": anchor,
+        "label": key,
+        "page": f"{page.tree.project}/{page.tree.commit}/{page.tree.named}",
+        "config": _compare_config(page, entry, model),
+        "metrics": metrics,
+    }
+    raw = json.dumps(payload, separators=(",", ":"), allow_nan=False).replace(
+        "<", "\\u003c"
+    )
+    aid = escape(anchor)
+    return (
+        f'<div class="compare-actions" data-compare-id="{aid}">'
+        '<button type="button" class="compare-btn" data-act="pin"'
+        ' aria-pressed="false">Pin as A</button>'
+        '<button type="button" class="compare-btn" data-act="cmp" hidden>'
+        "Compare with A</button></div>"
+        f'<script type="application/json" class="compare-data">{raw}</script>'
+    )
+
+
 def entry_html(  # noqa: PLR0913
     page: Page,
     key: str,
@@ -8298,7 +8861,8 @@ def entry_html(  # noqa: PLR0913
     )
     model, _ = job_model(job)
     if isinstance(entry, Record):
-        body = command_html(entry, job) + (tools_html(entry) if tools else "")
+        body = compare_payload_html(page, key, entry, anchor, model)
+        body += command_html(entry, job) + (tools_html(entry) if tools else "")
         body += invocation_html(entry, job, anchor=anchor)
         body += resources_html(entry, comparison, anchor=anchor)
         body += resources_html(entry, comparison, "server", anchor=anchor)
@@ -8370,7 +8934,7 @@ def tree_page(page: Page, footer: str) -> str:
         sections += f"<section><h2>{escape(name)}</h2>{shared}{differ}"
         sections += f"<div>{entries}</div></section>"
     body = back_link(root, tree.project, tree.commit, "index.html") + head + sections
-    return html_page(title, root, body, footer)
+    return html_page(title, root, body, footer, scripts=("compare.js",))
 
 
 def footer_text(head: Head | None, epoch: int | None) -> str:
@@ -9207,6 +9771,7 @@ def write_site(output: Path, site: Site) -> None:
     write(output / "search.js", SEARCH)
     write(output / "settings.js", SETTINGS)
     write(output / "stats.js", STATS)
+    write(output / "compare.js", COMPARE)
     for part in project_sites(site):
         for name, page in index_pages(part).items():
             write(output / part.page(name), page)
