@@ -124,6 +124,7 @@ TEXTS = ("model", "firmware", "transport")
 # the SMART log a number.
 MAPS: dict[str, tuple[type, ...]] = {
     "queue": (str,),
+    "pcie": (str, int),
     "nvme": (str, int),
     "smart": (int,),
 }
