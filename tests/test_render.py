@@ -8825,6 +8825,86 @@ class PairedDiffs(unittest.TestCase):
             ):
                 render.parse_entry(entry(resources=bad_res))
 
+    def test_server_gpu_memory_and_smart_temperature_pairs(self) -> None:
+        gib = 2**30
+        found = entry(command="kvcache-bench")
+        found["invocations"] = [
+            invocation(
+                machine=MACHINE
+                | {
+                    "device": {
+                        "model": "NVMe",
+                        "size": 2**40,
+                        "smart": {"temperature": 310},
+                    },
+                    "gpu": {"model": "NVIDIA GB10", "count": 1, "driver": "580.126.09"},
+                },
+                server={"memory": {"peak": 2048}},
+                metrics=[
+                    {
+                        "name": "server_gpu_memory_before",
+                        "value": 64 * gib,
+                        "unit": "B",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "server_gpu_memory_after",
+                        "value": 66 * gib,
+                        "unit": "B",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "server_gpu_memory_delta",
+                        "value": 2 * gib,
+                        "unit": "B",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "smart_temperature_before",
+                        "value": 310,
+                        "unit": "K",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "smart_temperature_after",
+                        "value": 325,
+                        "unit": "K",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "smart_temperature_delta",
+                        "value": 15,
+                        "unit": "K",
+                        "better": "lower",
+                    },
+                ],
+            )
+        ]
+        parsed = render.parse_entry(found)
+        m_html = render.metrics_html(parsed, None, series=False, anchor="r-kv-1")
+        self.assertIn("Monitor metrics (2)", m_html)
+        self.assertIn('data-pick="nvidia-smi"', m_html)
+        self.assertIn('data-pick="nvme_smart_log"', m_html)
+        self.assertIn('id="r-kv-1-m-server_gpu_memory"', m_html)
+        self.assertIn("64.0 GiB \N{RIGHTWARDS ARROW} 66.0 GiB (+2.0 GiB) (1)", m_html)
+        self.assertIn('id="r-kv-1-m-smart_temperature"', m_html)
+        self.assertIn(
+            "310 K (37 \N{DEGREE SIGN}C) \N{RIGHTWARDS ARROW}"
+            " 325 K (52 \N{DEGREE SIGN}C) (+15 K) (1)",
+            m_html,
+        )
+
+        srv_html = render.resources_html(parsed, None, "server", anchor="r-kv-1")
+        self.assertIn(
+            '<a href="#r-kv-1-m-server_gpu_memory"><code>server_gpu_memory</code></a>',
+            srv_html,
+        )
+
+        dev_html = render.device_html(parsed, None, anchor="r-kv-1")
+        self.assertIn("SMART log", dev_html)
+        self.assertIn("<th>Field</th><th>Before</th><th>Run</th>", dev_html)
+        self.assertIn("325 K (52 \N{DEGREE SIGN}C)", dev_html)
+
 
 if __name__ == "__main__":
     unittest.main()

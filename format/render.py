@@ -6460,7 +6460,8 @@ def _resource_notes(
     has_meta = bool(_cgroup_meta_value(meta))
     if field == "server":
         has_gpu = any(
-            m.name == "server_gpu_memory" for m in samples(record, record.host)
+            m.name in {"server_gpu_memory", "server_gpu_memory_after"}
+            for m in samples(record, record.host)
         )
         gpu_ref = (
             f'<a href="#{escape(field_anchor(anchor, "m", "server_gpu_memory"))}">'
@@ -6571,7 +6572,10 @@ def smart_during(record: Record) -> dict[str, str]:
     metrics = {metric.name: metric for metric in record.invocations[-1].metrics}
     found: dict[str, str] = {}
     for field_name, (metric_name, is_delta) in SMART_METRICS.items():
-        if (metric := metrics.get(metric_name)) is None:
+        metric = (
+            metrics.get(f"{metric_name}_after") if not is_delta else None
+        ) or metrics.get(metric_name)
+        if metric is None:
             continue
         if is_delta:
             if metric.unit == "B":
@@ -6991,6 +6995,7 @@ MONITOR_PREFIXES: tuple[tuple[str, str], ...] = (
     ("blk_", "blktrace"),
     ("smart_", "nvme_smart_log"),
     ("gpu_", "nvidia-smi"),
+    ("server_gpu_", "nvidia-smi"),
     ("blockstat_", "blockstat"),
     ("device_", "block_stat"),
 )
