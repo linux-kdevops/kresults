@@ -8912,6 +8912,42 @@ class PairedDiffs(unittest.TestCase):
         self.assertIn("325 K (52 \N{DEGREE SIGN}C) (+15 K)", dev_html)
         self.assertIn("+2 h", dev_html)
 
+    def test_device_pcie_table(self) -> None:
+        """Render device.pcie table with anchors, downgrade highlight, and compare."""
+        found = entry(command="kvcache-bench")
+        found["invocations"] = [
+            invocation(
+                machine=MACHINE
+                | {
+                    "device": {
+                        "model": "NVMe",
+                        "size": 2**40,
+                        "pcie": {
+                            "current_link_speed": "8.0 GT/s PCIe",
+                            "max_link_speed": "16.0 GT/s PCIe",
+                            "current_link_width": 4,
+                            "max_link_width": 4,
+                            "link_downgraded": "speed",
+                            "mps": 256,
+                            "upstream_mps_max": 256,
+                        },
+                    },
+                },
+            )
+        ]
+        parsed = render.parse_entry(found)
+        dev_html = render.device_html(parsed, None, anchor="r-kv-1")
+        self.assertIn("PCIe link and DMA (7)", dev_html)
+        self.assertIn('id="r-kv-1-pcie-mps"', dev_html)
+        self.assertIn('class="unlike"', dev_html)
+        host = parsed.host
+        self.assertIsNotNone(host)
+        if host is not None:
+            self.assertIsNotNone(host.device)
+            if host.device is not None:
+                self.assertIn(("mps", 256), host.device.pcie)
+                self.assertIn(("link_downgraded", "speed"), host.device.pcie)
+
 
 class SplitTargets(unittest.TestCase):
     """Preserve distinct target configs inside a single measured entry."""

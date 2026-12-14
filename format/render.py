@@ -992,9 +992,10 @@ COMPARE = """\
           k.startsWith("tool."),
       ],
       [
-        "Device, NVMe & Queue",
+        "Device, PCIe, NVMe & Queue",
         (k) =>
           k.startsWith("device.") ||
+          k.startsWith("pcie.") ||
           k.startsWith("nvme.") ||
           k.startsWith("queue."),
       ],
@@ -1827,6 +1828,7 @@ class Device:
     # The attributes of its queue/ in sysfs, which the kernel under test
     # makes, and the Identify fields it reports, each by name.
     queue: tuple[tuple[str, str], ...] = ()
+    pcie: tuple[tuple[str, int | str], ...] = ()
     nvme: tuple[tuple[str, int | str], ...] = ()
     # Fields of its SMART log before the run, which every run changes.
     smart: tuple[tuple[str, int], ...] = ()
@@ -2631,6 +2633,7 @@ def parse_device(data: object) -> Device:
         firmware=optional(fields, "firmware", str, "a string"),
         transport=optional(fields, "transport", str, "a string"),
         queue=tuple((name, str(value)) for name, value in queue),
+        pcie=tuple(parse_pairs(fields, "pcie", int, str)),
         nvme=tuple(parse_pairs(fields, "nvme", int, str)),
         smart=tuple((name, int(value)) for name, value in smart),
         filesystem=mounted,
@@ -7706,7 +7709,7 @@ def smart_summary(smart: Sequence[tuple[str, int]], during: Mapping[str, str]) -
 def device_html(
     record: Record, comparison: Comparison | None, *, anchor: str = ""
 ) -> str:
-    """The collapsible tables of a device: queue, NVMe Identify and SMART log.
+    """The collapsible tables of a device: queue, PCIe, NVMe Identify and SMART log.
 
     The device's hardware and file system sit in invocation_html()'s metadata
     grid. Its queue is set beside that of the base's device where the entry
@@ -7742,6 +7745,23 @@ def device_html(
             f"{dev_note}"
             f"{pairs_table(head, rows, unlike, anchor=anchor, section='queue')}"
             "</details>"
+        )
+    if device.pcie:
+        id_attr, link = _section_anchor(anchor, "pcie", "PCIe link and DMA")
+        pcie_dict = dict(device.pcie)
+        downgraded = pcie_dict.get("link_downgraded")
+        unlike_pcie = {"link_downgraded"} if downgraded not in (None, "no") else ()
+        pcie_table = pairs_table(
+            ["Field", "Value"],
+            device.pcie,
+            unlike_pcie,
+            anchor=anchor,
+            section="pcie",
+        )
+        tables += (
+            f'<details{id_attr}><summary class="text-muted-sm">'
+            f"PCIe link and DMA ({len(device.pcie)}){link}</summary>"
+            f"{dev_note}{pcie_table}</details>"
         )
     if device.nvme:
         id_attr, link = _section_anchor(anchor, "nvme", "NVMe Identify fields")
@@ -9249,6 +9269,8 @@ def _compare_device_config(dev: Device) -> dict[str, str]:
     if dev.filesystem:
         fs_type, opts = dev.filesystem
         cfg["device.filesystem"] = f"{fs_type} ({','.join(opts)})" if opts else fs_type
+    for k, v in dev.pcie:
+        cfg[f"pcie.{k}"] = str(v)
     for k, v in dev.nvme:
         cfg[f"nvme.{k}"] = str(v)
     for k, v in dev.queue:

@@ -961,6 +961,19 @@
             ]
           }
         },
+        "pcie": {
+          "description": "Non-identifying PCIe link, power, ASPM, and DMA capability fields of the device endpoint and its upstream port, each by its name",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
         "smart": {
           "description": "Fields of the device's SMART / Health Information log as the producer read it before the run started, each by its name there, such as percent_used. A count has no bound, and one past 2^53 is not exact in a reader that keeps a number as a double",
           "type": "object",
