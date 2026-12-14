@@ -945,6 +945,15 @@ def cgroup() -> str:
     return find(r"^0::(/.*)$", own)
 
 
+def _read_lines(file: Path) -> list[str]:
+    """Return the non-empty stripped lines of a file, or [] if unreadable."""
+    try:
+        lines = file.read_text("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [text for line in lines if (text := line.strip())]
+
+
 def resources_in(directory: Path | None, field: str = "resources") -> Json:
     """Return what the kernel counted in the files of a cgroup, or of a copy."""
     used: Json = {}
@@ -956,6 +965,17 @@ def resources_in(directory: Path | None, field: str = "resources") -> Json:
                 seconds = member.endswith("seconds")
                 value = round(total / 10**6, 3) if seconds else total
                 used.setdefault(group, {})[member] = value
+    unit_file = directory / "unit"
+    if unit_file.is_file():
+        try:
+            unit = unit_file.read_text("utf-8", errors="replace").strip()
+        except OSError:
+            unit = ""
+        if unit:
+            used["unit"] = unit
+    procs_file = directory / "processes"
+    if procs_file.is_file() and (procs := sorted(set(_read_lines(procs_file)))):
+        used["processes"] = procs
     return {field: used} if used else {}
 
 
@@ -965,7 +985,7 @@ def resources() -> Json:
         # The files of the cgroup again, from the lines the unit left.
         with tempfile.TemporaryDirectory() as copy:
             for line in left():
-                if found := re.match(r"([a-z]+\.[a-z.]+):(.*)$", line):
+                if found := re.match(r"(unit|processes|[a-z]+\.[a-z.]+):(.*)$", line):
                     with (Path(copy) / found[1]).open("a", encoding="utf-8") as file:
                         file.write(found[2] + "\n")
             return resources_in(Path(copy))

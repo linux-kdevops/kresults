@@ -1431,6 +1431,40 @@ class Validate(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
         self.assertIn("is not a directory", printed.getvalue())
 
+    def test_resources_unit_and_processes(self) -> None:
+        files = good()
+        inv = cast("dict[str, object]", files[MAKE])
+        entries = cast("list[dict[str, object]]", inv["entries"])
+        run = cast("list[dict[str, object]]", entries[0]["invocations"])[0]
+        run["resources"] = {
+            "cpu": {"seconds": 1.0},
+            "unit": "kdevops-bench.service",
+            "processes": ["fio", "python3"],
+        }
+        run["server"] = {
+            "memory": {"peak": 8192},
+            "unit": "vllm@lmcache-fs.service",
+            "processes": [".vllm-wrapped", "VLLM::EngineCor", "python3.13"],
+        }
+        self.assertEqual(problems(files), [])
+
+        bad_cases: tuple[dict[str, object], ...] = (
+            {"unit": ""},
+            {"processes": []},
+            {"processes": ["fio", "fio"]},
+            {"processes": [""]},
+        )
+        for bad_res in bad_cases:
+            with self.subTest(bad_res=bad_res):
+                broken = good()
+                b_entries = cast(
+                    "list[dict[str, object]]",
+                    cast("dict[str, object]", broken[MAKE])["entries"],
+                )
+                b_run = cast("list[dict[str, object]]", b_entries[0]["invocations"])[0]
+                b_run["resources"] = bad_res
+                self.assertTrue(problems(broken))
+
 
 if __name__ == "__main__":
     unittest.main()

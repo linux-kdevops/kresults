@@ -6462,7 +6462,8 @@ class Metrics(unittest.TestCase):
         page = render.tree_page(render.Page(series, SERIES, base, found), "")
         # One record, as the page's counts have it, and an entry for each shape.
         self.assertEqual(list(found), [key])
-        blocks = page.split("<details id=")[1:]
+        blocks = re.split(r'<details id="(?=r-fio-d-a-\d+")', page)[1:]
+        blocks = [f'"{block}' for block in blocks]
         self.assertEqual(
             [
                 re.sub(r"<[^>]+>", " ", block.partition("</summary>")[0])
@@ -6595,7 +6596,9 @@ class Metrics(unittest.TestCase):
         found = render.compare(mine, base)
         page = render.tree_page(render.Page(mine, SERIES, base, found), "")
         second = page.split("<details id=")[2]
-        against = render.metrics_html(watched, found[key], series=True)
+        against = render.metrics_html(
+            watched, found[key], series=True, anchor="r-fio-d-a-2"
+        )
         self.assertIn(
             against + render.reference_html(watched, alone, "r-fio-d-a-1"), second
         )
@@ -6770,7 +6773,8 @@ class Metrics(unittest.TestCase):
             tree({key: traced}), runs={key: (alone, watched, traced)}
         )
         page = render.tree_page(render.Page(mine, None, None, {}), "")
-        blocks = page.split("<details id=")[1:]
+        blocks = re.split(r'<details id="(?=r-fio-d-a-\d+")', page)[1:]
+        blocks = [f'"{block}' for block in blocks]
         self.assertTrue(blocks[0].startswith('"r-fio-d-a-1">'))
         # The tools two entries differ in name a third as well: a head has
         # every tool the entries differ in, and "monitor none" is in two.
@@ -7096,7 +7100,7 @@ class Histograms(unittest.TestCase):
         page = render.Page(tree({"fio/a": found}), None, None, {})
         html = render.tree_page(page, "")
         self.assertIn('</table></div><p class="note text-muted-sm">Samples:', html)
-        self.assertIn('<details class="histograms">', html)
+        self.assertIn('<details class="histograms" id="r-fio-a-histograms">', html)
 
 
 IOPS = {"name": "iops", "value": 1, "unit": "1/s", "better": "higher"}
@@ -7647,9 +7651,12 @@ class Format(unittest.TestCase):
             f'{sep}lab <span class="mono">lab-a</span>{sep}'
             f"started 2026-01-02T03:04:05Z{sep}3 s{sep}exit 0</dd>"
             f"<dt>Machine</dt><dd>Example{sep}4 CPUs{sep}8 GiB</dd></dl>"
-            '<details class="resources"><summary class="text-muted-sm">Resource'
+            '<details class="resources" id="r-make-all-resources">'
+            '<summary class="text-muted-sm">Resource'
             " usage: CPU time 2015.005 s, memory peak 2.0 GiB, written 5.0 GiB"
-            "</summary>",
+            '<a class="entry-link" href="#r-make-all-resources"'
+            ' title="Link to Resource usage"'
+            ' aria-label="Link to Resource usage"></a></summary>',
             build,
         )
         other = self.page("linux", "v1.2", test_validate.TINY, "index.html")
@@ -8027,6 +8034,664 @@ class JobAndHead(unittest.TestCase):
         self.assertIn('data-pick="mmap_readamp"', html)
         self.assertIn('data-pick="syscall_monitor"', html)
         self.assertIn('<details data-monitor="nvme_tp_monitor" data-mon-i="0">', html)
+
+    def test_metric_and_histogram_anchors(self) -> None:
+        found = entry(command="fio a.fio")
+        found["invocations"] = [
+            invocation(
+                metrics=[
+                    {"name": "iops", "value": 100, "unit": "1/s", "better": "higher"},
+                    {
+                        "name": "syscall_open_o_direct",
+                        "value": 960,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                ],
+                histograms=[
+                    {
+                        "name": "syscall_madvise_size",
+                        "unit": "B",
+                        "buckets": [{"from": 4096, "count": 30}],
+                    }
+                ],
+            )
+        ]
+        parsed = render.parse_entry(found)
+        m_html = render.metrics_html(parsed, None, series=False, anchor="r-job-1")
+        self.assertIn('id="r-job-1-m-iops"', m_html)
+        self.assertIn('href="#r-job-1-m-iops"', m_html)
+        self.assertIn('id="r-job-1-m-syscall_open_o_direct"', m_html)
+        h_html = render.histograms_html(parsed, anchor="r-job-1")
+        self.assertIn('id="r-job-1-h-syscall_madvise_size"', h_html)
+        self.assertIn('href="#r-job-1-h-syscall_madvise_size"', h_html)
+
+    def test_syscall_calls_histogram(self) -> None:
+        found = entry(command="fio a.fio")
+        found["invocations"] = [
+            invocation(
+                metrics=[
+                    {
+                        "name": "syscall_write_calls",
+                        "value": 950,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "syscall_read_calls",
+                        "value": 50,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                ]
+            )
+        ]
+        html = render.histograms_html(render.parse_entry(found), anchor="r-job-1")
+        self.assertIn('id="r-job-1-h-syscall_calls"', html)
+        self.assertIn("syscall_calls (count)", html)
+        self.assertIn("1000 in 2 syscalls", html)
+        self.assertLess(html.index("write"), html.index("read"))
+        self.assertNotIn("[a, b)", html)
+
+    def test_syscall_calls_edge_cases_and_anchor_dedup(self) -> None:
+        found = entry(command="fio a.fio")
+        found["invocations"] = [
+            invocation(
+                metrics=[
+                    {"name": "foo/bar", "value": 1, "unit": "count", "better": "lower"},
+                    {"name": "foo bar", "value": 2, "unit": "count", "better": "lower"},
+                    {
+                        "name": "syscall_calls",
+                        "value": 99,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "syscall__calls",
+                        "value": 99,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "syscall_tiny_calls",
+                        "value": 0.4,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "syscall_b_calls",
+                        "value": 10,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "syscall_a_calls",
+                        "value": 10,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                ],
+                histograms=[
+                    {
+                        "name": "nvme_read_latency",
+                        "unit": "ns",
+                        "buckets": [{"from": 0, "to": 1024, "count": 5}],
+                    }
+                ],
+            )
+        ]
+        parsed = render.parse_entry(found)
+        m_html = render.metrics_html(parsed, None, series=False, anchor="r-job-1")
+        self.assertIn('id="r-job-1-m-foo-bar"', m_html)
+        self.assertIn('id="r-job-1-m-foo-bar-2"', m_html)
+        no_anchor = render.metrics_html(parsed, None, series=False)
+        self.assertNotIn("field-link", no_anchor)
+        h_html = render.histograms_html(parsed, anchor="r-job-1")
+        self.assertIn('data-pick="syscall_monitor"', h_html)
+        self.assertIn('data-pick="nvme_tp_monitor"', h_html)
+        self.assertIn("20 in 2 syscalls", h_html)
+        self.assertNotIn("tiny", h_html)
+        self.assertLess(h_html.index(">a<"), h_html.index(">b<"))
+
+    def test_resource_disambiguation_and_monitor_scopes(self) -> None:
+        client_res = {"cpu": {"seconds": 11.177}, "memory": {"peak": 1024}}
+        server_res = {"cpu": {"seconds": 361.998}, "memory": {"peak": 2048}}
+        found = entry(command="kvcache-bench")
+        found["invocations"] = [
+            invocation(
+                resources=client_res,
+                server=server_res,
+                metrics=[
+                    {
+                        "name": "syscall_read_calls",
+                        "value": 50,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "nvme_read_ios",
+                        "value": 10,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "vmstat_pgfault",
+                        "value": 5,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "procstat_busy",
+                        "value": 12.5,
+                        "unit": "s",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "blockstat_write_ios",
+                        "value": 42,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "server_gpu_memory",
+                        "value": 64,
+                        "unit": "GiB",
+                        "better": "lower",
+                    },
+                ],
+                histograms=[
+                    {
+                        "name": "nvme_read_latency",
+                        "unit": "ns",
+                        "buckets": [{"from": 0, "to": 1024, "count": 5}],
+                    }
+                ],
+            )
+        ]
+        parsed = render.parse_entry(found)
+        client_html = render.resources_html(parsed, None)
+        server_html = render.resources_html(parsed, None, "server")
+        self.assertIn(">Client's resource usage:", client_html)
+        self.assertIn("Cgroup accounting for the benchmark command.", client_html)
+        self.assertIn(">Server's resource usage:", server_html)
+        self.assertIn("server_gpu_memory", server_html)
+
+        m_html = render.metrics_html(parsed, None, series=False, anchor="r-kv-1")
+        self.assertIn('<span class="mon-scope">cgroup</span>', m_html)
+        self.assertIn('<span class="mon-scope">device</span>', m_html)
+        self.assertIn('<span class="mon-scope">system</span>', m_html)
+        self.assertIn('<span class="mon-scope">gpu</span>', m_html)
+        self.assertIn("Syscalls of the server cgroup.", m_html)
+        self.assertIn('data-pick="procstat"', m_html)
+        self.assertIn('data-pick="blockstat"', m_html)
+
+        h_html = render.histograms_html(parsed, anchor="r-kv-1")
+        self.assertIn("Syscalls of the server cgroup.", h_html)
+        self.assertIn('<span class="mon-scope">device</span>', h_html)
+
+        # Without a server, cgroup tooltips refer to the benchmark cgroup.
+        no_srv = entry(command="fio a.fio")
+        no_srv["invocations"] = [
+            invocation(
+                resources=client_res,
+                metrics=[
+                    {
+                        "name": "syscall_read_calls",
+                        "value": 50,
+                        "unit": "count",
+                        "better": "lower",
+                    }
+                ],
+            )
+        ]
+        parsed_no_srv = render.parse_entry(no_srv)
+        self.assertIn(">Resource usage:", render.resources_html(parsed_no_srv, None))
+        self.assertIn(
+            "Syscalls of the benchmark cgroup.",
+            render.metrics_html(parsed_no_srv, None, series=False),
+        )
+
+    def test_section_and_pairs_table_anchors(self) -> None:
+        found = entry(command="kvcache-bench")
+        found["invocations"] = [
+            invocation(
+                resources={"cpu": {"seconds": 1.0}},
+                server={"cpu": {"seconds": 2.0}},
+                machine={
+                    "arch": "aarch64",
+                    "cpu": "Grace",
+                    "cpus": 20,
+                    "memory": 128 * 1024**3,
+                    "cmdline": "root=/dev/nvme0n1",
+                    "mm": {"transparent_hugepage": "madvise"},
+                    "device": {
+                        "model": "NVMe",
+                        "size": 1024**3,
+                        "queue": {"nr_requests": "128"},
+                        "nvme": {"mdts": 7},
+                        "smart": {"temperature": 320},
+                    },
+                },
+            )
+        ]
+        parsed = render.parse_entry(found)
+        inv = render.invocation_html(parsed, anchor="r-kv-1")
+        self.assertIn('id="r-kv-1-cmdline"', inv)
+        self.assertIn('id="r-kv-1-mm"', inv)
+        self.assertIn('id="r-kv-1-mm-transparent_hugepage"', inv)
+        res = render.resources_html(parsed, None, anchor="r-kv-1")
+        self.assertIn('id="r-kv-1-resources"', res)
+        self.assertIn('id="r-kv-1-resources-CPU-time"', res)
+        srv = render.resources_html(parsed, None, "server", anchor="r-kv-1")
+        self.assertIn('id="r-kv-1-server"', srv)
+        dev = render.device_html(parsed, None, anchor="r-kv-1")
+        self.assertIn('id="r-kv-1-queue"', dev)
+        self.assertIn('id="r-kv-1-queue-nr_requests"', dev)
+        self.assertIn('id="r-kv-1-nvme"', dev)
+        self.assertIn('id="r-kv-1-nvme-mdts"', dev)
+        self.assertIn('id="r-kv-1-smart"', dev)
+        self.assertIn('id="r-kv-1-smart-temperature"', dev)
+
+
+class PairedDiffs(unittest.TestCase):
+    """Paired before/after histograms and monitor metrics."""
+
+    def test_paired_histogram_bytes_size_delta(self) -> None:
+        kib4 = 4096
+        kib8 = 8192
+        mib4 = 4 * 2**20
+        before = histogram(
+            "buddyinfo_free_blocks_before",
+            "B",
+            (kib4, 100),
+            (kib8, 50),
+            (mib4, 200),
+        )
+        after = histogram(
+            "buddyinfo_free_blocks_after",
+            "B",
+            (kib4, 1226),
+            (kib8, 50),
+            (16384, 3),
+            (mib4, 8),
+        )
+        other = histogram("nvme_read_latency", "ns", (0, 1024, 5))
+        found = entry(command="fio a.fio")
+        found["invocations"] = [invocation(histograms=[before, after, other])]
+        html = render.histograms_html(render.parse_entry(found), anchor="r-job-1")
+        self.assertIn("Histograms: 2, of 1 run", html)
+        self.assertIn('data-pick="buddyinfo"', html)
+        self.assertIn('id="r-job-1-h-buddyinfo_free_blocks"', html)
+        self.assertIn('href="#r-job-1-h-buddyinfo_free_blocks"', html)
+        self.assertIn('data-monitor="buddyinfo"', html)
+        self.assertIn(
+            '<span class="mono">buddyinfo_free_blocks (B)</span>'
+            " 350 \N{RIGHTWARDS ARROW} 1287 (+937) in 4 buckets",
+            html,
+        )
+        self.assertIn(
+            '<th>Bucket</th><th class="num">Before</th>'
+            '<th class="num">After</th><th class="num">Delta</th>'
+            '<th class="num">Size delta</th>',
+            html,
+        )
+        self.assertIn(
+            '<tr><td title="4096 B">4 KiB</td>'
+            '<td class="num">100</td><td class="num">1226</td>'
+            '<td class="num">+1126</td><td class="num">+4.4 MiB</td></tr>',
+            html,
+        )
+        self.assertIn(
+            '<tr><td title="8192 B">8 KiB</td>'
+            '<td class="num">50</td><td class="num">50</td>'
+            '<td class="num">0</td><td class="num">0 B</td></tr>',
+            html,
+        )
+        self.assertIn(
+            '<tr><td title="16384 B">16 KiB</td>'
+            '<td class="num">0</td><td class="num">3</td>'
+            '<td class="num">+3</td><td class="num">+48.0 KiB</td></tr>',
+            html,
+        )
+        self.assertIn(
+            '<tr><td title="4194304 B">4 MiB</td>'
+            '<td class="num">200</td><td class="num">8</td>'
+            '<td class="num">-192</td><td class="num">-768.0 MiB</td></tr>',
+            html,
+        )
+
+    def test_paired_histogram_without_size_delta_and_unpaired(self) -> None:
+        # Range buckets in B and non-byte units omit the Size delta column.
+        range_before = histogram("blk_size_before", "B", (0, 4096, 10))
+        range_after = histogram("blk_size_after", "B", (0, 4096, 4))
+        # _after before _before still pairs in before -> after order.
+        count_after = histogram("pagetype_blocks_after", "blocks", (1, 10))
+        count_before = histogram("pagetype_blocks_before", "blocks", (1, 10))
+        # Legacy single-snapshot and mismatched-unit histograms stay unpaired.
+        legacy = histogram("buddyinfo_free_blocks", "B", (4096, 7))
+        mismatch_b = histogram("vmstat_span_before", "B", (4096, 2))
+        mismatch_a = histogram("vmstat_span_after", "ns", (4096, 3))
+        found = entry(command="fio a.fio")
+        found["invocations"] = [
+            invocation(
+                histograms=[
+                    range_before,
+                    range_after,
+                    count_after,
+                    count_before,
+                    legacy,
+                    mismatch_b,
+                    mismatch_a,
+                ]
+            )
+        ]
+        html = render.histograms_html(render.parse_entry(found))
+        self.assertIn("Histograms: 5, of 1 run", html)
+        self.assertNotIn("Size delta", html)
+        self.assertIn(
+            '<span class="mono">blk_size (B)</span>'
+            " 10 \N{RIGHTWARDS ARROW} 4 (-6) in 1 bucket",
+            html,
+        )
+        self.assertIn(
+            '<span class="mono">pagetype_blocks (blocks)</span>'
+            " 10 \N{RIGHTWARDS ARROW} 10 (0) in 1 bucket",
+            html,
+        )
+        self.assertIn(
+            '<span class="mono">buddyinfo_free_blocks (B)</span> 7 in 1 bucket',
+            html,
+        )
+        self.assertIn(
+            '<span class="mono">vmstat_span_before (B)</span> 2 in 1 bucket',
+            html,
+        )
+        self.assertIn(
+            '<span class="mono">vmstat_span_after (ns)</span> 3 in 1 bucket',
+            html,
+        )
+
+    def test_paired_monitor_metrics_single_run(self) -> None:
+        gib = 2**30
+        mib = 2**20
+        metrics = [
+            {"name": "iops_before", "value": 100, "unit": "1/s", "better": "higher"},
+            {"name": "iops_after", "value": 120, "unit": "1/s", "better": "higher"},
+            {
+                "name": "buddyinfo_free_bytes_before",
+                "value": round(8.9 * gib),
+                "unit": "B",
+                "better": "higher",
+            },
+            {
+                "name": "buddyinfo_free_bytes_after",
+                "value": round(7.9 * gib),
+                "unit": "B",
+                "better": "higher",
+            },
+            {
+                "name": "buddyinfo_free_bytes_delta",
+                "value": -gib,
+                "unit": "B",
+                "better": "higher",
+            },
+            {
+                "name": "buddyinfo_high_order_free_bytes_before",
+                "value": round(6.9 * gib),
+                "unit": "B",
+                "better": "higher",
+            },
+            {
+                "name": "buddyinfo_high_order_free_bytes_after",
+                "value": round(6.9 * gib) - 768 * mib,
+                "unit": "B",
+                "better": "higher",
+            },
+            {
+                "name": "pagetype_blocks_unmovable_before",
+                "value": 4012,
+                "unit": "count",
+                "better": "lower",
+            },
+            {
+                "name": "pagetype_blocks_unmovable_after",
+                "value": 4050,
+                "unit": "count",
+                "better": "lower",
+            },
+            {
+                "name": "pagetype_blocks_unmovable_delta",
+                "value": 38,
+                "unit": "count",
+                "better": "lower",
+            },
+            {
+                "name": "pagetype_blocks_reclaimable_before",
+                "value": 100,
+                "unit": "count",
+                "better": "lower",
+            },
+            {
+                "name": "pagetype_blocks_reclaimable_after",
+                "value": 100,
+                "unit": "count",
+                "better": "lower",
+            },
+            {
+                "name": "buddyinfo_only_before",
+                "value": 42,
+                "unit": "count",
+                "better": "higher",
+            },
+        ]
+        found = entry(command="fio a.fio")
+        found["invocations"] = [invocation(metrics=metrics)]
+        parsed = render.parse_entry(found)
+        html = render.metrics_html(parsed, None, series=False, anchor="r-job-1")
+        # Suite metrics with _before/_after are not collapsed.
+        self.assertIn('id="r-job-1-m-iops_before"', html)
+        self.assertIn('id="r-job-1-m-iops_after"', html)
+        # Paired monitor metrics collapse into 1 row each (4 paired + 1 lone = 5).
+        self.assertIn("Monitor metrics (5)", html)
+        self.assertIn('id="r-job-1-m-buddyinfo_free_bytes"', html)
+        self.assertNotIn("buddyinfo_free_bytes_before", html)
+        self.assertNotIn("buddyinfo_free_bytes_after", html)
+        self.assertNotIn("buddyinfo_free_bytes_delta", html)
+        self.assertIn(
+            "8.9 GiB \N{RIGHTWARDS ARROW} 7.9 GiB (-1.0 GiB) (1)",
+            html,
+        )
+        self.assertIn(
+            "6.9 GiB \N{RIGHTWARDS ARROW} 6.2 GiB (-768.0 MiB) (1)",
+            html,
+        )
+        self.assertIn("4012 \N{RIGHTWARDS ARROW} 4050 (+38) (1)", html)
+        self.assertIn("100 \N{RIGHTWARDS ARROW} 100 (0) (1)", html)
+        self.assertIn('id="r-job-1-m-buddyinfo_only_before"', html)
+
+    def test_paired_monitor_metrics_multi_run_and_series(self) -> None:
+        run1 = [
+            {
+                "name": "pagetype_blocks_unmovable_before",
+                "value": 4000,
+                "unit": "count",
+                "better": "lower",
+            },
+            {
+                "name": "pagetype_blocks_unmovable_after",
+                "value": 4040,
+                "unit": "count",
+                "better": "lower",
+            },
+            {
+                "name": "pagetype_blocks_unmovable_delta",
+                "value": 40,
+                "unit": "count",
+                "better": "lower",
+            },
+        ]
+        run2 = [
+            {
+                "name": "pagetype_blocks_unmovable_before",
+                "value": 4020,
+                "unit": "count",
+                "better": "lower",
+            },
+            {
+                "name": "pagetype_blocks_unmovable_after",
+                "value": 4060,
+                "unit": "count",
+                "better": "lower",
+            },
+            {
+                "name": "pagetype_blocks_unmovable_delta",
+                "value": 40,
+                "unit": "count",
+                "better": "lower",
+            },
+        ]
+        found = entry(command="fio a.fio")
+        found["invocations"] = [
+            invocation(metrics=run1),
+            invocation(metrics=run2, started="2026-11-11T00:00:00Z"),
+        ]
+        parsed = render.parse_entry(found)
+        single = render.metrics_html(parsed, None, series=False)
+        self.assertIn("Monitor metrics (1)", single)
+        self.assertIn("4010 \N{RIGHTWARDS ARROW} 4050 (+40) (2)", single)
+
+        # Series-vs-base comparison (against is not None) keeps rows uncollapsed.
+        base_metrics = render.samples(parsed, parsed.host)
+        suite_rows, monitor_rows = render.metric_rows(parsed, base_metrics)
+        self.assertEqual(suite_rows, [])
+        self.assertEqual(
+            [name for _, name, _ in monitor_rows],
+            [
+                "pagetype_blocks_unmovable_before",
+                "pagetype_blocks_unmovable_after",
+                "pagetype_blocks_unmovable_delta",
+            ],
+        )
+
+    def test_resource_meta_gpu_link_and_scope_context(self) -> None:
+        sep = '<span class="sep">\N{MIDDLE DOT}</span>'
+        client_res = {
+            "cpu": {"seconds": 11.177},
+            "memory": {"peak": 1024},
+            "unit": "kvcache-bench.service",
+            "processes": ["kvcache-bench"],
+        }
+        server_res = {
+            "cpu": {"seconds": 361.998},
+            "memory": {"peak": 2048},
+            "unit": "vllm@lmcache-fs.service",
+            "processes": [".vllm-wrapped", "VLLM::EngineCor", "python3.13"],
+        }
+        machine = MACHINE | {
+            "device": {"model": "SAMSUNG MZALC4T0HBL1-00B07", "size": 2**40},
+            "gpu": {"model": "NVIDIA GB10", "count": 1, "driver": "580.126.09"},
+        }
+        found = entry(command="kvcache-bench")
+        found["invocations"] = [
+            invocation(
+                machine=machine,
+                resources=client_res,
+                server=server_res,
+                metrics=[
+                    {
+                        "name": "syscall_read_calls",
+                        "value": 50,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "nvme_read_ios",
+                        "value": 10,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "server_gpu_memory",
+                        "value": 64,
+                        "unit": "GiB",
+                        "better": "lower",
+                    },
+                ],
+                histograms=[
+                    {
+                        "name": "nvme_read_latency",
+                        "unit": "ns",
+                        "buckets": [{"from": 0, "to": 1024, "count": 5}],
+                    }
+                ],
+            )
+        ]
+        parsed = render.parse_entry(found)
+        client_html = render.resources_html(parsed, None, anchor="r-kv-1")
+        server_html = render.resources_html(parsed, None, "server", anchor="r-kv-1")
+        self.assertIn(">Client's resource usage (kvcache-bench.service):", client_html)
+        self.assertIn("Processes: kvcache-bench.", client_html)
+        self.assertIn(
+            ">Server's resource usage (vllm@lmcache-fs.service):", server_html
+        )
+        self.assertIn(
+            "Processes: .vllm-wrapped, VLLM::EngineCor, python3.13.", server_html
+        )
+        self.assertIn(
+            '<a href="#r-kv-1-m-server_gpu_memory"><code>server_gpu_memory</code></a>',
+            server_html,
+        )
+        # Without anchor, server_gpu_memory stays plain text.
+        self.assertNotIn("<a ", render.resources_html(parsed, None, "server"))
+
+        m_html = render.metrics_html(parsed, None, series=False, anchor="r-kv-1")
+        self.assertIn(
+            "Syscalls of the server cgroup."
+            " (vllm@lmcache-fs.service (.vllm-wrapped, VLLM::EngineCor, python3.13))",
+            m_html,
+        )
+        self.assertIn(
+            "NVMe commands on the target block device. (SAMSUNG MZALC4T0HBL1-00B07)",
+            m_html,
+        )
+        self.assertIn(
+            "GPU device and server VRAM metrics via nvidia-smi. (NVIDIA GB10)",
+            m_html,
+        )
+        self.assertIn(
+            "cgroup: vllm@lmcache-fs.service"
+            f" (.vllm-wrapped, VLLM::EngineCor, python3.13){sep}"
+            f"device: SAMSUNG MZALC4T0HBL1-00B07{sep}gpu: NVIDIA GB10",
+            m_html,
+        )
+
+        h_html = render.histograms_html(parsed, anchor="r-kv-1")
+        self.assertIn(
+            "cgroup: vllm@lmcache-fs.service"
+            f" (.vllm-wrapped, VLLM::EngineCor, python3.13){sep}"
+            "device: SAMSUNG MZALC4T0HBL1-00B07",
+            h_html,
+        )
+        self.assertNotIn("gpu: NVIDIA GB10", h_html)
+
+        # Standalone resource usage (no server) uses resources unit.
+        solo = entry(command="fio a.fio")
+        solo["invocations"] = [invocation(resources=client_res)]
+        solo_html = render.resources_html(render.parse_entry(solo), None)
+        self.assertIn(">Resource usage (kvcache-bench.service):", solo_html)
+        self.assertIn("Processes: kvcache-bench.", solo_html)
+
+        bad_cases: tuple[tuple[dict[str, object], str], ...] = (
+            ({"unit": ""}, "resources: unit is empty"),
+            ({"processes": []}, "processes is empty"),
+            ({"processes": [""]}, "a process is not a non-empty string"),
+        )
+        for bad_res, why in bad_cases:
+            with (
+                self.subTest(bad_res=bad_res),
+                self.assertRaisesRegex(render.RecordError, why),
+            ):
+                render.parse_entry(entry(resources=bad_res))
 
 
 if __name__ == "__main__":

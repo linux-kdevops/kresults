@@ -371,9 +371,11 @@ details:target > summary, span:empty:target + details > summary {
 summary { cursor: pointer; padding: 4px 8px; display: flex; flex-wrap: wrap;
   gap: 4px 12px; align-items: baseline; }
 .entry-link { color: var(--text-dim); text-decoration: none; margin-left: auto;
-  padding: 0 2px; }
+  padding: 0 2px; opacity: 0; }
 .entry-link::after { content: "#"; }
+summary:hover > .entry-link, .entry-link:focus { opacity: 1; }
 .entry-link:hover, .entry-link:focus { color: var(--link); }
+@media (hover: none) { .entry-link, .field-link { opacity: .6; } }
 .mon-bar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px;
   border-bottom: 1px solid var(--border-light); }
 [data-mon-i="0"] { --mon-c: var(--mon-0); }
@@ -386,22 +388,50 @@ summary { cursor: pointer; padding: 4px 8px; display: flex; flex-wrap: wrap;
 [data-mon-i="7"] { --mon-c: var(--mon-7); }
 button.mon-pick { font: inherit; color: var(--text); cursor: pointer; }
 button.mon-pick:hover { background: var(--hover); }
+.mon-scope { font-size: 0.8em; color: var(--text-dim); padding: 0 3px;
+  border-radius: 2px; background: var(--hover); }
 button.mon-pick.active, button.mon-pick.row-active {
   border-color: var(--mon-c, var(--link));
   background: color-mix(in srgb, var(--mon-c, var(--link)) 16%, transparent);
   font-weight: 600; }
+table.metrics, table.pairs { border-collapse: separate; border-spacing: 0; }
 table.metrics tbody tr { cursor: pointer; }
+table.metrics tbody tr td, table.pairs tbody tr td {
+  border-top: 1px solid transparent; }
 table.metrics tbody tr td:first-child { border-left: 3px solid transparent; }
-table.metrics tbody tr.highlighted, table.metrics tbody tr.selected {
+table.pairs tbody tr td:first-child { border-left: 1px solid transparent; }
+table.metrics tbody tr td:last-child, table.pairs tbody tr td:last-child {
+  border-right: 1px solid transparent; }
+table.metrics tbody tr.highlighted td, table.metrics tbody tr.selected td {
   background: color-mix(in srgb, var(--mon-c, var(--link)) 11%, transparent); }
 table.metrics tbody tr.highlighted td:first-child,
 table.metrics tbody tr.selected td:first-child {
   border-left-color: var(--mon-c, var(--link)); }
+table.metrics tbody tr:target td, table.pairs tbody tr:target td {
+  background: color-mix(in srgb, var(--link) 12%, transparent);
+  border-top-color: var(--link); border-bottom-color: var(--link); }
+table.metrics tbody tr:target td:first-child {
+  border-left: 1px solid var(--link); padding-left: 10px; }
+table.pairs tbody tr:target td:first-child {
+  border-left-color: var(--link); }
+table.metrics tbody tr:target td:last-child,
+table.pairs tbody tr:target td:last-child {
+  border-right-color: var(--link); }
+.field-link { color: var(--text-dim); text-decoration: none;
+  margin-left: 6px; opacity: 0; }
+table.metrics tbody tr:hover .field-link,
+table.pairs tbody tr:hover .field-link,
+.field-link:focus { opacity: 1; color: var(--link); }
+.field-link::after { content: "#"; }
 details.histograms details[data-monitor] { border-left: 3px solid transparent; }
 details.histograms details[data-monitor].highlighted {
   border-left-color: var(--mon-c, var(--link)); }
 details.histograms details[data-monitor].highlighted > summary {
   background: color-mix(in srgb, var(--mon-c, var(--link)) 11%, transparent); }
+details details:target,
+details.histograms details[data-monitor]:target,
+details.histograms details[data-monitor].highlighted:target {
+  border: 1px solid var(--link); box-shadow: none; }
 .note { padding: 4px 8px; overflow-wrap: anywhere; }
 .step { padding: 6px 8px; background: var(--code-bg);
   border-top: 1px solid var(--border-light);
@@ -575,8 +605,19 @@ document.addEventListener("click", (event) => {
   if (pick) {
     const box = pick.closest("[data-monitors]");
     if (!box) return;
-    const on = pick.classList.toggle("active");
+    const mon = pick.dataset.pick;
+    const esc = CSS.escape(mon);
+    const wasOn =
+      pick.classList.contains("active") || pick.classList.contains("row-active");
+    const on = !wasOn;
+    pick.classList.toggle("active", on);
+    pick.classList.remove("row-active");
     pick.setAttribute("aria-pressed", String(on));
+    if (!on) {
+      for (const sel of box.querySelectorAll(`tr[data-monitor="${esc}"].selected`)) {
+        sel.classList.remove("selected");
+      }
+    }
     const chosen = new Set(
       [...box.querySelectorAll("button.mon-pick.active")].map((b) => b.dataset.pick),
     );
@@ -584,7 +625,7 @@ document.addEventListener("click", (event) => {
     for (const item of box.querySelectorAll("[data-monitor]")) {
       const hit = chosen.has(item.dataset.monitor);
       item.classList.toggle("highlighted", hit);
-      if (hit && on && item.dataset.monitor === pick.dataset.pick && !first) {
+      if (hit && on && item.dataset.monitor === mon && !first) {
         first = item;
       }
     }
@@ -602,10 +643,47 @@ document.addEventListener("click", (event) => {
       if (btn) {
         const any = !!box.querySelector(`tr[data-monitor="${esc}"].selected`);
         btn.classList.toggle("row-active", any);
+        btn.setAttribute(
+          "aria-pressed",
+          String(btn.classList.contains("active") || any),
+        );
       }
     }
   }
 });
+const openTarget = () => {
+  if (!location.hash) return;
+  let id;
+  try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+  const el = id && document.getElementById(id);
+  if (!el) return;
+  let target = el;
+  let opened = false;
+  if (el.tagName === "DETAILS") {
+    el.open = true;
+    opened = true;
+  } else if (el.tagName === "SPAN" && el.nextElementSibling?.tagName === "DETAILS") {
+    el.nextElementSibling.open = true;
+    target = el.nextElementSibling;
+    opened = true;
+  }
+  for (let p = target.parentElement; p; p = p.parentElement) {
+    if (p.tagName === "DETAILS") {
+      p.open = true;
+      opened = true;
+    }
+  }
+  if (opened || target.tagName === "TR") {
+    const block = target.tagName === "TR" ? "center" : "start";
+    requestAnimationFrame(() => target.scrollIntoView({ block }));
+  }
+};
+window.addEventListener("hashchange", openTarget);
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", openTarget);
+} else {
+  openTarget();
+}
 """
 
 # Every root page's script: it shows the settings, wherever settings_html put
@@ -1006,6 +1084,14 @@ class Histogram:
 
 
 @dataclass(frozen=True, slots=True)
+class ResourceMeta:
+    """The systemd unit and process names observed in a cgroup."""
+
+    unit: str | None = None
+    processes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Invocation:
     """Who ran an entry's command, where, when, for how long and on what."""
 
@@ -1021,6 +1107,8 @@ class Invocation:
     # and what the server it ran against took.
     resources: tuple[Figure, ...] = ()
     server: tuple[Figure, ...] = ()
+    resources_meta: ResourceMeta = ResourceMeta()
+    server_meta: ResourceMeta = ResourceMeta()
     metrics: tuple[Metric, ...] = ()
     histograms: tuple[Histogram, ...] = ()
     # The kinds of warning its kernel log held, or None where none was read.
@@ -1078,6 +1166,8 @@ class Record:
     run: str = ""
     resources: tuple[Figure, ...] = ()
     server: tuple[Figure, ...] = ()
+    resources_meta: ResourceMeta = ResourceMeta()
+    server_meta: ResourceMeta = ResourceMeta()
     # The file or object its subject names, for a check of one, the test,
     # and the range of commits a check of the series read.
     file: str | None = None
@@ -1452,12 +1542,34 @@ def parse_figure(field: str, group: str, name: str, value: object) -> Figure:
     return Figure(label, word, measure, value)
 
 
-def parse_resources(invocation: Mapping[str, object], field: str) -> tuple[Figure, ...]:
+RESOURCE_META = frozenset({"unit", "processes"})
+
+
+def parse_resource_meta(fields: Mapping[str, object], field: str) -> ResourceMeta:
+    """Optional unit and process list on a resources or server object."""
+    unit = optional(fields, "unit", str, "a string")
+    if unit is not None and not unit:
+        raise RecordError(f"{field}: unit is empty")
+    processes: tuple[str, ...] = ()
+    if "processes" in fields:
+        raw = items(fields, "processes", empty=False)
+        names: list[str] = []
+        for one in raw:
+            if not isinstance(one, str) or not one:
+                raise RecordError(f"{field}: a process is not a non-empty string")
+            names.append(one)
+        processes = tuple(names)
+    return ResourceMeta(unit, processes)
+
+
+def parse_resources(
+    invocation: Mapping[str, object], field: str
+) -> tuple[tuple[Figure, ...], ResourceMeta]:
     """What field holds of an invocation, resources or server, in the schema's order."""
     if field not in invocation:
-        return ()
+        return (), ResourceMeta()
     fields = json_object(invocation[field], f"{field} is not a JSON object")
-    if unknown := sorted(fields.keys() - RESOURCES.keys()):
+    if unknown := sorted(fields.keys() - (RESOURCES.keys() | RESOURCE_META)):
         raise RecordError(f"{field} has no {unknown[0]}")
     found: list[Figure] = []
     for group, (_, members) in RESOURCES.items():
@@ -1471,7 +1583,7 @@ def parse_resources(invocation: Mapping[str, object], field: str) -> tuple[Figur
             for name in members
             if name in given
         ]
-    return tuple(found)
+    return tuple(found), parse_resource_meta(fields, field)
 
 
 # What every bucket of a histogram has.
@@ -1614,6 +1726,8 @@ def parse_invocation(data: object) -> Invocation:
     fields = json_object(data, "an invocation is not a JSON object")
     producer = json_object(member(fields, "producer"), "producer is not a JSON object")
     machine = json_object(member(fields, "machine"), "machine is not a JSON object")
+    resources, resources_meta = parse_resources(fields, "resources")
+    server, server_meta = parse_resources(fields, "server")
     return Invocation(
         producer=Producer(
             name=want(producer, "name", str, "a string"),
@@ -1641,8 +1755,10 @@ def parse_invocation(data: object) -> Invocation:
             swap=optional(machine, "swap", int, "an integer"),
             mm=parse_mm(machine),
         ),
-        resources=parse_resources(fields, "resources"),
-        server=parse_resources(fields, "server"),
+        resources=resources,
+        server=server,
+        resources_meta=resources_meta,
+        server_meta=server_meta,
         metrics=(
             tuple(map(parse_metric, items(fields, "metrics")))
             if "metrics" in fields
@@ -1778,6 +1894,8 @@ def parse_entry(data: object, subject: Subject | None = None) -> Record:
         run=last.run,
         resources=last.resources,
         server=last.server,
+        resources_meta=last.resources_meta,
+        server_meta=last.server_meta,
         file=subject.file if subject else None,
         test=subject.test if subject else None,
         range=subject.range if subject else None,
@@ -5448,11 +5566,13 @@ def unapplied_page(item: Unapplied, marks: Marks, site: Site) -> str:
     record = item.record
     if isinstance(record, Record) and record.producer is not None:
         items.append(("Producer", producer_html(record.producer)))
+    anchor = anchors([item.key])[item.key]
     if isinstance(record, Record):
         whole = url("", *output_file(item.key))
         shown = command_html(record) + tools_html(record)
-        shown += invocation_html(record) + resources_html(record, None)
-        shown += resources_html(record, None, "server")
+        shown += invocation_html(record, anchor=anchor)
+        shown += resources_html(record, None, anchor=anchor)
+        shown += resources_html(record, None, "server", anchor=anchor)
         shown += output_html(record, whole)
     else:
         shown = f'<p class="note">{mono(f"{record.path}: {record.reason}")}</p>'
@@ -5460,7 +5580,6 @@ def unapplied_page(item: Unapplied, marks: Marks, site: Site) -> str:
     said = f"{tool} could not apply the series, so nothing of it was built or checked."
     if item.fetched:
         said = "The series was fetched and is not applied yet."
-    anchor = anchors([item.key])[item.key]
     body = f"""
 {back_link(root, site.page("index.html"))}
 <section><h1>{escape(unapplied_title(item))}</h1>
@@ -6115,7 +6234,20 @@ def machine_rows(host: Host) -> list[tuple[str, str]]:
     return rows
 
 
-def invocation_html(record: Record, job: str = "") -> str:
+def _section_anchor(anchor: str, section: str, label: str) -> tuple[str, str]:
+    """Return (id_attr, permalink_html) for a subsection, or ('', '')."""
+    if not anchor:
+        return "", ""
+    href = escape(f"{anchor}-{section}")
+    esc_label = escape(label)
+    link = (
+        f'<a class="entry-link" href="#{href}"'
+        f' title="Link to {esc_label}" aria-label="Link to {esc_label}"></a>'
+    )
+    return f' id="{href}"', link
+
+
+def invocation_html(record: Record, job: str = "", *, anchor: str = "") -> str:
     """A record's latest run: its name, lab, start, time, machine and command line.
 
     The time is that run's own, and the line says of how many runs it is
@@ -6148,35 +6280,63 @@ def invocation_html(record: Record, job: str = "") -> str:
         shown += f"The machine console shows {mono(record.crash)}, "
         shown += "and the output is the console log.</p>"
     if record.host and record.host.cmdline:
-        shown += '<details class="sub"><summary class="text-muted-sm">'
-        shown += "Kernel command line</summary>"
+        id_attr, link = _section_anchor(anchor, "cmdline", "Kernel command line")
+        shown += f'<details class="sub"{id_attr}><summary class="text-muted-sm">'
+        shown += f"Kernel command line{link}</summary>"
         shown += (
             f'<p class="code-line mono">{escape(record.host.cmdline)}</p></details>'
         )
     if record.host and record.host.mm:
-        shown += '<details class="sub"><summary class="text-muted-sm">'
-        shown += "Memory settings</summary>"
-        shown += pairs_table(("Setting", "Value"), record.host.mm)
+        id_attr, link = _section_anchor(anchor, "mm", "Memory settings")
+        shown += f'<details class="sub"{id_attr}><summary class="text-muted-sm">'
+        shown += f"Memory settings{link}</summary>"
+        shown += pairs_table(
+            ("Setting", "Value"), record.host.mm, anchor=anchor, section="mm"
+        )
         shown += "</details>"
     return shown
 
 
 def pairs_table(
-    head: Sequence[str], rows: Iterable[Sequence[object]], unlike: Collection[str] = ()
+    head: Sequence[str],
+    rows: Iterable[Sequence[object]],
+    unlike: Collection[str] = (),
+    *,
+    anchor: str = "",
+    section: str = "",
 ) -> str:
     """A table of names and their values, a row whose name is in unlike marked."""
-    body = "".join(
-        f"<tr{' class="unlike"' if name in unlike else ''}><td>{mono(str(name))}</td>"
-        + "".join(
+    used: set[str] = set()
+    body_rows: list[str] = []
+    for name, *values in rows:
+        name_text = str(name)
+        cls = ' class="unlike"' if name in unlike else ""
+        row_id = ""
+        link = ""
+        if (
+            anchor
+            and section
+            and (fid := _unique_anchor(anchor, section, name_text, used))
+        ):
+            href = escape(fid)
+            esc_name = escape(name_text)
+            row_id = f' id="{href}"'
+            link = (
+                f'<a class="field-link" href="#{href}"'
+                f' title="Link to {esc_name}" aria-label="Link to {esc_name}"></a>'
+            )
+        cells = "".join(
             f"<td>{muted('none') if value is None else mono(str(value))}</td>"
             for value in values
         )
-        + "</tr>"
-        for name, *values in rows
-    )
+        body_rows.append(
+            f"<tr{row_id}{cls}><td>{mono(name_text)}{link}</td>{cells}</tr>"
+        )
+    cls_attr = ' class="pairs"' if anchor and section else ""
     return (
-        f'<div class="scroll"><table><thead><tr>{stats_cells("th", head, len(head))}'
-        f"</tr></thead><tbody>{body}</tbody></table></div>"
+        f'<div class="scroll"><table{cls_attr}><thead><tr>'
+        f'{stats_cells("th", head, len(head))}'
+        f"</tr></thead><tbody>{''.join(body_rows)}</tbody></table></div>"
     )
 
 
@@ -6209,10 +6369,52 @@ def figure_spread(
 
 # What opens each table of resources_html(), by the invocation's field.
 TITLES = {"resources": "Resource usage", "server": "Server's resource usage"}
+CLIENT_TITLE = "Client's resource usage"
+RESOURCE_NOTES = {
+    "client": "Cgroup accounting for the benchmark command.",
+    "server": (
+        "Server cgroup accounting (host RAM only; GPU VRAM is in server_gpu_memory)."
+    ),
+}
+
+
+def _resource_notes(
+    record: Record,
+    field: str,
+    meta: ResourceMeta,
+    *,
+    has_server: bool,
+    anchor: str,
+) -> list[str]:
+    """Scope, GPU link and process notes for a resources_html() block."""
+    notes: list[str] = []
+    if field == "server":
+        has_gpu = any(
+            m.name == "server_gpu_memory" for m in samples(record, record.host)
+        )
+        gpu_ref = (
+            f'<a href="#{escape(field_anchor(anchor, "m", "server_gpu_memory"))}">'
+            "<code>server_gpu_memory</code></a>"
+            if anchor and has_gpu
+            else "server_gpu_memory"
+        )
+        notes.append(
+            f"Server cgroup accounting (host RAM only; GPU VRAM is in {gpu_ref})."
+        )
+    elif has_server:
+        notes.append(RESOURCE_NOTES["client"])
+    if meta.processes:
+        procs = ", ".join(escape(name) for name in meta.processes)
+        notes.append(f"Processes: {procs}.")
+    return notes
 
 
 def resources_html(
-    record: Record, comparison: Comparison | None, field: str = "resources"
+    record: Record,
+    comparison: Comparison | None,
+    field: str = "resources",
+    *,
+    anchor: str = "",
 ) -> str:
     """What a record's run took, closed: the figures of FIRST, then a table of all.
 
@@ -6224,6 +6426,12 @@ def resources_html(
     """
     if not (ours := figures_of(taken(record, record.host, field))):
         return ""
+    has_server = field == "server" or bool(
+        figures_of(taken(record, record.host, "server"))
+    )
+    meta: ResourceMeta = getattr(record, f"{field}_meta")
+    title = CLIENT_TITLE if field == "resources" and has_server else TITLES[field]
+    heading = f"{title} ({escape(meta.unit)})" if meta.unit else title
     base = getattr(comparison, field) if comparison else ()
     theirs = figures_of(base)
     several = record.repeated or len(base) > 1
@@ -6246,11 +6454,16 @@ def resources_html(
         for label in FIGURES
         if label in ours or label in theirs
     ]
-    note = f'<p class="note text-muted-sm">{" and ".join(sides)}: {SPREAD}.</p>'
+    notes = _resource_notes(record, field, meta, has_server=has_server, anchor=anchor)
+    if several:
+        notes.append(f'{" and ".join(sides)}: {SPREAD}.')
+    note = f'<p class="note text-muted-sm">{" ".join(notes)}</p>' if notes else ""
+    id_attr, link = _section_anchor(anchor, field, title)
     return (
-        f'<details class="resources"><summary class="text-muted-sm">{TITLES[field]}:'
-        f" {said}</summary>{pairs_table(['Resource', *sides], rows)}"
-        f"{note if several else ''}</details>"
+        f'<details class="resources"{id_attr}><summary class="text-muted-sm">{heading}:'
+        f" {said}{link}</summary>"
+        f"{pairs_table(['Resource', *sides], rows, anchor=anchor, section=field)}"
+        f"{note}</details>"
     )
 
 
@@ -6332,7 +6545,9 @@ def smart_summary(smart: Sequence[tuple[str, int]], during: Mapping[str, str]) -
     return f": {said}" if said else ""
 
 
-def device_html(record: Record, comparison: Comparison | None) -> str:
+def device_html(
+    record: Record, comparison: Comparison | None, *, anchor: str = ""
+) -> str:
     """The collapsible tables of a device: queue, NVMe Identify and SMART log.
 
     The device's hardware and file system sit in invocation_html()'s metadata
@@ -6356,16 +6571,22 @@ def device_html(record: Record, comparison: Comparison | None) -> str:
             against = ", base and series"
         unlike = {name for name, *_ in comparison.queue} if comparison else ()
         opened = " open" if unlike else ""
+        id_attr, link = _section_anchor(anchor, "queue", "Queue attributes in sysfs")
         tables += (
-            f'<details{opened}><summary class="text-muted-sm">'
-            f"Queue attributes in sysfs{against} ({len(rows)})</summary>"
-            f"{pairs_table(head, rows, unlike)}</details>"
+            f'<details{id_attr}{opened}><summary class="text-muted-sm">'
+            f"Queue attributes in sysfs{against} ({len(rows)}){link}</summary>"
+            f"{pairs_table(head, rows, unlike, anchor=anchor, section='queue')}"
+            "</details>"
         )
     if device.nvme:
+        id_attr, link = _section_anchor(anchor, "nvme", "NVMe Identify fields")
+        nvme_table = pairs_table(
+            ["Field", "Value"], device.nvme, anchor=anchor, section="nvme"
+        )
         tables += (
-            '<details><summary class="text-muted-sm">'
-            f"NVMe Identify fields ({len(device.nvme)})</summary>"
-            f"{pairs_table(['Field', 'Value'], device.nvme)}</details>"
+            f'<details{id_attr}><summary class="text-muted-sm">'
+            f"NVMe Identify fields ({len(device.nvme)}){link}</summary>"
+            f"{nvme_table}</details>"
         )
     if device.smart:
         during = smart_during(record)
@@ -6387,10 +6608,14 @@ def device_html(record: Record, comparison: Comparison | None) -> str:
             for name, value in device.smart
             if name in ("critical_warning", "media_errors") and value
         }
+        id_attr, link = _section_anchor(anchor, "smart", label)
+        smart_table = pairs_table(
+            smart_head, smart_rows, warn, anchor=anchor, section="smart"
+        )
         tables += (
-            '<details><summary class="text-muted-sm">'
-            f"{label}{smart_summary(device.smart, during)}</summary>"
-            f"{pairs_table(smart_head, smart_rows, warn)}</details>"
+            f'<details{id_attr}><summary class="text-muted-sm">'
+            f"{label}{smart_summary(device.smart, during)}{link}</summary>"
+            f"{smart_table}</details>"
         )
     return tables
 
@@ -6447,6 +6672,39 @@ def metric_text(value: float, unit: str) -> str:
         )
         return f"{figure(value)} K ({figure(celsius)} \N{DEGREE SIGN}C)"
     return figure(value)
+
+
+def _signed_metric_text(delta: float, unit: str) -> str:
+    """A signed metric delta formatted for its unit, with '+' for positive."""
+    delta += 0.0
+    if unit == "K":
+        sign = "+" if delta > 0 else ""
+        return f"{sign}{figure(delta)} K"
+    text = metric_text(delta, unit)
+    return f"+{text}" if delta > 0 else text
+
+
+def paired_spread(
+    before: Sequence[float], after: Sequence[float], unit: str = ""
+) -> str:
+    """Before and after medians with their signed delta and sample count."""
+    before_mid, after_mid = median(before), median(after)
+    delta = after_mid - before_mid
+    count = min(len(before), len(after))
+    shown = (
+        f"{metric_text(before_mid, unit)} \N{RIGHTWARDS ARROW}"
+        f" {metric_text(after_mid, unit)}"
+        f" ({_signed_metric_text(delta, unit)}) ({count})"
+    )
+    if unit in SCALED_METRICS:
+        delta_val = delta + 0.0
+        sign = "+" if delta_val > 0 else ""
+        exact = (
+            f"{figure(before_mid)} \N{RIGHTWARDS ARROW} {figure(after_mid)}"
+            f" ({sign}{figure(delta_val)})"
+        )
+        return f'<span title="{escape(exact)} {escape(unit)}">{escape(shown)}</span>'
+    return escape(shown)
 
 
 def spread(values: Sequence[float], unit: str = "") -> str:
@@ -6631,6 +6889,7 @@ MONITOR_PREFIXES: tuple[tuple[str, str], ...] = (
     ("mthp_", "mthp_stats"),
     ("buddyinfo_", "buddyinfo"),
     ("pagetype_", "pagetypeinfo"),
+    ("procstat_", "procstat"),
     ("syscall_", "syscall_monitor"),
     ("io_uring_", "iouring_monitor"),
     ("nvme_", "nvme_tp_monitor"),
@@ -6638,10 +6897,132 @@ MONITOR_PREFIXES: tuple[tuple[str, str], ...] = (
     ("blk_", "blktrace"),
     ("smart_", "nvme_smart_log"),
     ("gpu_", "nvidia-smi"),
+    ("blockstat_", "blockstat"),
     ("device_", "block_stat"),
 )
 MONITOR_EXACT = {"server_gpu_memory": "nvidia-smi"}
 MONITOR_COLORS = 8
+MONITOR_SCOPES: dict[str, tuple[str, str]] = {
+    "syscall_monitor": ("cgroup", "Syscalls of the {cgroup}."),
+    "mmap_readamp": ("cgroup", "Page faults and page-cache fills of the {cgroup}."),
+    "iouring_monitor": ("cgroup", "io_uring operations of the {cgroup}."),
+    "nvme_tp_monitor": ("device", "NVMe commands on the target block device."),
+    "nvme_smart_log": (
+        "device",
+        "NVMe SMART counter delta on the target block device.",
+    ),
+    "blockstat": (
+        "device",
+        "Block layer /sys/block/<dev>/stat delta on the target device.",
+    ),
+    "block_stat": ("device", "Block layer I/O stats delta on the target device."),
+    "blktrace": ("device", "Block layer trace on the target device."),
+    "nvidia-smi": ("gpu", "GPU device and server VRAM metrics via nvidia-smi."),
+    "vmstat": ("system", "Host-wide /proc/vmstat delta during the run."),
+    "mthp_stats": ("system", "Host-wide per-size mTHP sysfs counter delta."),
+    "buddyinfo": ("system", "Host-wide /proc/buddyinfo free-block snapshot."),
+    "pagetypeinfo": ("system", "Host-wide /proc/pagetypeinfo pageblock snapshot."),
+    "procstat": ("system", "Host-wide /proc/stat CPU time delta during the run."),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ScopeContext:
+    """Concrete cgroup, device and GPU context for monitor scope labels."""
+
+    has_server: bool = False
+    cgroup: ResourceMeta = ResourceMeta()
+    device: str | None = None
+    gpu: str | None = None
+
+
+def scope_context(entry: Record) -> ScopeContext:
+    """Concrete monitor scope context from an entry's server, resources and host."""
+    has_server = bool(figures_of(taken(entry, entry.host, "server")))
+    cgroup = entry.server_meta if has_server else entry.resources_meta
+    device = entry.host.device.model if entry.host and entry.host.device else None
+    gpu = entry.host.gpu[0] if entry.host and entry.host.gpu else None
+    return ScopeContext(has_server, cgroup, device, gpu)
+
+
+def _cgroup_text(meta: ResourceMeta) -> str:
+    """Unit name and observed processes, or '' when neither is recorded."""
+    procs = ", ".join(meta.processes)
+    if meta.unit and procs:
+        return f"{meta.unit} ({procs})"
+    return meta.unit or procs
+
+
+def _scope_detail(scope: str, context: ScopeContext) -> str:
+    """Concrete detail for a monitor scope ('cgroup', 'device', 'gpu'), or ''."""
+    if scope == "cgroup":
+        return _cgroup_text(context.cgroup)
+    if scope == "device":
+        return context.device or ""
+    if scope == "gpu":
+        return context.gpu or ""
+    return ""
+
+
+def _scope_context_html(monitors: Iterable[str], context: ScopeContext | None) -> str:
+    """Compact muted line of concrete cgroup, device and GPU details, or ''."""
+    if context is None:
+        return ""
+    scopes = {
+        scope
+        for mon in monitors
+        if (found := MONITOR_SCOPES.get(mon)) and (scope := found[0])
+    }
+    items_html = [
+        f"{scope}: {escape(detail)}"
+        for scope in ("cgroup", "device", "gpu")
+        if scope in scopes and (detail := _scope_detail(scope, context))
+    ]
+    if not items_html:
+        return ""
+    return f'<p class="note text-muted-sm">{joined_parts(items_html)}</p>'
+
+
+def monitor_scope(
+    monitor: str,
+    *,
+    has_server: bool = False,
+    context: ScopeContext | None = None,
+) -> tuple[str, str]:
+    """Short scope badge and tooltip text for a monitor, or ('', '')."""
+    found = MONITOR_SCOPES.get(monitor)
+    if not found:
+        return "", ""
+    scope, desc = found
+    server = context.has_server if context is not None else has_server
+    cgroup = "server cgroup" if server else "benchmark cgroup"
+    text = desc.format(cgroup=cgroup)
+    if context is not None and (detail := _scope_detail(scope, context)):
+        text = f"{text} ({detail})"
+    return scope, text
+
+
+def _monitor_bar_html(
+    counts: Mapping[str, int],
+    palette: Mapping[str, int],
+    *,
+    has_server: bool = False,
+    context: ScopeContext | None = None,
+) -> str:
+    """Selectable monitor filter chips with scope badges and hover descriptions."""
+    chips: list[str] = []
+    for mon, count in counts.items():
+        scope, desc = monitor_scope(mon, has_server=has_server, context=context)
+        title = f' title="{escape(desc)}"' if desc else ""
+        badge = f' <span class="mon-scope">{escape(scope)}</span>' if scope else ""
+        chips.append(
+            f'<button type="button" class="chip mon-pick"'
+            f' data-pick="{escape(mon)}" data-mon-i="{palette[mon]}"'
+            f' aria-pressed="false"{title}>'
+            f'{escape(mon)}{badge} <span class="muted">{count}</span></button>'
+        )
+    ctx_line = _scope_context_html(counts, context)
+    return f'<div class="mon-bar">{"".join(chips)}</div>{ctx_line}'
 
 
 def metric_monitor(name: str) -> str | None:
@@ -6654,9 +7035,59 @@ def metric_monitor(name: str) -> str | None:
     return None
 
 
+def field_anchor(entry_anchor: str, kind: str, name: str) -> str:
+    """Stable anchor id for a metric ('m') or histogram ('h') inside an entry."""
+    return f"{entry_anchor}-{kind}-{ANCHOR.sub('-', name)}"
+
+
+def _unique_anchor(anchor: str, kind: str, name: str, taken: set[str]) -> str:
+    """Unique field anchor within taken, or '' when anchor is empty."""
+    if not anchor:
+        return ""
+    stem = fid = field_anchor(anchor, kind, name)
+    num_i = 1
+    while fid in taken:
+        num_i += 1
+        fid = f"{stem}-{num_i}"
+    taken.add(fid)
+    return fid
+
+
+def _paired_monitor_stems(
+    found: Mapping[str, Sequence[Metric]],
+) -> dict[str, tuple[str, str]]:
+    """Monitor metric stems that have both _before and _after with the same unit."""
+    paired: dict[str, tuple[str, str]] = {}
+    for name, held in found.items():
+        if not name.endswith("_before"):
+            continue
+        stem = name.removesuffix("_before")
+        after_held = found.get(f"{stem}_after")
+        if (
+            stem
+            and after_held
+            and (mon := metric_monitor(stem))
+            and held[-1].unit == after_held[-1].unit
+        ):
+            paired[stem] = (mon, held[-1].unit)
+    return paired
+
+
+def _paired_stem_of(
+    name: str, unit: str, paired: Mapping[str, tuple[str, str]]
+) -> str | None:
+    """The paired stem a _before, _after or _delta metric belongs to, or None."""
+    for suffix in ("_before", "_after", "_delta"):
+        if name.endswith(suffix):
+            stem = name.removesuffix(suffix)
+            if (info := paired.get(stem)) and info[1] == unit:
+                return stem
+    return None
+
+
 def metric_rows(
     entry: Record, against: Sequence[Metric] | None
-) -> tuple[list[list[str]], list[tuple[str, list[str]]]]:
+) -> tuple[list[tuple[str, list[str]]], list[tuple[str, str, list[str]]]]:
     """Suite rows and tagged monitor rows for an entry's samples.
 
     Judged as moved() says. With None they are set against nothing, and a
@@ -6665,10 +7096,24 @@ def metric_rows(
     found: dict[str, list[Metric]] = {}
     for metric in samples(entry, entry.host):
         found.setdefault(metric.name, []).append(metric)
-    suite_rows: list[list[str]] = []
-    monitor_rows: list[tuple[str, list[str]]] = []
+    paired = _paired_monitor_stems(found) if against is None else {}
+    emitted: set[str] = set()
+    suite_rows: list[tuple[str, list[str]]] = []
+    monitor_rows: list[tuple[str, str, list[str]]] = []
     for name, held in found.items():
-        last, own = held[-1], [metric.value for metric in held]
+        last = held[-1]
+        if paired and (stem := _paired_stem_of(name, last.unit, paired)):
+            if stem in emitted:
+                continue
+            emitted.add(stem)
+            mon, unit = paired[stem]
+            label = f"{stem} ({unit})" if unit else stem
+            before_vals = [m.value for m in found[f"{stem}_before"]]
+            after_vals = [m.value for m in found[f"{stem}_after"]]
+            row = [escape(label), paired_spread(before_vals, after_vals, unit)]
+            monitor_rows.append((mon, stem, row))
+            continue
+        own = [metric.value for metric in held]
         label = f"{name} ({last.unit})" if last.unit else name
         if against is None:
             row = [escape(label), spread(own, last.unit)]
@@ -6683,21 +7128,50 @@ def metric_rows(
                 unit=last.unit,
             )
         if monitor := metric_monitor(name):
-            monitor_rows.append((monitor, row))
+            monitor_rows.append((monitor, name, row))
         else:
-            suite_rows.append(row)
+            suite_rows.append((name, row))
     return suite_rows, monitor_rows
+
+
+def _metric_row_html(
+    name: str,
+    row: Sequence[str],
+    *,
+    anchor: str,
+    taken: set[str],
+    attrs: str = "",
+) -> str:
+    """One metric <tr>, with an anchor id and permalink when anchor is given."""
+    cells = list(row)
+    row_id = ""
+    if fid := _unique_anchor(anchor, "m", name, taken):
+        href = escape(fid)
+        label = escape(name)
+        row_id = f' id="{href}"'
+        cells[0] = (
+            f'{cells[0]}<a class="field-link" href="#{href}"'
+            f' title="Link to {label}" aria-label="Link to {label}"></a>'
+        )
+    return f"<tr{row_id}{attrs}>{stats_cells('td', cells, 1)}</tr>"
 
 
 def metric_tables_html(
     head: Sequence[str],
-    suite_rows: Sequence[Sequence[str]],
-    monitor_rows: Sequence[tuple[str, Sequence[str]]],
+    suite_rows: Sequence[tuple[str, Sequence[str]]],
+    monitor_rows: Sequence[tuple[str, str, Sequence[str]]],
+    *,
+    anchor: str = "",
+    scope: ScopeContext | None = None,
 ) -> str:
     """Suite metrics in the main table and monitor metrics in a selectable block."""
     parts: list[str] = []
+    taken: set[str] = set()
     if suite_rows:
-        body = "".join(f"<tr>{stats_cells('td', row, 1)}</tr>" for row in suite_rows)
+        body = "".join(
+            _metric_row_html(name, row, anchor=anchor, taken=taken)
+            for name, row in suite_rows
+        )
         parts.append(
             f'<div class="scroll"><table class="metrics"><thead><tr>'
             f'{stats_cells("th", head, 1)}</tr></thead><tbody>{body}</tbody>'
@@ -6705,25 +7179,25 @@ def metric_tables_html(
         )
     if monitor_rows:
         counts: dict[str, int] = {}
-        for monitor, _ in monitor_rows:
+        for monitor, _, _ in monitor_rows:
             counts[monitor] = counts.get(monitor, 0) + 1
         palette = {mon: idx % MONITOR_COLORS for idx, mon in enumerate(counts)}
-        picks = "".join(
-            f'<button type="button" class="chip mon-pick"'
-            f' data-pick="{escape(mon)}" data-mon-i="{palette[mon]}"'
-            f' aria-pressed="false">'
-            f'{escape(mon)} <span class="muted">{count}</span></button>'
-            for mon, count in counts.items()
-        )
+        bar = _monitor_bar_html(counts, palette, context=scope)
         body = "".join(
-            f'<tr data-monitor="{escape(mon)}" data-mon-i="{palette[mon]}">'
-            f"{stats_cells('td', row, 1)}</tr>"
-            for mon, row in monitor_rows
+            _metric_row_html(
+                name,
+                row,
+                anchor=anchor,
+                taken=taken,
+                attrs=f' data-monitor="{escape(mon)}" data-mon-i="{palette[mon]}"',
+            )
+            for mon, name, row in monitor_rows
         )
+        id_attr, link = _section_anchor(anchor, "monitors", "Monitor metrics")
         parts.append(
-            '<details class="sub" data-monitors>'
+            f'<details class="sub"{id_attr} data-monitors>'
             f'<summary class="text-muted-sm">Monitor metrics ({len(monitor_rows)})'
-            f'</summary><div class="mon-bar">{picks}</div>'
+            f"{link}</summary>{bar}"
             f'<div class="scroll"><table class="metrics"><thead><tr>'
             f'{stats_cells("th", head, 1)}</tr></thead><tbody>{body}</tbody>'
             "</table></div></details>"
@@ -6746,7 +7220,13 @@ def left_out(entry: Record, theirs: int, where: str) -> str:
     return f" Runs on another machine type than the latest run are left out: {counts}."
 
 
-def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) -> str:
+def metrics_html(
+    entry: Record,
+    comparison: Comparison | None,
+    *,
+    series: bool,
+    anchor: str = "",
+) -> str:
     """The numbers an entry's runs measured, a series' beside its base's.
 
     No verdict comes of them: a record's status says whether its benchmark
@@ -6760,7 +7240,7 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
         ours, theirs = comparison.took
         # The head's badge, not a benchmark's better or worse (designs/site.md).
         suite_rows.append(
-            compared_row("run time (s)", (theirs, ours), pace(comparison))
+            ("run_time", compared_row("run time (s)", (theirs, ours), pace(comparison)))
         )
     if not suite_rows and not monitor_rows:
         return ""
@@ -6773,7 +7253,9 @@ def metrics_html(entry: Record, comparison: Comparison | None, *, series: bool) 
         entry, comparison.unlike if series and comparison else 0, "on the base"
     )
     return (
-        metric_tables_html(head, suite_rows, monitor_rows)
+        metric_tables_html(
+            head, suite_rows, monitor_rows, anchor=anchor, scope=scope_context(entry)
+        )
         + f'<p class="note text-muted-sm">{note}</p>'
     )
 
@@ -6851,10 +7333,11 @@ def reference_html(entry: Record, reference: Record | None, anchor: str) -> str:
         "",
     ]
     note = f"{escape(theirs)} and {escape(ours)}: {SPREAD}. {REFERENCE}{dropped}"
+    ctx = scope_context(entry)
     return (
         f'<p class="note text-muted-sm">Set against the entry {link} on this'
         " page, the reference: it ran the same job with other tools.</p>"
-        f"{metric_tables_html(head, suite_rows, monitor_rows)}"
+        f"{metric_tables_html(head, suite_rows, monitor_rows, scope=ctx)}"
         f'<p class="note text-muted-sm">{note}</p>'
     )
 
@@ -6914,7 +7397,12 @@ def summed(runs: Iterable[Invocation]) -> dict[tuple[str, str], Counter[Bucket]]
 
 
 def histogram_html(
-    name: str, unit: str, counts: Mapping[Bucket, int], *, attrs: str = ""
+    name: str,
+    unit: str,
+    counts: Mapping[Bucket, int],
+    *,
+    attrs: str = "",
+    anchor: str = "",
 ) -> str:
     """One histogram, closed: a row for each bucket with its count, share and bar.
 
@@ -6940,70 +7428,293 @@ def histogram_html(
         )
     label = f"{name} ({unit})" if unit else name
     head = stats_cells("th", ["Bucket", "Count", "Share", ""], 1)
+    id_attr = f' id="{escape(anchor)}"' if anchor else ""
+    escaped_name = escape(name)
+    link = (
+        f'<a class="entry-link" href="#{escape(anchor)}"'
+        f' title="Link to {escaped_name}" aria-label="Link to {escaped_name}"></a>'
+        if anchor
+        else ""
+    )
     return (
-        f'<details{attrs}><summary class="text-muted-sm">{mono(label)}'
-        f" {total} in {plural(len(counts), 'bucket')}</summary>"
+        f'<details{id_attr}{attrs}><summary class="text-muted-sm">{mono(label)}'
+        f" {total} in {plural(len(counts), 'bucket')}{link}</summary>"
         f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
         f"<tbody>{rows}</tbody></table></div></details>"
     )
 
 
-def histograms_html(entry: Record) -> str:
+SYSCALL_CALL_MIN_LEN = len("syscall_") + len("_calls")
+
+
+def syscall_calls_counts(runs: Iterable[Invocation]) -> dict[str, int]:
+    """Positive syscall_<name>_calls metric counts summed across runs."""
+    totals: dict[str, int] = {}
+    for run in runs:
+        for metric in run.metrics:
+            if (
+                len(metric.name) > SYSCALL_CALL_MIN_LEN
+                and metric.name.startswith("syscall_")
+                and metric.name.endswith("_calls")
+            ):
+                count = round(metric.value)
+                if count > 0:
+                    sc = metric.name[8:-6]
+                    totals[sc] = totals.get(sc, 0) + count
+    return totals
+
+
+def _has_syscall_calls(run: Invocation) -> bool:
+    """True when run holds at least one positive syscall_<name>_calls metric."""
+    return any(
+        len(metric.name) > SYSCALL_CALL_MIN_LEN
+        and metric.name.startswith("syscall_")
+        and metric.name.endswith("_calls")
+        and round(metric.value) > 0
+        for metric in run.metrics
+    )
+
+
+def category_histogram_html(
+    label: str,
+    col_head: str,
+    counts: Mapping[str, int],
+    *,
+    attrs: str = "",
+    anchor: str = "",
+) -> str:
+    """One categorical count histogram sorted descending by count."""
+    total, most = sum(counts.values()), max(counts.values())
+    rows = ""
+    for name, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        share = f"{100 * count / total:.1f}%"
+        rows += (
+            f"<tr><td>{mono(name)}</td>"
+            f'<td class="num">{count}</td>'
+            f'<td class="num">{"&lt;0.1%" if share == "0.0%" else share}</td>'
+            f'<td class="bar"><svg class="bar s1" viewBox="0 0 {BAR} 1"'
+            ' preserveAspectRatio="none" aria-hidden="true">'
+            f'<rect width="{num(BAR * count / most)}" height="1"/></svg></td></tr>'
+        )
+    head = stats_cells("th", [col_head, "Count", "Share", ""], 1)
+    id_attr = f' id="{escape(anchor)}"' if anchor else ""
+    escaped_label = escape(label)
+    link = (
+        f'<a class="entry-link" href="#{escape(anchor)}"'
+        f' title="Link to {escaped_label}" aria-label="Link to {escaped_label}"></a>'
+        if anchor
+        else ""
+    )
+    noun = col_head.lower()
+    return (
+        f'<details{id_attr}{attrs}><summary class="text-muted-sm">{mono(label)}'
+        f" {total} in {plural(len(counts), noun)}{link}</summary>"
+        f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
+        f"<tbody>{rows}</tbody></table></div></details>"
+    )
+
+
+def _signed_int(delta: int) -> str:
+    """An integer delta with '+' for positive, '-' for negative, '0' for zero."""
+    return f"+{delta}" if delta > 0 else str(delta)
+
+
+def _signed_bytes(delta: int) -> str:
+    """A signed byte delta formatted with bytes_text, e.g. '+4.4 MiB', '0 B'."""
+    if delta > 0:
+        return f"+{bytes_text(delta)}"
+    if delta < 0:
+        return f"-{bytes_text(-delta)}"
+    return bytes_text(0)
+
+
+def histogram_diff_html(
+    name: str,
+    unit: str,
+    sides: tuple[Mapping[Bucket, int], Mapping[Bucket, int]],
+    *,
+    attrs: str = "",
+    anchor: str = "",
+) -> str:
+    """One paired before/after histogram diff, closed."""
+    before, after = sides
+    total_before, total_after = sum(before.values()), sum(after.values())
+    total_delta = _signed_int(total_after - total_before)
+    ordered = sorted(
+        set(before) | set(after),
+        key=lambda bucket: (bucket[0], bucket[1] or bucket[0]),
+    )
+    show_size = unit == "B" and bool(ordered) and all(end is None for _, end in ordered)
+    rows = ""
+    for start, end in ordered:
+        b_count = before.get((start, end), 0)
+        a_count = after.get((start, end), 0)
+        delta = a_count - b_count
+        exact = f"{bucket_text(start, end, '')} {unit}"
+        title = f' title="{exact}"' if unit in SCALED else ""
+        size_cell = (
+            f'<td class="num">{_signed_bytes(delta * start)}</td>' if show_size else ""
+        )
+        rows += (
+            f"<tr><td{title}>{bucket_text(start, end, unit)}</td>"
+            f'<td class="num">{b_count}</td>'
+            f'<td class="num">{a_count}</td>'
+            f'<td class="num">{_signed_int(delta)}</td>'
+            f"{size_cell}</tr>"
+        )
+    label = f"{name} ({unit})" if unit else name
+    cols = ["Bucket", "Before", "After", "Delta"]
+    if show_size:
+        cols.append("Size delta")
+    head = stats_cells("th", cols, 1)
+    id_attr = f' id="{escape(anchor)}"' if anchor else ""
+    escaped_name = escape(name)
+    link = (
+        f'<a class="entry-link" href="#{escape(anchor)}"'
+        f' title="Link to {escaped_name}" aria-label="Link to {escaped_name}"></a>'
+        if anchor
+        else ""
+    )
+    return (
+        f'<details{id_attr}{attrs}><summary class="text-muted-sm">{mono(label)}'
+        f" {total_before} \N{RIGHTWARDS ARROW} {total_after} ({total_delta})"
+        f" in {plural(len(ordered), 'bucket')}{link}</summary>"
+        f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
+        f"<tbody>{rows}</tbody></table></div></details>"
+    )
+
+
+def _group_histograms(
+    found: Mapping[tuple[str, str], Counter[Bucket]],
+) -> list[tuple[str, str, str, Mapping[Bucket, int], Mapping[Bucket, int] | None]]:
+    """Group summed histograms, pairing <stem>_before and <stem>_after by unit."""
+    paired: set[tuple[str, str]] = set()
+    items: list[
+        tuple[str, str, str, Mapping[Bucket, int], Mapping[Bucket, int] | None]
+    ] = []
+    for (name, unit), counts in found.items():
+        if (
+            name.endswith("_before")
+            and (stem := name.removesuffix("_before"))
+            and (after := found.get((f"{stem}_after", unit))) is not None
+        ):
+            if (stem, unit) in paired:
+                continue
+            paired.add((stem, unit))
+            items.append((metric_monitor(stem) or "other", stem, unit, counts, after))
+            continue
+        if (
+            name.endswith("_after")
+            and (stem := name.removesuffix("_after"))
+            and (before := found.get((f"{stem}_before", unit))) is not None
+        ):
+            if (stem, unit) in paired:
+                continue
+            paired.add((stem, unit))
+            items.append((metric_monitor(stem) or "other", stem, unit, before, counts))
+            continue
+        items.append((metric_monitor(name) or "other", name, unit, counts, None))
+    return items
+
+
+def histograms_html(entry: Record, *, anchor: str = "") -> str:
     """The histograms an entry's runs counted, closed, each one closed inside.
 
     The counts are added over the runs on machines like the latest run's,
     as a metric's samples are those runs'. Nothing is set against a base
     or a reference: a distribution has no better way (designs/site.md).
     """
-    counted = [run for run in entry.invocations if run.histograms]
+    counted = [
+        run for run in entry.invocations if run.histograms or _has_syscall_calls(run)
+    ]
     runs = [run for run in counted if entry.host and run.host.kind == entry.host.kind]
-    if not (found := summed(runs)):
+    found = summed(runs)
+    sc_calls = syscall_calls_counts(runs)
+    if not found and not sc_calls:
         return ""
     note = (
         "Counts are added over the runs. [a, b) counts a value from a up to b,"
         " and not b. A bar is as long as its count is to the largest of its"
         " histogram."
+        if found
+        else "Counts are added over the runs. A bar is as long as its count"
+        " is to the largest of its histogram."
     )
     if left := len(counted) - len(runs):
         note += (
             f" Runs on another machine type than the latest run are left out: {left}."
         )
-    counts_by_mon: dict[str, int] = {}
-    tagged: list[tuple[str, str, str, Mapping[Bucket, int]]] = []
-    for (name, unit), counts in found.items():
-        mon = metric_monitor(name) or "other"
+    used: set[str] = set()
+    grouped = _group_histograms(found)
+    counts_by_mon: dict[str, int] = {"syscall_monitor": 1} if sc_calls else {}
+    for mon, _, _, _, _ in grouped:
         counts_by_mon[mon] = counts_by_mon.get(mon, 0) + 1
-        tagged.append((mon, name, unit, counts))
-    if len(counts_by_mon) > 1:
-        palette = {mon: idx % MONITOR_COLORS for idx, mon in enumerate(counts_by_mon)}
-        picks = "".join(
-            f'<button type="button" class="chip mon-pick"'
-            f' data-pick="{escape(mon)}" data-mon-i="{palette[mon]}"'
-            f' aria-pressed="false">'
-            f'{escape(mon)} <span class="muted">{count}</span></button>'
-            for mon, count in counts_by_mon.items()
+    multi = len(counts_by_mon) > 1
+    palette = (
+        {mon: idx % MONITOR_COLORS for idx, mon in enumerate(counts_by_mon)}
+        if multi
+        else {}
+    )
+    ctx = scope_context(entry)
+    bar = (
+        _monitor_bar_html(counts_by_mon, palette, context=ctx)
+        if multi
+        else _scope_context_html(counts_by_mon, ctx)
+    )
+    parts: list[str] = []
+    if sc_calls:
+        sc_attrs = (
+            f' data-monitor="syscall_monitor" data-mon-i="{palette["syscall_monitor"]}"'
+            if multi
+            else ""
         )
-        bar = f'<div class="mon-bar">{picks}</div>'
-        body = "".join(
-            histogram_html(
-                name,
-                unit,
-                counts,
-                attrs=f' data-monitor="{escape(mon)}" data-mon-i="{palette[mon]}"',
+        parts.append(
+            category_histogram_html(
+                "syscall_calls (count)",
+                "Syscall",
+                sc_calls,
+                attrs=sc_attrs,
+                anchor=_unique_anchor(anchor, "h", "syscall_calls", used),
             )
-            for mon, name, unit, counts in tagged
         )
-        head_attr = ' class="histograms" data-monitors'
-    else:
-        bar = ""
-        body = "".join(
-            histogram_html(name, unit, counts) for (name, unit), counts in found.items()
+    for mon, name, unit, counts, after in grouped:
+        item_attrs = (
+            f' data-monitor="{escape(mon)}" data-mon-i="{palette[mon]}"'
+            if multi
+            else ""
         )
-        head_attr = ' class="histograms"'
+        item_anchor = _unique_anchor(anchor, "h", name, used)
+        if after is not None:
+            parts.append(
+                histogram_diff_html(
+                    name,
+                    unit,
+                    (counts, after),
+                    attrs=item_attrs,
+                    anchor=item_anchor,
+                )
+            )
+        else:
+            parts.append(
+                histogram_html(
+                    name,
+                    unit,
+                    counts,
+                    attrs=item_attrs,
+                    anchor=item_anchor,
+                )
+            )
+    id_attr, link = _section_anchor(anchor, "histograms", "Histograms")
+    head_attr = (
+        f' class="histograms"{id_attr} data-monitors'
+        if multi
+        else f' class="histograms"{id_attr}'
+    )
+    total_hists = len(grouped) + (1 if sc_calls else 0)
     return (
         f'<details{head_attr}><summary class="text-muted-sm">Histograms:'
-        f" {len(found)}, of {plural(len(runs), 'run')}</summary>"
-        f'<p class="note text-muted-sm">{note}</p>{bar}{body}</details>'
+        f" {total_hists}, of {plural(len(runs), 'run')}{link}</summary>"
+        f'<p class="note text-muted-sm">{note}</p>{bar}{"".join(parts)}</details>'
     )
 
 
@@ -7366,14 +8077,17 @@ def entry_html(  # noqa: PLR0913
     model, _ = job_model(job)
     if isinstance(entry, Record):
         body = command_html(entry, job) + (tools_html(entry) if tools else "")
-        body += invocation_html(entry, job) + resources_html(entry, comparison)
-        body += resources_html(entry, comparison, "server")
-        body += device_html(entry, comparison)
+        body += invocation_html(entry, job, anchor=anchor)
+        body += resources_html(entry, comparison, anchor=anchor)
+        body += resources_html(entry, comparison, "server", anchor=anchor)
+        body += device_html(entry, comparison, anchor=anchor)
         differing = tools_differ_html(comparison)
         body += differing if differing != differ else ""
         body += apart_note(apart[0]) + queue_html(comparison)
-        body += metrics_html(entry, comparison, series=page.series is not None)
-        body += reference + histograms_html(entry)
+        body += metrics_html(
+            entry, comparison, series=page.series is not None, anchor=anchor
+        )
+        body += reference + histograms_html(entry, anchor=anchor)
         base = base_href(page, key, root, base_ids, one)
         if entry is latest:
             body += outputs_of(page, key, comparison, anchor, base)

@@ -1089,6 +1089,35 @@ class RecordTest(unittest.TestCase):
             {"arch": "riscv64", "cpu": "Example CPU", "cpus": 2, "memory": 2097152},
         )
 
+    def test_unit_file_resources_unit_and_processes(self) -> None:
+        left = (
+            "cpu.stat:usage_usec 500000",
+            "unit:vllm@lmcache-fs.service",
+            "processes:python3.13",
+            "processes:.vllm-wrapped",
+            "processes:python3.13",
+            "machine.arch:riscv64",
+            "machine.cpus:2",
+            "machine.cpuinfo:model name\t: Example CPU",
+            "machine.meminfo:MemTotal:        2048 kB",
+            "ExecMainStartTimestamp=@1700000000",
+            "ExecMainStartTimestampMonotonic=1000000",
+            "ExecMainExitTimestampMonotonic=1500000",
+            (
+                "ExecStart={ path=/usr/bin/make ; argv[]=/usr/bin/make -s"
+                " ; ignore_errors=no ; start_time=[@1700000000] }"
+            ),
+            "EXIT_CODE=exited",
+            "EXIT_STATUS=0",
+        )
+        lines = [f"unit: {line}\n".encode() for line in left]
+        self.make(f"--unit={self.printed}", *lines)
+        (invocation,) = self.entries()[0]["invocations"]
+        self.assertEqual(invocation["resources"]["unit"], "vllm@lmcache-fs.service")
+        self.assertEqual(
+            invocation["resources"]["processes"], [".vllm-wrapped", "python3.13"]
+        )
+
     def test_no_resources_without_a_cgroup(self) -> None:
         self.make()
         (invocation,) = self.entries()[0]["invocations"]

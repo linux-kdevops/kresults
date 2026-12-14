@@ -558,6 +558,43 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(run["resources"], {"memory": {"peak": 4096}})
         self.assertEqual(run["server"], {"memory": {"peak": 8192}})
 
+    def test_resources_and_server_unit_and_processes(self) -> None:
+        for name, peak, unit, procs in (
+            ("cgroup", 4096, "bench.service\n", "fio\n\nfio\n"),
+            (
+                "server",
+                8192,
+                "vllm@lmcache-fs.service\n",
+                "python3.13\n.vllm-wrapped\nVLLM::EngineCor\npython3.13\n",
+            ),
+        ):
+            directory = self.home / name
+            directory.mkdir()
+            (directory / "memory.peak").write_text(f"{peak}\n")
+            (directory / "unit").write_text(unit)
+            (directory / "processes").write_text(procs)
+        self.file(
+            f"--resources={self.home / 'cgroup'}", f"--server={self.home / 'server'}"
+        )
+        (entry,) = self.read()["entries"]
+        (run,) = entry["invocations"]
+        self.assertEqual(
+            run["resources"],
+            {
+                "memory": {"peak": 4096},
+                "unit": "bench.service",
+                "processes": ["fio"],
+            },
+        )
+        self.assertEqual(
+            run["server"],
+            {
+                "memory": {"peak": 8192},
+                "unit": "vllm@lmcache-fs.service",
+                "processes": [".vllm-wrapped", "VLLM::EngineCor", "python3.13"],
+            },
+        )
+
     def device(self, held: object) -> str:
         """Return why a device's file leaves no record, less the file's name."""
         file = self.home / "device.json"
