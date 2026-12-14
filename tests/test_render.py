@@ -9103,7 +9103,13 @@ class SplitTargets(unittest.TestCase):
                     },
                 },
                 metrics=[
-                    {"name": "ttft_p50", "value": 0.5, "unit": "s", "better": "lower"}
+                    {"name": "ttft_p50", "value": 0.5, "unit": "s", "better": "lower"},
+                    {
+                        "name": "nvme_write_lat_p50",
+                        "value": 1000,
+                        "unit": "ns",
+                        "better": "lower",
+                    },
                 ],
             ),
             invocation(
@@ -9165,6 +9171,8 @@ class SplitTargets(unittest.TestCase):
         self.assertIn(
             '"ttft_p50":{"value":0.6,"unit":"s","better":"lower","n":2}', html
         )
+        self.assertIn('"monitor":"nvme_tp_monitor"', html)
+        self.assertIn('"scopes":{"nvme_tp_monitor":"device"}', html)
         self.assertNotIn("</script></script>", html)
         self.assertIn("\\u003c/script>", html)
         self.assertIn("compare.js", render.RESERVED)

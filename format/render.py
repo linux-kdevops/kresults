@@ -611,6 +611,22 @@ body.has-compare-bar { padding-bottom: 64px; }
 .cmp-good { color: var(--status-reviewed); font-weight: 600; }
 .cmp-bad { color: var(--status-failed); font-weight: 600; }
 .cmp-sub { margin: 14px 0 6px; font-size: 1em; }
+.cmp-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px;
+  border-bottom: 1px solid var(--border-light); }
+.cmp-chip { display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; font: inherit; font-size: .82em; color: var(--text);
+  background: var(--card-bg); border: 1px solid var(--border);
+  border-radius: 4px; cursor: pointer; }
+.cmp-chip:hover { background: var(--hover); }
+.cmp-chip:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.cmp-chip.active { border-color: var(--link); color: var(--text);
+  background: color-mix(in srgb, var(--link) 16%, transparent);
+  font-weight: 600; }
+.cmp-chip-scope { font-size: .85em; color: var(--text-muted); }
+.cmp-details { margin-top: 12px; }
+.cmp-details > summary { display: list-item; cursor: pointer; font-weight: 600; }
+.cmp-details > summary:focus-visible { outline: 2px solid var(--link);
+  outline-offset: -2px; }
 """
 STYLE = TOKENS + CSS
 STYLE_HASH = hashlib.sha256(STYLE.encode()).hexdigest()[:8]
@@ -739,11 +755,12 @@ COMPARE = """\
   });
   document.body.appendChild(panel);
 
-  function renderPanel(focusSwap) {
+  function renderPanel(focusSwap, state) {
     if (!pinnedA || !currentB) {
       if (panel.open) panel.close();
       return;
     }
+    const prev = state || {};
     panel.textContent = "";
     const head = el("div", "cmp-head");
     head.appendChild(el("h2", "", "A/B comparison"));
@@ -752,16 +769,25 @@ COMPARE = """\
     filter.type = "search";
     filter.placeholder = "Filter metrics…";
     filter.setAttribute("aria-label", "Filter metrics");
-    let showAllCfg = false;
+    if (prev.q) filter.value = prev.q;
+    let showAllCfg = !!prev.showAllCfg;
+    let activeMon = prev.activeMon || "";
+    let monDetails = null;
     const swapBtn = el("button", "compare-btn", "Swap A ↔ B");
     swapBtn.type = "button";
     swapBtn.addEventListener("click", () => {
+      const saved = {
+        q: filter.value,
+        showAllCfg,
+        activeMon,
+        monOpen: monDetails ? monDetails.open : false,
+      };
       const tmp = pinnedA;
       pinnedA = currentB;
       currentB = tmp;
       saveA(pinnedA);
       syncUI();
-      renderPanel(true);
+      renderPanel(true, saved);
     });
     tools.appendChild(filter);
     tools.appendChild(swapBtn);
@@ -808,9 +834,13 @@ COMPARE = """\
 
     const cfgHead = el("div", "cmp-tools");
     cfgHead.appendChild(el("h3", "cmp-sub", "What changed between A and B"));
-    const cfgToggle = el("button", "compare-btn", "Show unchanged");
+    const cfgToggle = el(
+      "button",
+      "compare-btn",
+      showAllCfg ? "Hide unchanged" : "Show unchanged"
+    );
     cfgToggle.type = "button";
-    cfgToggle.setAttribute("aria-pressed", "false");
+    cfgToggle.setAttribute("aria-pressed", String(showAllCfg));
     cfgHead.appendChild(cfgToggle);
     panel.appendChild(cfgHead);
 
@@ -861,28 +891,47 @@ COMPARE = """\
     });
     fillCfg();
 
-    panel.appendChild(el("h3", "cmp-sub", "Metrics (A vs B)"));
-    const metWrap = el("div", "scroll");
-    const metTable = el("table", "pairs cmp-metrics");
-    const metThead = el("thead");
-    const metHr = el("tr");
-    for (const h of ["Metric", "A", "B", "Delta"]) metHr.appendChild(el("th", "", h));
-    metThead.appendChild(metHr);
-    metTable.appendChild(metThead);
-    const metBody = el("tbody");
-    metTable.appendChild(metBody);
-    metWrap.appendChild(metTable);
-    panel.appendChild(metWrap);
-
     const mA = pinnedA.metrics || {};
     const mB = currentB.metrics || {};
-    const mKeys = Array.from(new Set([...Object.keys(mA), ...Object.keys(mB)]));
-    function fillMetrics() {
-      metBody.textContent = "";
-      const q = filter.value.trim().toLowerCase();
+    const scopesA = pinnedA.scopes || {};
+    const scopesB = currentB.scopes || {};
+    function scopeOf(mon) {
+      const sA = Object.hasOwn(scopesA, mon) ? scopesA[mon] : "";
+      const sB = Object.hasOwn(scopesB, mon) ? scopesB[mon] : "";
+      if (sA && sB && sA !== sB) return sA + " vs " + sB;
+      return sA || sB;
+    }
+    const allKeys = Array.from(
+      new Set([...Object.keys(mA), ...Object.keys(mB)])
+    );
+    function monOf(k) {
+      const a = Object.hasOwn(mA, k) ? mA[k] : null;
+      const b = Object.hasOwn(mB, k) ? mB[k] : null;
+      return (b && b.monitor) || (a && a.monitor) || "";
+    }
+    const suiteKeys = allKeys.filter((k) => !monOf(k));
+    const monKeys = allKeys.filter((k) => !!monOf(k));
+
+    function makeMetricTable() {
+      const wrap = el("div", "scroll");
+      const table = el("table", "pairs cmp-metrics");
+      const thead = el("thead");
+      const hr = el("tr");
+      for (const h of ["Metric", "A", "B", "Delta"]) {
+        hr.appendChild(el("th", "", h));
+      }
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      const tbody = el("tbody");
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      return { wrap, tbody };
+    }
+
+    function fillTable(tbody, keys, emptyMsg) {
+      tbody.textContent = "";
       let shown = 0;
-      for (const k of mKeys) {
-        if (q && !k.toLowerCase().includes(q)) continue;
+      for (const k of keys) {
         const a = Object.hasOwn(mA, k) ? mA[k] : null;
         const b = Object.hasOwn(mB, k) ? mB[k] : null;
         const unit = (b && b.unit) || (a && a.unit) || "";
@@ -897,19 +946,107 @@ COMPARE = """\
         tr.appendChild(el("td", "mono", bTxt));
         const dCls = ("mono " + deltaClass(av, bv, better)).trim();
         tr.appendChild(el("td", dCls, fmtDelta(av, bv, unit)));
-        metBody.appendChild(tr);
+        tbody.appendChild(tr);
         shown++;
       }
       if (!shown) {
         const tr = el("tr");
-        const td = el("td", "text-muted-sm", "No metrics match this filter.");
+        const td = el("td", "text-muted-sm", emptyMsg);
         td.colSpan = 4;
         tr.appendChild(td);
-        metBody.appendChild(tr);
+        tbody.appendChild(tr);
+      }
+      return shown;
+    }
+
+    let suiteTitle = null;
+    let suiteBody = null;
+    if (suiteKeys.length) {
+      suiteTitle = el("h3", "cmp-sub", "Suite metrics (" + suiteKeys.length + ")");
+      panel.appendChild(suiteTitle);
+      const st = makeMetricTable();
+      suiteBody = st.tbody;
+      panel.appendChild(st.wrap);
+    }
+
+    let monSummary = null;
+    let monBody = null;
+    let autoOpened = false;
+    const chipBtns = [];
+    if (monKeys.length) {
+      monDetails = el("details", "cmp-details");
+      if (!suiteKeys.length || prev.monOpen) monDetails.open = true;
+      monSummary = el("summary", "", "Monitor metrics (" + monKeys.length + ")");
+      monDetails.appendChild(monSummary);
+      const counts = new Map();
+      for (const k of monKeys) {
+        const m = monOf(k);
+        counts.set(m, (counts.get(m) || 0) + 1);
+      }
+      if (activeMon && !counts.has(activeMon)) activeMon = "";
+      const chips = el("div", "cmp-chips");
+      for (const [mon, cnt] of counts.entries()) {
+        const chip = el("button", "cmp-chip");
+        chip.type = "button";
+        const isOn = activeMon === mon;
+        chip.classList.toggle("active", isOn);
+        chip.setAttribute("aria-pressed", String(isOn));
+        chip.appendChild(el("span", "mono", mon));
+        const sc = scopeOf(mon);
+        if (sc) chip.appendChild(el("span", "cmp-chip-scope", sc));
+        chip.appendChild(el("span", "cmp-chip-scope", String(cnt)));
+        chip.addEventListener("click", () => {
+          activeMon = activeMon === mon ? "" : mon;
+          for (const [b, name] of chipBtns) {
+            const on = activeMon === name;
+            b.classList.toggle("active", on);
+            b.setAttribute("aria-pressed", String(on));
+          }
+          fillAllMetrics();
+        });
+        chipBtns.push([chip, mon]);
+        chips.appendChild(chip);
+      }
+      monDetails.appendChild(chips);
+      const mt = makeMetricTable();
+      monBody = mt.tbody;
+      monDetails.appendChild(mt.wrap);
+      panel.appendChild(monDetails);
+    }
+
+    function fillAllMetrics() {
+      const q = filter.value.trim().toLowerCase();
+      if (suiteBody && suiteTitle) {
+        const matched = suiteKeys.filter(
+          (k) => !q || k.toLowerCase().includes(q)
+        );
+        const n = fillTable(suiteBody, matched, "No suite metrics match this filter.");
+        suiteTitle.textContent = q
+          ? "Suite metrics (" + n + " / " + suiteKeys.length + ")"
+          : "Suite metrics (" + suiteKeys.length + ")";
+      }
+      if (monBody && monSummary && monDetails) {
+        const matched = monKeys.filter(
+          (k) =>
+            (!activeMon || monOf(k) === activeMon) &&
+            (!q || k.toLowerCase().includes(q))
+        );
+        const n = fillTable(monBody, matched, "No monitor metrics match this filter.");
+        monSummary.textContent =
+          q || activeMon
+            ? "Monitor metrics (" + n + " / " + monKeys.length + ")"
+            : "Monitor metrics (" + monKeys.length + ")";
+        if (q && n > 0 && !monDetails.open) {
+          monDetails.open = true;
+          autoOpened = true;
+        } else if (!q && autoOpened) {
+          monDetails.open = false;
+          autoOpened = false;
+        }
       }
     }
-    filter.addEventListener("input", fillMetrics);
-    fillMetrics();
+    filter.addEventListener("input", fillAllMetrics);
+    fillAllMetrics();
 
     if (!panel.open) panel.showModal();
     if (focusSwap) swapBtn.focus();
@@ -8789,13 +8926,31 @@ def _compare_metrics(entry: Record) -> dict[str, dict[str, object]]:
     out: dict[str, dict[str, object]] = {}
     for name, held in by_name.items():
         last = held[-1]
-        out[name] = {
+        item: dict[str, object] = {
             "value": median(m.value for m in held),
             "unit": last.unit,
             "better": "higher" if last.higher else "lower",
             "n": len(held),
         }
+        if mon := metric_monitor(name):
+            item["monitor"] = mon
+        out[name] = item
     return out
+
+
+def _compare_scopes(
+    entry: Record, metrics: Mapping[str, Mapping[str, object]]
+) -> dict[str, str]:
+    """Scope label for each monitor present in metrics."""
+    ctx = scope_context(entry)
+    scopes: dict[str, str] = {}
+    for item in metrics.values():
+        mon = item.get("monitor")
+        if isinstance(mon, str) and mon not in scopes:
+            badge = monitor_scope(mon, context=ctx)[0]
+            if badge:
+                scopes[mon] = badge
+    return scopes
 
 
 def compare_payload_html(
@@ -8811,6 +8966,7 @@ def compare_payload_html(
         "page": f"{page.tree.project}/{page.tree.commit}/{page.tree.named}",
         "config": _compare_config(page, entry, model),
         "metrics": metrics,
+        "scopes": _compare_scopes(entry, metrics),
     }
     raw = json.dumps(payload, separators=(",", ":"), allow_nan=False).replace(
         "<", "\\u003c"
