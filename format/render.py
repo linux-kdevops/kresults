@@ -6569,10 +6569,44 @@ SMART_METRICS: dict[str, tuple[str, bool]] = {
     "host_read_commands": ("smart_read_commands", True),
     "host_write_commands": ("smart_write_commands", True),
     "controller_busy_time": ("smart_controller_busy_time", True),
+    "power_on_hours": ("smart_power_on_hours", True),
     "unsafe_shutdowns": ("smart_unsafe_shutdowns", True),
     "media_errors": ("smart_media_errors", True),
     "num_err_log_entries": ("smart_num_err_log_entries", True),
 }
+
+
+def _smart_delta_text(field_name: str, metric: Metric) -> str:
+    """Format one monotonic SMART counter delta for the SMART log Run column."""
+    if metric.unit == "B":
+        return f"+{bytes_text(round(metric.value))}" if metric.value > 0 else "0 B"
+    if metric.unit == "s":
+        scale, unit = (3600, "h") if field_name == "power_on_hours" else (60, "min")
+        val = round(metric.value / scale)
+        return f"+{val:,} {unit}" if val > 0 else f"0 {unit}"
+    return f"+{round(metric.value):,}" if metric.value > 0 else "0"
+
+
+def _smart_gauge_text(
+    metric_name: str, metric: Metric, metrics: Mapping[str, Metric]
+) -> str:
+    """Format one SMART gauge after-value with its signed delta when non-zero."""
+    text = metric_text(metric.value, metric.unit)
+    before = metrics.get(f"{metric_name}_before")
+    delta_m = metrics.get(f"{metric_name}_delta")
+    diff = (
+        delta_m.value
+        if delta_m is not None
+        else (metric.value - before.value if before is not None else 0.0)
+    )
+    if diff == 0:
+        return text
+    sign = "+" if diff > 0 else "-"
+    if metric.unit == "K":
+        return f"{text} ({sign}{round(abs(diff))} K)"
+    if metric.unit == "%":
+        return f"{text} ({sign}{round(abs(diff))}%)"
+    return f"{text} ({sign}{round(abs(diff)):,})"
 
 
 def smart_during(record: Record) -> dict[str, str]:
@@ -6587,34 +6621,11 @@ def smart_during(record: Record) -> dict[str, str]:
         ) or metrics.get(metric_name)
         if metric is None:
             continue
-        if is_delta:
-            if metric.unit == "B":
-                text = (
-                    f"+{bytes_text(round(metric.value))}" if metric.value > 0 else "0 B"
-                )
-            elif metric.unit == "s":
-                minutes = round(metric.value / 60)
-                text = f"+{minutes:,} min" if minutes > 0 else "0 min"
-            else:
-                text = f"+{round(metric.value):,}" if metric.value > 0 else "0"
-        else:
-            text = metric_text(metric.value, metric.unit)
-            before = metrics.get(f"{metric_name}_before")
-            delta_m = metrics.get(f"{metric_name}_delta")
-            diff = (
-                delta_m.value
-                if delta_m is not None
-                else (metric.value - before.value if before is not None else 0.0)
-            )
-            if diff != 0:
-                sign = "+" if diff > 0 else "-"
-                if metric.unit == "K":
-                    text += f" ({sign}{round(abs(diff))} K)"
-                elif metric.unit == "%":
-                    text += f" ({sign}{round(abs(diff))}%)"
-                else:
-                    text += f" ({sign}{round(abs(diff)):,})"
-        found[field_name] = text
+        found[field_name] = (
+            _smart_delta_text(field_name, metric)
+            if is_delta
+            else _smart_gauge_text(metric_name, metric, metrics)
+        )
     return found
 
 

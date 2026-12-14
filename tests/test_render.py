@@ -8835,7 +8835,7 @@ class PairedDiffs(unittest.TestCase):
                     "device": {
                         "model": "NVMe",
                         "size": 2**40,
-                        "smart": {"temperature": 310},
+                        "smart": {"temperature": 310, "power_on_hours": 200},
                     },
                     "gpu": {"model": "NVIDIA GB10", "count": 1, "driver": "580.126.09"},
                 },
@@ -8877,12 +8877,18 @@ class PairedDiffs(unittest.TestCase):
                         "unit": "K",
                         "better": "lower",
                     },
+                    {
+                        "name": "smart_power_on_hours",
+                        "value": 7200,
+                        "unit": "s",
+                        "better": "lower",
+                    },
                 ],
             )
         ]
         parsed = render.parse_entry(found)
         m_html = render.metrics_html(parsed, None, series=False, anchor="r-kv-1")
-        self.assertIn("Monitor metrics (2)", m_html)
+        self.assertIn("Monitor metrics (3)", m_html)
         self.assertIn('data-pick="nvidia-smi"', m_html)
         self.assertIn('data-pick="nvme_smart_log"', m_html)
         self.assertIn('id="r-kv-1-m-server_gpu_memory"', m_html)
@@ -8904,6 +8910,7 @@ class PairedDiffs(unittest.TestCase):
         self.assertIn("SMART log", dev_html)
         self.assertIn("<th>Field</th><th>Before</th><th>Run</th>", dev_html)
         self.assertIn("325 K (52 \N{DEGREE SIGN}C) (+15 K)", dev_html)
+        self.assertIn("+2 h", dev_html)
 
 
 if __name__ == "__main__":
