@@ -634,6 +634,24 @@ body.has-compare-bar { padding-bottom: 64px; }
   font-size: .9em; }
 .cmp-hist > summary:focus-visible { outline: 2px solid var(--link);
   outline-offset: -2px; }
+.cmp-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px; margin-bottom: 12px; }
+@media (max-width: 680px) { .cmp-cards { grid-template-columns: 1fr; } }
+.cmp-card { padding: 10px 12px; border: 1px solid var(--border-light);
+  border-radius: 6px; background: var(--card-bg); min-width: 0; }
+.cmp-card-top { display: flex; flex-wrap: wrap; align-items: center;
+  gap: 6px; margin-bottom: 4px; }
+.cmp-tag { display: inline-block; padding: 1px 7px; border-radius: 4px;
+  font-size: .8em; font-weight: 700; border: 1px solid var(--link);
+  color: var(--text);
+  background: color-mix(in srgb, var(--link) 14%, transparent); }
+.cmp-card-title { font-weight: 600; font-size: .95em;
+  overflow-wrap: anywhere; }
+.cmp-card-sub { font-size: .82em; color: var(--text-muted);
+  overflow-wrap: anywhere; }
+.cmp-cat th { background: var(--code-bg); color: var(--text-muted);
+  font-size: .82em; text-transform: uppercase; letter-spacing: .04em;
+  padding: 5px 8px; text-align: left; }
 """
 STYLE = TOKENS + CSS
 STYLE_HASH = hashlib.sha256(STYLE.encode()).hexdigest()[:8]
@@ -783,7 +801,11 @@ COMPARE = """\
     if (ev.target === panel) panel.close();
   });
   panel.addEventListener("close", () => {
-    if (lastTrigger && document.contains(lastTrigger)) lastTrigger.focus();
+    const rv = panel.returnValue;
+    panel.returnValue = "";
+    if (rv !== "jump" && lastTrigger && document.contains(lastTrigger)) {
+      lastTrigger.focus();
+    }
   });
   document.body.appendChild(panel);
 
@@ -799,22 +821,39 @@ COMPARE = """\
     const tools = el("div", "cmp-tools");
     const filter = el("input", "cmp-filter");
     filter.type = "search";
-    filter.placeholder = "Filter metrics…";
-    filter.setAttribute("aria-label", "Filter metrics");
+    filter.placeholder = "Filter metrics & histograms…";
+    filter.setAttribute("aria-label", "Filter metrics and histograms");
     if (prev.q) filter.value = prev.q;
     let showAllCfg = !!prev.showAllCfg;
+    let changedOnly = !!prev.changedOnly;
+    let sortByDelta = !!prev.sortByDelta;
     let activeMon = prev.activeMon || "";
     let activeHistMon = prev.activeHistMon || "";
+    let cfgDetails = null;
     let monDetails = null;
     let histDetails = null;
+
+    const changedBtn = el("button", "compare-btn", "Changed only");
+    changedBtn.type = "button";
+    changedBtn.classList.toggle("pinned", changedOnly);
+    changedBtn.setAttribute("aria-pressed", String(changedOnly));
+    const sortBtn = el("button", "compare-btn", "Sort by |Δ%|");
+    sortBtn.type = "button";
+    sortBtn.setAttribute("aria-label", "Sort by absolute percent change");
+    sortBtn.classList.toggle("pinned", sortByDelta);
+    sortBtn.setAttribute("aria-pressed", String(sortByDelta));
+
     const swapBtn = el("button", "compare-btn", "Swap A ↔ B");
     swapBtn.type = "button";
     swapBtn.addEventListener("click", () => {
       const saved = {
         q: filter.value,
         showAllCfg,
+        changedOnly,
+        sortByDelta,
         activeMon,
         activeHistMon,
+        cfgOpen: cfgDetails ? cfgDetails.open : true,
         monOpen: monDetails ? monDetails.open : false,
         histOpen: histDetails ? histDetails.open : false,
       };
@@ -826,6 +865,8 @@ COMPARE = """\
       renderPanel(true, saved);
     });
     tools.appendChild(filter);
+    tools.appendChild(changedBtn);
+    tools.appendChild(sortBtn);
     tools.appendChild(swapBtn);
     if (isLocal(pinnedA) && isLocal(currentB)) {
       const copyBtn = el("button", "compare-btn", "Copy link");
@@ -856,20 +897,60 @@ COMPARE = """\
     head.appendChild(tools);
     panel.appendChild(head);
 
-    const summary = el("p", "note text-muted-sm");
-    summary.appendChild(el("strong", "", "A: "));
-    summary.appendChild(
-      document.createTextNode(pinnedA.label + " (" + pinnedA.page + ")")
-    );
-    summary.appendChild(document.createTextNode("  vs  "));
-    summary.appendChild(el("strong", "", "B: "));
-    summary.appendChild(
-      document.createTextNode(currentB.label + " (" + currentB.page + ")")
-    );
-    panel.appendChild(summary);
+    function makeCard(tag, item) {
+      const card = el("div", "cmp-card");
+      const top = el("div", "cmp-card-top");
+      top.appendChild(el("span", "cmp-tag", tag));
+      const cfg = item.config || {};
+      if (Object.hasOwn(cfg, "status") && cfg.status) {
+        const stCls =
+          cfg.status === "pass"
+            ? "cmp-good"
+            : cfg.status === "fail" || cfg.status === "error"
+              ? "cmp-bad"
+              : "text-muted-sm";
+        top.appendChild(el("span", stCls, cfg.status));
+      }
+      if (isLocal(item)) {
+        const link = el("a", "mono cmp-card-title", item.label);
+        link.href = "#" + item.id;
+        link.addEventListener("click", () => panel.close("jump"));
+        top.appendChild(link);
+      } else {
+        top.appendChild(el("span", "mono cmp-card-title", item.label));
+      }
+      card.appendChild(top);
+      card.appendChild(el("div", "mono cmp-card-sub", item.page));
+      const hints = [];
+      if (Object.hasOwn(cfg, "model") && cfg.model) hints.push(cfg.model);
+      if (Object.hasOwn(cfg, "device.model") && cfg["device.model"]) {
+        hints.push(cfg["device.model"]);
+      }
+      if (
+        Object.hasOwn(cfg, "queue.logical_block_size") &&
+        cfg["queue.logical_block_size"]
+      ) {
+        hints.push("LBS " + cfg["queue.logical_block_size"] + " B");
+      }
+      if (Object.hasOwn(cfg, "shape") && cfg.shape) {
+        hints.push("shape " + cfg.shape);
+      }
+      if (hints.length) {
+        card.appendChild(el("div", "cmp-card-sub", hints.join(" · ")));
+      }
+      return card;
+    }
 
-    const cfgHead = el("div", "cmp-tools");
-    cfgHead.appendChild(el("h3", "cmp-sub", "What changed between A and B"));
+    const cards = el("div", "cmp-cards");
+    cards.appendChild(makeCard("A", pinnedA));
+    cards.appendChild(makeCard("B", currentB));
+    panel.appendChild(cards);
+
+    cfgDetails = el("details", "cmp-details");
+    cfgDetails.open = prev.cfgOpen !== undefined ? prev.cfgOpen : true;
+    const cfgSum = el("summary", "", "What changed between A and B");
+    cfgDetails.appendChild(cfgSum);
+    const cfgBar = el("div", "cmp-chips");
     const cfgToggle = el(
       "button",
       "compare-btn",
@@ -877,8 +958,8 @@ COMPARE = """\
     );
     cfgToggle.type = "button";
     cfgToggle.setAttribute("aria-pressed", String(showAllCfg));
-    cfgHead.appendChild(cfgToggle);
-    panel.appendChild(cfgHead);
+    cfgBar.appendChild(cfgToggle);
+    cfgDetails.appendChild(cfgBar);
 
     const cfgWrap = el("div", "scroll");
     const cfgTable = el("table", "pairs");
@@ -890,26 +971,73 @@ COMPARE = """\
     const cfgBody = el("tbody");
     cfgTable.appendChild(cfgBody);
     cfgWrap.appendChild(cfgTable);
-    panel.appendChild(cfgWrap);
+    cfgDetails.appendChild(cfgWrap);
+    panel.appendChild(cfgDetails);
 
     const cfgA = pinnedA.config || {};
     const cfgB = currentB.config || {};
     const cfgKeys = Array.from(
       new Set([...Object.keys(cfgA), ...Object.keys(cfgB)])
     ).sort();
+    const CFG_GROUPS = [
+      [
+        "Kernel & Build",
+        (k) => ["project", "commit", "build", "config", "status", "exit"].includes(k),
+      ],
+      [
+        "Workload & Tools",
+        (k) =>
+          ["command", "model", "job", "shape"].includes(k) ||
+          k.startsWith("env.") ||
+          k.startsWith("tool."),
+      ],
+      [
+        "Device, NVMe & Queue",
+        (k) =>
+          k.startsWith("device.") ||
+          k.startsWith("nvme.") ||
+          k.startsWith("queue."),
+      ],
+      ["Machine & Memory", (k) => k.startsWith("machine.") || k.startsWith("mm.")],
+    ];
+    function cfgGroupOf(k) {
+      for (const [label, fn] of CFG_GROUPS) if (fn(k)) return label;
+      return "Other";
+    }
     function fillCfg() {
       cfgBody.textContent = "";
-      let shown = 0;
+      let diffCount = 0;
+      const byGroup = new Map();
       for (const k of cfgKeys) {
         const va = Object.hasOwn(cfgA, k) ? cfgA[k] : "";
         const vb = Object.hasOwn(cfgB, k) ? cfgB[k] : "";
+        if (va !== vb) diffCount++;
         if (!showAllCfg && va === vb) continue;
-        const tr = el("tr");
-        tr.appendChild(el("td", "mono", k));
-        tr.appendChild(el("td", "mono", String(va || "—")));
-        tr.appendChild(el("td", "mono", String(vb || "—")));
-        cfgBody.appendChild(tr);
-        shown++;
+        const g = cfgGroupOf(k);
+        if (!byGroup.has(g)) byGroup.set(g, []);
+        byGroup.get(g).push([k, va, vb]);
+      }
+      const word = diffCount === 1 ? "difference" : "differences";
+      cfgSum.textContent =
+        "What changed between A and B (" + diffCount + " " + word + ")";
+      let shown = 0;
+      const order = [...CFG_GROUPS.map((x) => x[0]), "Other"];
+      for (const g of order) {
+        const rows = byGroup.get(g);
+        if (!rows || !rows.length) continue;
+        const hdr = el("tr", "cmp-cat");
+        const th = el("th", "", g);
+        th.colSpan = 3;
+        hdr.appendChild(th);
+        cfgBody.appendChild(hdr);
+        for (const [k, va, vb] of rows) {
+          const tr = el("tr");
+          tr.appendChild(el("td", "mono", k));
+          tr.appendChild(el("td", "mono", String(va || "—")));
+          tr.appendChild(el("td", "mono", String(vb || "—")));
+          cfgBody.appendChild(tr);
+          shown++;
+        }
       }
       if (!shown) {
         const tr = el("tr");
@@ -1011,7 +1139,7 @@ COMPARE = """\
     const chipBtns = [];
     if (monKeys.length) {
       monDetails = el("details", "cmp-details");
-      if (!suiteKeys.length || prev.monOpen) monDetails.open = true;
+      monDetails.open = prev.monOpen !== undefined ? prev.monOpen : !suiteKeys.length;
       monSummary = el("summary", "", "Monitor metrics (" + monKeys.length + ")");
       monDetails.appendChild(monSummary);
       const counts = new Map();
@@ -1200,12 +1328,52 @@ COMPARE = """\
       return card;
     }
 
+    function metricChanged(k) {
+      const a = Object.hasOwn(mA, k) ? mA[k] : null;
+      const b = Object.hasOwn(mB, k) ? mB[k] : null;
+      if (!a || !b) return true;
+      return a.value !== b.value;
+    }
+
+    function metricDeltaScore(k) {
+      const a = Object.hasOwn(mA, k) ? mA[k] : null;
+      const b = Object.hasOwn(mB, k) ? mB[k] : null;
+      if (!a || !b || !isNum(a.value) || !isNum(b.value)) return -1;
+      const diff = Math.abs(b.value - a.value);
+      if (diff === 0) return 0;
+      return a.value !== 0 ? diff / Math.abs(a.value) : Infinity;
+    }
+
+    function histChanged(name) {
+      const a = Object.hasOwn(hA, name) ? hA[name] : null;
+      const b = Object.hasOwn(hB, name) ? hB[name] : null;
+      if (!a || !b) return true;
+      const m1 = new Map((a.buckets || []).map((r) => [r[0], r[1]]));
+      const m2 = new Map((b.buckets || []).map((r) => [r[0], r[1]]));
+      for (const lbl of new Set([...m1.keys(), ...m2.keys()])) {
+        if ((m1.get(lbl) || 0) !== (m2.get(lbl) || 0)) return true;
+      }
+      return false;
+    }
+
+    function orderKeys(keys) {
+      if (!sortByDelta) return keys;
+      const idx = new Map(keys.map((k, i) => [k, i]));
+      return keys.slice().sort((x, y) => {
+        const sx = metricDeltaScore(x);
+        const sy = metricDeltaScore(y);
+        if (sy !== sx) return sy - sx;
+        return idx.get(x) - idx.get(y);
+      });
+    }
+
     function fillHistograms() {
       if (!histList || !histSummary || !histDetails) return;
       const q = filter.value.trim().toLowerCase();
       const matched = histKeys.filter(
         (k) =>
           (!activeHistMon || histMonOf(k) === activeHistMon) &&
+          (!changedOnly || histChanged(k)) &&
           (!q || k.toLowerCase().includes(q))
       );
       histList.textContent = "";
@@ -1226,7 +1394,7 @@ COMPARE = """\
         for (const k of matched) histList.appendChild(renderHistCard(k));
       }
       histSummary.textContent =
-        q || activeHistMon
+        q || activeHistMon || changedOnly
           ? "Histograms (" + matched.length + " / " + histKeys.length + ")"
           : "Histograms (" + histKeys.length + ")";
       if (q && matched.length > 0 && !histDetails.open) {
@@ -1241,23 +1409,31 @@ COMPARE = """\
     function fillAllMetrics() {
       const q = filter.value.trim().toLowerCase();
       if (suiteBody && suiteTitle) {
-        const matched = suiteKeys.filter(
-          (k) => !q || k.toLowerCase().includes(q)
+        const matched = orderKeys(
+          suiteKeys.filter(
+            (k) =>
+              (!changedOnly || metricChanged(k)) &&
+              (!q || k.toLowerCase().includes(q))
+          )
         );
         const n = fillTable(suiteBody, matched, "No suite metrics match this filter.");
-        suiteTitle.textContent = q
-          ? "Suite metrics (" + n + " / " + suiteKeys.length + ")"
-          : "Suite metrics (" + suiteKeys.length + ")";
+        suiteTitle.textContent =
+          q || changedOnly
+            ? "Suite metrics (" + n + " / " + suiteKeys.length + ")"
+            : "Suite metrics (" + suiteKeys.length + ")";
       }
       if (monBody && monSummary && monDetails) {
-        const matched = monKeys.filter(
-          (k) =>
-            (!activeMon || monOf(k) === activeMon) &&
-            (!q || k.toLowerCase().includes(q))
+        const matched = orderKeys(
+          monKeys.filter(
+            (k) =>
+              (!activeMon || monOf(k) === activeMon) &&
+              (!changedOnly || metricChanged(k)) &&
+              (!q || k.toLowerCase().includes(q))
+          )
         );
         const n = fillTable(monBody, matched, "No monitor metrics match this filter.");
         monSummary.textContent =
-          q || activeMon
+          q || activeMon || changedOnly
             ? "Monitor metrics (" + n + " / " + monKeys.length + ")"
             : "Monitor metrics (" + monKeys.length + ")";
         if (q && n > 0 && !monDetails.open) {
@@ -1270,6 +1446,18 @@ COMPARE = """\
       }
       fillHistograms();
     }
+    changedBtn.addEventListener("click", () => {
+      changedOnly = !changedOnly;
+      changedBtn.classList.toggle("pinned", changedOnly);
+      changedBtn.setAttribute("aria-pressed", String(changedOnly));
+      fillAllMetrics();
+    });
+    sortBtn.addEventListener("click", () => {
+      sortByDelta = !sortByDelta;
+      sortBtn.classList.toggle("pinned", sortByDelta);
+      sortBtn.setAttribute("aria-pressed", String(sortByDelta));
+      fillAllMetrics();
+    });
     filter.addEventListener("input", fillAllMetrics);
     fillAllMetrics();
 
