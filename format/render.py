@@ -627,6 +627,13 @@ body.has-compare-bar { padding-bottom: 64px; }
 .cmp-details > summary { display: list-item; cursor: pointer; font-weight: 600; }
 .cmp-details > summary:focus-visible { outline: 2px solid var(--link);
   outline-offset: -2px; }
+.cmp-hist-list { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.cmp-hist { border: 1px solid var(--border-light); border-radius: 4px;
+  background: var(--bg); }
+.cmp-hist > summary { display: list-item; cursor: pointer; padding: 6px 10px;
+  font-size: .9em; }
+.cmp-hist > summary:focus-visible { outline: 2px solid var(--link);
+  outline-offset: -2px; }
 """
 STYLE = TOKENS + CSS
 STYLE_HASH = hashlib.sha256(STYLE.encode()).hexdigest()[:8]
@@ -664,13 +671,22 @@ COMPARE = """\
     try {
       if (item) localStorage.setItem(KEY, JSON.stringify(item));
       else localStorage.removeItem(KEY);
-    } catch {}
+    } catch {
+      if (item && item.histograms) {
+        try {
+          const slim = Object.assign({}, item, { histogramsDropped: true });
+          delete slim.histograms;
+          localStorage.setItem(KEY, JSON.stringify(slim));
+        } catch {}
+      }
+    }
   }
   function isLocal(x) {
     return !!(x && local.has(x.id) && local.get(x.id).page === x.page);
   }
 
   let pinnedA = loadA();
+  if (isLocal(pinnedA)) pinnedA = local.get(pinnedA.id);
   let currentB = null;
   let lastTrigger = null;
   if (!local.size && !pinnedA) return;
@@ -788,7 +804,9 @@ COMPARE = """\
     if (prev.q) filter.value = prev.q;
     let showAllCfg = !!prev.showAllCfg;
     let activeMon = prev.activeMon || "";
+    let activeHistMon = prev.activeHistMon || "";
     let monDetails = null;
+    let histDetails = null;
     const swapBtn = el("button", "compare-btn", "Swap A ↔ B");
     swapBtn.type = "button";
     swapBtn.addEventListener("click", () => {
@@ -796,7 +814,9 @@ COMPARE = """\
         q: filter.value,
         showAllCfg,
         activeMon,
+        activeHistMon,
         monOpen: monDetails ? monDetails.open : false,
+        histOpen: histDetails ? histDetails.open : false,
       };
       const tmp = pinnedA;
       pinnedA = currentB;
@@ -1030,6 +1050,194 @@ COMPARE = """\
       panel.appendChild(monDetails);
     }
 
+    const hA = pinnedA.histograms || {};
+    const hB = currentB.histograms || {};
+    const histKeys = Array.from(
+      new Set([...Object.keys(hA), ...Object.keys(hB)])
+    );
+    function histMonOf(k) {
+      const a = Object.hasOwn(hA, k) ? hA[k] : null;
+      const b = Object.hasOwn(hB, k) ? hB[k] : null;
+      return (b && b.monitor) || (a && a.monitor) || "other";
+    }
+    let histSummary = null;
+    let histList = null;
+    let histAutoOpened = false;
+    const histChipBtns = [];
+    if (histKeys.length) {
+      histDetails = el("details", "cmp-details");
+      if (prev.histOpen) histDetails.open = true;
+      histSummary = el("summary", "", "Histograms (" + histKeys.length + ")");
+      histDetails.appendChild(histSummary);
+      const hCounts = new Map();
+      for (const k of histKeys) {
+        const m = histMonOf(k);
+        hCounts.set(m, (hCounts.get(m) || 0) + 1);
+      }
+      if (activeHistMon && !hCounts.has(activeHistMon)) activeHistMon = "";
+      const hChips = el("div", "cmp-chips");
+      for (const [mon, cnt] of hCounts.entries()) {
+        const chip = el("button", "cmp-chip");
+        chip.type = "button";
+        const isOn = activeHistMon === mon;
+        chip.classList.toggle("active", isOn);
+        chip.setAttribute("aria-pressed", String(isOn));
+        chip.appendChild(el("span", "mono", mon));
+        const sc = scopeOf(mon);
+        if (sc) chip.appendChild(el("span", "cmp-chip-scope", sc));
+        chip.appendChild(el("span", "cmp-chip-scope", String(cnt)));
+        chip.addEventListener("click", () => {
+          activeHistMon = activeHistMon === mon ? "" : mon;
+          for (const [b, name] of histChipBtns) {
+            const on = activeHistMon === name;
+            b.classList.toggle("active", on);
+            b.setAttribute("aria-pressed", String(on));
+          }
+          fillHistograms();
+        });
+        histChipBtns.push([chip, mon]);
+        hChips.appendChild(chip);
+      }
+      histDetails.appendChild(hChips);
+      histList = el("div", "cmp-hist-list");
+      histDetails.appendChild(histList);
+      panel.appendChild(histDetails);
+    }
+
+    function fmtHistDelta(a, b, isDelta) {
+      const diff = b - a;
+      if (diff === 0) return "0";
+      const absTxt = (diff > 0 ? "+" : "-") + Math.abs(diff).toLocaleString("en-US");
+      if (isDelta || a === 0) return absTxt;
+      const pct = Math.round((diff / Math.abs(a)) * 1000) / 10 + 0;
+      const p = pct === 0 ? "0.0%" : (pct > 0 ? "+" : "") + pct.toFixed(1) + "%";
+      return p + " (" + absTxt + ")";
+    }
+
+    function renderHistCard(name) {
+      const a = Object.hasOwn(hA, name) ? hA[name] : null;
+      const b = Object.hasOwn(hB, name) ? hB[name] : null;
+      const unit = (b && b.unit) || (a && a.unit) || "";
+      const isDelta = (a && a.kind === "delta") || (b && b.kind === "delta");
+      const isCat = (a && a.kind === "category") || (b && b.kind === "category");
+      const mapA = new Map();
+      const mapB = new Map();
+      const sortKey = new Map();
+      for (const row of (a && a.buckets) || []) {
+        mapA.set(row[0], row[1]);
+        if (row.length >= 4) sortKey.set(row[0], [row[2], row[3]]);
+      }
+      for (const row of (b && b.buckets) || []) {
+        mapB.set(row[0], row[1]);
+        if (row.length >= 4 && !sortKey.has(row[0])) {
+          sortKey.set(row[0], [row[2], row[3]]);
+        }
+      }
+      const labels = Array.from(new Set([...mapA.keys(), ...mapB.keys()]));
+      if (isCat) {
+        labels.sort((x, y) => {
+          const mx = Math.max(mapA.get(x) || 0, mapB.get(x) || 0);
+          const my = Math.max(mapA.get(y) || 0, mapB.get(y) || 0);
+          return my - mx || String(x).localeCompare(String(y));
+        });
+      } else if (sortKey.size) {
+        labels.sort((x, y) => {
+          const kx = sortKey.get(x) || [0, -1];
+          const ky = sortKey.get(y) || [0, -1];
+          return kx[0] - ky[0] || kx[1] - ky[1];
+        });
+      }
+      const card = el("details", "cmp-hist");
+      const title =
+        name +
+        (unit ? " (" + unit + ")" : "") +
+        (isDelta ? " [before → after delta]" : "");
+      const sum = el("summary", "mono", title + " · " + labels.length + " buckets");
+      card.appendChild(sum);
+      let built = false;
+      card.addEventListener("toggle", () => {
+        if (!card.open || built) return;
+        built = true;
+        if (a && b && a.runs && b.runs && a.runs !== b.runs) {
+          card.appendChild(
+            el(
+              "p",
+              "note text-muted-sm",
+              "Summed over different run counts: A = " +
+                a.runs + ", B = " + b.runs + "."
+            )
+          );
+        }
+        const wrap = el("div", "scroll");
+        const tbl = el("table", "pairs");
+        const th = el("thead");
+        const hr = el("tr");
+        const cols = isDelta
+          ? ["Bucket", "A (Δ)", "B (Δ)", "B - A"]
+          : ["Bucket", "A", "B", "Delta"];
+        for (const c of cols) hr.appendChild(el("th", "", c));
+        th.appendChild(hr);
+        tbl.appendChild(th);
+        const tb = el("tbody");
+        const fmtC = (v) => {
+          const s = v.toLocaleString("en-US");
+          return isDelta && v > 0 ? "+" + s : s;
+        };
+        for (const lbl of labels) {
+          const va = mapA.has(lbl) ? mapA.get(lbl) : 0;
+          const vb = mapB.has(lbl) ? mapB.get(lbl) : 0;
+          const tr = el("tr");
+          tr.appendChild(el("td", "mono", String(lbl)));
+          tr.appendChild(el("td", "mono", mapA.has(lbl) ? fmtC(va) : "—"));
+          tr.appendChild(el("td", "mono", mapB.has(lbl) ? fmtC(vb) : "—"));
+          tr.appendChild(el("td", "mono", fmtHistDelta(va, vb, isDelta)));
+          tb.appendChild(tr);
+        }
+        tbl.appendChild(tb);
+        wrap.appendChild(tbl);
+        card.appendChild(wrap);
+      });
+      return card;
+    }
+
+    function fillHistograms() {
+      if (!histList || !histSummary || !histDetails) return;
+      const q = filter.value.trim().toLowerCase();
+      const matched = histKeys.filter(
+        (k) =>
+          (!activeHistMon || histMonOf(k) === activeHistMon) &&
+          (!q || k.toLowerCase().includes(q))
+      );
+      histList.textContent = "";
+      if (pinnedA.histogramsDropped) {
+        histList.appendChild(
+          el(
+            "p",
+            "note text-muted-sm",
+            "Baseline A's histograms exceeded browser storage quota and were omitted."
+          )
+        );
+      }
+      if (!matched.length) {
+        histList.appendChild(
+          el("p", "note text-muted-sm", "No histograms match this filter.")
+        );
+      } else {
+        for (const k of matched) histList.appendChild(renderHistCard(k));
+      }
+      histSummary.textContent =
+        q || activeHistMon
+          ? "Histograms (" + matched.length + " / " + histKeys.length + ")"
+          : "Histograms (" + histKeys.length + ")";
+      if (q && matched.length > 0 && !histDetails.open) {
+        histDetails.open = true;
+        histAutoOpened = true;
+      } else if (!q && histAutoOpened) {
+        histDetails.open = false;
+        histAutoOpened = false;
+      }
+    }
+
     function fillAllMetrics() {
       const q = filter.value.trim().toLowerCase();
       if (suiteBody && suiteTitle) {
@@ -1060,6 +1268,7 @@ COMPARE = """\
           autoOpened = false;
         }
       }
+      fillHistograms();
     }
     filter.addEventListener("input", fillAllMetrics);
     fillAllMetrics();
@@ -8954,13 +9163,86 @@ def _compare_metrics(entry: Record) -> dict[str, dict[str, object]]:
     return out
 
 
+def _compare_histograms(entry: Record) -> dict[str, dict[str, object]]:
+    """Summed histograms for A/B comparison, collapsing before/after pairs to delta."""
+    if entry.host is None:
+        return {}
+    runs = [
+        run
+        for run in entry.invocations
+        if (run.histograms or _has_syscall_calls(run))
+        and run.host.kind == entry.host.kind
+    ]
+    found = summed(runs)
+    sc_calls = syscall_calls_counts(runs)
+    n_runs = len(runs)
+    out: dict[str, dict[str, object]] = {}
+    if sc_calls:
+        ranked = sorted(sc_calls.items(), key=lambda kv: (-kv[1], kv[0]))
+        out["syscall_calls"] = {
+            "unit": "count",
+            "monitor": "syscall_monitor",
+            "kind": "category",
+            "runs": n_runs,
+            "buckets": [[name, cnt] for name, cnt in ranked],
+        }
+    for mon, name, unit, primary, after in _group_histograms(found):
+        if after is not None:
+            keys = sorted(
+                primary.keys() | after.keys(),
+                key=lambda b: (b[0], -1 if b[1] is None else b[1]),
+            )
+            buckets = [
+                [
+                    bucket_text(b[0], b[1], unit),
+                    after.get(b, 0) - primary.get(b, 0),
+                    b[0],
+                    -1 if b[1] is None else b[1],
+                ]
+                for b in keys
+                if primary.get(b, 0) or after.get(b, 0)
+            ]
+            out[name] = {
+                "unit": unit,
+                "monitor": mon,
+                "kind": "delta",
+                "runs": n_runs,
+                "buckets": buckets,
+            }
+        else:
+            keys = sorted(
+                primary.keys(),
+                key=lambda b: (b[0], -1 if b[1] is None else b[1]),
+            )
+            buckets = [
+                [
+                    bucket_text(b[0], b[1], unit),
+                    primary[b],
+                    b[0],
+                    -1 if b[1] is None else b[1],
+                ]
+                for b in keys
+                if primary[b]
+            ]
+            out[name] = {
+                "unit": unit,
+                "monitor": mon,
+                "kind": "counts",
+                "runs": n_runs,
+                "buckets": buckets,
+            }
+    return out
+
+
 def _compare_scopes(
-    entry: Record, metrics: Mapping[str, Mapping[str, object]]
+    entry: Record,
+    metrics: Mapping[str, Mapping[str, object]],
+    histograms: Mapping[str, Mapping[str, object]],
 ) -> dict[str, str]:
-    """Scope label for each monitor present in metrics."""
+    """Scope label for each monitor present in metrics or histograms."""
     ctx = scope_context(entry)
     scopes: dict[str, str] = {}
-    for item in metrics.values():
+    for item in (*metrics.values(), *histograms.values()):
         mon = item.get("monitor")
         if isinstance(mon, str) and mon not in scopes:
             badge = monitor_scope(mon, context=ctx)[0]
@@ -8974,16 +9256,19 @@ def compare_payload_html(
 ) -> str:
     """Interactive Pin-A / Compare-B controls and JSON payload for a measured entry."""
     metrics = _compare_metrics(entry)
-    if not metrics:
+    histograms = _compare_histograms(entry)
+    if not metrics and not histograms:
         return ""
-    payload = {
+    payload: dict[str, object] = {
         "id": anchor,
         "label": key,
         "page": f"{page.tree.project}/{page.tree.commit}/{page.tree.named}",
         "config": _compare_config(page, entry, model),
         "metrics": metrics,
-        "scopes": _compare_scopes(entry, metrics),
+        "scopes": _compare_scopes(entry, metrics, histograms),
     }
+    if histograms:
+        payload["histograms"] = histograms
     raw = json.dumps(payload, separators=(",", ":"), allow_nan=False).replace(
         "<", "\\u003c"
     )

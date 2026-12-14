@@ -9191,6 +9191,95 @@ class SplitTargets(unittest.TestCase):
             "",
         )
 
+    def test_compare_histograms_collapses_before_after_to_delta(self) -> None:
+        """Paired before/after histograms emit delta buckets; syscall_calls sorts."""
+        raw = entry(command="kvcache-bench")
+        raw["invocations"] = [
+            invocation(
+                started="2026-12-14T01:00:00Z",
+                machine=MACHINE,
+                metrics=[
+                    {
+                        "name": "syscall_write_calls",
+                        "value": 50,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                    {
+                        "name": "syscall_read_calls",
+                        "value": 100,
+                        "unit": "count",
+                        "better": "lower",
+                    },
+                ],
+                histograms=[
+                    {
+                        "name": "buddyinfo_free_blocks_before",
+                        "unit": "B",
+                        "buckets": [{"from": 4096, "count": 100}],
+                    },
+                    {
+                        "name": "buddyinfo_free_blocks_after",
+                        "unit": "B",
+                        "buckets": [{"from": 4096, "count": 85}],
+                    },
+                    {
+                        "name": "nvme_write_size",
+                        "unit": "B",
+                        "buckets": [{"from": 131072, "count": 42}],
+                    },
+                ],
+            )
+        ]
+        parsed = render.parse_entry(raw)
+        tree = render.Tree(
+            project="linux",
+            commit="v7.3",
+            series=None,
+            build=render.Build(("defconfig",), "x86_64", "gcc"),
+            config=None,
+            recorded=None,
+            records={"kvcache-bench/lmcache-fs/nvme/swebench": parsed},
+            runs={"kvcache-bench/lmcache-fs/nvme/swebench": (parsed,)},
+        )
+        page = render.Page(tree=tree, series=None, base=None, comparisons={})
+        html = render.compare_payload_html(
+            page, "kvcache-bench/lmcache-fs/nvme/swebench", parsed, "r-kv-1", None
+        )
+        start = html.index('class="compare-data">') + len('class="compare-data">')
+        payload = json.loads(html[start : html.index("</script>", start)])
+        hists = payload["histograms"]
+        self.assertEqual(
+            hists["buddyinfo_free_blocks"],
+            {
+                "unit": "B",
+                "monitor": "buddyinfo",
+                "kind": "delta",
+                "runs": 1,
+                "buckets": [["4 KiB", -15, 4096, -1]],
+            },
+        )
+        self.assertEqual(
+            hists["nvme_write_size"],
+            {
+                "unit": "B",
+                "monitor": "nvme_tp_monitor",
+                "kind": "counts",
+                "runs": 1,
+                "buckets": [["128 KiB", 42, 131072, -1]],
+            },
+        )
+        self.assertEqual(
+            hists["syscall_calls"],
+            {
+                "unit": "count",
+                "monitor": "syscall_monitor",
+                "kind": "category",
+                "runs": 1,
+                "buckets": [["read", 100], ["write", 50]],
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
