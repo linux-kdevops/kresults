@@ -6117,8 +6117,11 @@ def shared_differing(comparisons: Iterable[Comparison | None]) -> str:
 
 
 def shared_tools(entries: Iterable[Entry | None]) -> str:
-    """The tools line every record among the entries has, or "" where they differ."""
-    lines = {tools_html(entry) for entry in entries if isinstance(entry, Record)}
+    """The tools line every record among several entries has, or "" otherwise."""
+    records = [entry for entry in entries if isinstance(entry, Record)]
+    if len(records) <= 1:
+        return ""
+    lines = {tools_html(entry) for entry in records}
     return lines.pop() if len(lines) == 1 else ""
 
 

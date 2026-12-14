@@ -2538,14 +2538,16 @@ class Links(unittest.TestCase):
             "make/modules": parsed(),
             "sparse/x": parsed(),
             "sparse/y": linked,
+            "b4/am": parsed(),
         }
         page = render.tree_page(render.Page(tree(records), None, None, {}), "")
         line = render.tools_html(parsed())
-        self.assertEqual(page.count("<dt>Tools</dt><dd>clang "), 3)
+        self.assertEqual(page.count("<dt>Tools</dt><dd>clang "), 4)
         self.assertEqual(page.count(f"<h2>make</h2>{line}<div><details"), 1)
-        self.assertEqual(page.count(f"</p>{line}"), 1)
+        self.assertEqual(page.count(f"</p>{line}"), 2)
         self.assertEqual(page.count("</p>" + render.tools_html(linked)), 1)
         self.assertIn("<h2>sparse</h2><div><details", page)
+        self.assertIn("<h2>b4</h2><div><details", page)
 
 
 def linux(commit: str) -> render.Tree:
@@ -7646,13 +7648,11 @@ class Format(unittest.TestCase):
     def test_resources_on_a_page(self) -> None:
         build = self.page("linux", self.DIRTY, self.HOST, "index.html")
         sep = '<span class="sep">\N{MIDDLE DOT}</span>'
-        self.assertIn(
-            '<h2>make</h2><dl class="meta"><dt>Tools</dt><dd>tool 1.0'
-            ' <span class="muted">(v1.0)</span></dd></dl>',
-            build,
-        )
+        self.assertIn("<h2>make</h2><div><details", build)
         self.assertIn(
             '<p class="step mono"><span class="prompt">$</span> make</p>'
+            '<dl class="meta"><dt>Tools</dt><dd>tool 1.0'
+            ' <span class="muted">(v1.0)</span></dd></dl>'
             '<dl class="meta"><div class="meta-row" id="r-make-all-meta-run">'
             '<dt>Run<a class="field-link" href="#r-make-all-meta-run"'
             ' title="Link to Run" aria-label="Link to Run"></a></dt>'
