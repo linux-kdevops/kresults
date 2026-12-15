@@ -572,6 +572,82 @@ def check_json(file: Path, place: Place) -> Iterator[str]:
         yield from check_logs(file, place, cast("Record", fields))
 
 
+REPORT_SCOPE_SEG = re.compile(r"^[A-Za-z0-9._@:+-]+$")
+
+
+def _valid_scope_item(item: str) -> bool:
+    if not item:
+        return False
+    segs = item.split("/")
+    return all(
+        seg not in (".", "..") and REPORT_SCOPE_SEG.fullmatch(seg) for seg in segs
+    )
+
+
+def _split_report_frontmatter(
+    text: str,
+) -> tuple[list[str] | None, bool]:
+    cleaned = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip()
+    if not cleaned:
+        return None, False
+    lines = cleaned.splitlines()
+    if lines[0].strip() != "---":
+        return None, False
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            return lines[1:idx], False
+    return None, True
+
+
+def _check_scope_inline(rest: str, scopes: list[str]) -> Iterator[str]:
+    for item in rest.split(","):
+        part = item.strip()
+        if not part:
+            yield "has an empty entry in report scope"
+        elif not _valid_scope_item(part):
+            yield f"has invalid report scope {part!r}"
+        else:
+            scopes.append(part)
+
+
+def _check_report_frontmatter(header: list[str]) -> Iterator[str]:
+    in_scope = False
+    saw_scope = False
+    had_error = False
+    scopes: list[str] = []
+    for raw in header:
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("scope:"):
+            if saw_scope:
+                yield "has duplicate scope in frontmatter"
+                had_error = True
+                in_scope = False
+                continue
+            saw_scope = True
+            rest = line[6:].strip()
+            in_scope = not rest
+            if rest:
+                for err in _check_scope_inline(rest, scopes):
+                    yield err
+                    had_error = True
+        elif in_scope and (line == "-" or line.startswith(("- ", "-\t"))):
+            part = line[1:].strip()
+            if not _valid_scope_item(part):
+                yield f"has invalid report scope {part!r}"
+                had_error = True
+            else:
+                scopes.append(part)
+        else:
+            key = line.split(":", 1)[0].strip()
+            yield f"has unknown frontmatter line {key!r}"
+            had_error = True
+            in_scope = False
+    if not had_error and (not saw_scope or not scopes):
+        yield "has an empty report scope"
+
+
 def check_report(file: Path) -> Iterator[str]:
     """Yield problems in a commit's Markdown report."""
     try:
@@ -581,6 +657,12 @@ def check_report(file: Path) -> Iterator[str]:
         return
     if HOME.search(text):
         yield "names a home directory; write it as ~"
+    header, unclosed = _split_report_frontmatter(text)
+    if unclosed:
+        yield "has an unclosed frontmatter block"
+        return
+    if header is not None:
+        yield from _check_report_frontmatter(header)
 
 
 def check_file(file: Path, place: Place | None) -> Iterator[str]:

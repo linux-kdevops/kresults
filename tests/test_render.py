@@ -8972,6 +8972,52 @@ class PairedDiffs(unittest.TestCase):
         self.assertIn("<td><code>mdts=9</code></td><td>252</td>", html)
         self.assertEqual(render.report_html("<!-- comment only -->"), "")
 
+    def test_report_html_scoped_frontmatter(self) -> None:
+        """Parse optional report.md scope frontmatter and filter by page keys."""
+        md = (
+            "<!-- SPDX-License-Identifier: copyleft-next-0.3.1 -->\n"
+            "---\n"
+            "scope: syscall-replay, kvcache-bench/lmcache-fs\n"
+            "---\n\n"
+            "# Scoped findings\n\n"
+            "Details.\n"
+        )
+        scopes, body = render.parse_report(md)
+        self.assertEqual(scopes, ("syscall-replay", "kvcache-bench/lmcache-fs"))
+        self.assertTrue(body.startswith("# Scoped findings"))
+        self.assertTrue(render.report_matches(scopes, "syscall-replay"))
+        self.assertTrue(render.report_matches(scopes, "syscall-replay/qemu-nvme"))
+        self.assertTrue(render.report_matches(scopes, "kvcache-bench/lmcache-fs/run-1"))
+        self.assertFalse(render.report_matches(scopes, "syscall-replay2/foo"))
+        self.assertFalse(render.report_matches(scopes, "blktests/nvme"))
+
+        matched = render.report_html(md, keys=("syscall-replay/qemu-nvme",))
+        self.assertIn(
+            'data-report-scope="syscall-replay,kvcache-bench/lmcache-fs" hidden',
+            matched,
+        )
+        self.assertIn("<h3>Scoped findings</h3>", matched)
+        self.assertNotIn("scope:", matched)
+        self.assertEqual(render.report_html(md, keys=("blktests/nvme",)), "")
+        self.assertEqual(render.report_html(md, keys=()), "")
+
+        list_md = "---\nscope:\n  - syscall-replay\n  -\tfio/nvme\n---\n\n# List\n"
+        self.assertEqual(
+            render.parse_report(list_md)[0], ("syscall-replay", "fio/nvme")
+        )
+
+        # Plain report containing a --- horizontal rule is not treated as frontmatter.
+        hr_md = "# Title\n\n---\n\nAfter rule.\n"
+        self.assertEqual(render.parse_report(hr_md), ((), hr_md.strip()))
+
+        # Scoped report with a table keeps <div class="scroll"><table>.
+        tbl_md = (
+            "---\nscope: syscall-replay\n---\n\n"
+            "# Sweep\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+        )
+        tbl_html = render.report_html(tbl_md, keys=("syscall-replay/run",))
+        self.assertIn('<div class="scroll"><table>', tbl_html)
+
 
 class SplitTargets(unittest.TestCase):
     """Preserve distinct target configs inside a single measured entry."""

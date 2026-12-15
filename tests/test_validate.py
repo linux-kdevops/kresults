@@ -1468,6 +1468,49 @@ class Validate(unittest.TestCase):
                 b_run["resources"] = bad_res
                 self.assertTrue(problems(broken))
 
+    def test_report_frontmatter_scope(self) -> None:
+        report_path = "linux/v1.2/v1.2/report.md"
+        good_cases = (
+            "<!-- SPDX-License-Identifier: copyleft-next-0.3.1 -->\n\n# Plain\n",
+            "# Plain with rule\n\n---\n\nBody.\n",
+            (
+                "<!-- SPDX-License-Identifier: copyleft-next-0.3.1 -->\n"
+                "---\nscope: syscall-replay\n---\n\n# Scoped\n"
+            ),
+            (
+                "---\nscope:\n  - syscall-replay\n"
+                "  -\tkvcache-bench/lmcache-fs\n---\n\n# List\n"
+            ),
+        )
+        for text in good_cases:
+            with self.subTest(text=text):
+                files = good()
+                files[report_path] = text
+                self.assertEqual(problems(files), [])
+
+        bad_cases = (
+            ("---\nscope: syscall-replay\n# Unclosed\n", "unclosed frontmatter"),
+            ("---\n---\n\n# Empty header\n", "empty report scope"),
+            ("---\nunknown: foo\n---\n\n# Bad key\n", "unknown frontmatter"),
+            ("---\nscope:\n---\n\n# Empty\n", "empty report scope"),
+            (
+                "---\nscope: a,\n---\n\n# Trailing comma\n",
+                "empty entry in report scope",
+            ),
+            ("---\nscope: a\n  - b\n---\n\n# Mixed\n", "unknown frontmatter"),
+            ("---\nscope: a\nscope: b\n---\n\n# Dup\n", "duplicate scope"),
+            ("---\nscope:\n  -\n---\n\n# Bare dash\n", "invalid report scope"),
+            ("---\nscope: /leading\n---\n\n# Leading slash\n", "invalid report scope"),
+            ("---\nscope: trailing/\n---\n\n# Trailing\n", "invalid report scope"),
+            ("---\nscope: a//b\n---\n\n# Double slash\n", "invalid report scope"),
+            ("---\nscope: bad scope\n---\n\n# Space\n", "invalid report scope"),
+        )
+        for text, expected in bad_cases:
+            with self.subTest(expected=expected):
+                files = good()
+                files[report_path] = text
+                self.assert_problem(files, report_path, expected)
+
 
 if __name__ == "__main__":
     unittest.main()

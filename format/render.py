@@ -443,17 +443,25 @@ details.histograms details[data-monitor].highlighted:target {
 .note { padding: 4px 8px; overflow-wrap: anywhere; }
 section.report { margin: 12px 0 18px; padding: 12px 16px;
   border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+section.report[hidden] { display: none; }
 section.report h2 { margin-top: 0; }
-section.report h3, section.report h4 { margin: 12px 0 6px; font-size: 1em; }
-section.report p { margin: 6px 0; line-height: 1.5; }
-section.report ul { margin: 6px 0 6px 20px; padding: 0; }
-section.report li { margin: 3px 0; line-height: 1.5; }
-section.report pre { padding: 8px 10px; background: var(--code-bg);
+section.report h3, section.report h4,
+.cmp-report-body h3, .cmp-report-body h4 { margin: 12px 0 6px; font-size: 1em; }
+.cmp-report-body h3:first-child { margin-top: 2px; }
+section.report p, .cmp-report-body p { margin: 6px 0; line-height: 1.5; }
+section.report ul, .cmp-report-body ul { margin: 6px 0 6px 20px; padding: 0; }
+section.report li, .cmp-report-body li { margin: 3px 0; line-height: 1.5; }
+section.report pre, .cmp-report-body pre { padding: 8px 10px;
+  background: var(--code-bg);
   border-radius: 4px; overflow-x: auto; font-size: 0.9em; }
-section.report table { margin: 8px 0; width: 100%; border-collapse: collapse; }
-section.report th, section.report td { padding: 4px 8px;
+section.report table, .cmp-report-body table { margin: 8px 0; width: 100%;
+  border-collapse: collapse; }
+section.report th, section.report td,
+.cmp-report-body th, .cmp-report-body td { padding: 4px 8px;
   border-bottom: 1px solid var(--border-light); text-align: left; }
-section.report th { font-weight: 600; }
+section.report th, .cmp-report-body th { font-weight: 600; }
+.cmp-report-body { padding: 8px 12px;
+  border-top: 1px solid var(--border-light); font-size: .92em; }
 .step { padding: 6px 8px; background: var(--code-bg);
   border-top: 1px solid var(--border-light);
   border-bottom: 1px solid var(--border-light); overflow-wrap: anywhere; }
@@ -652,14 +660,15 @@ body.has-compare-bar { padding-bottom: 64px; }
 @media (max-width: 680px) { .cmp-cards { grid-template-columns: 1fr; } }
 .cmp-card { padding: 10px 12px; border: 1px solid var(--border-light);
   border-radius: 6px; background: var(--card-bg); min-width: 0; }
-.cmp-card-top { display: flex; align-items: baseline;
-  gap: 8px; margin-bottom: 6px; }
+.cmp-card-top { display: flex; flex-wrap: wrap; align-items: center;
+  gap: 6px; margin-bottom: 6px; }
 .cmp-card-meta { display: flex; flex-wrap: wrap; align-items: center;
   gap: 6px; margin-bottom: 6px; }
 .cmp-tag { display: inline-block; padding: 1px 7px; border-radius: 4px;
   font-size: .8em; font-weight: 700; border: 1px solid var(--link);
   color: var(--text);
   background: color-mix(in srgb, var(--link) 14%, transparent); }
+.cmp-card-title-row { margin-bottom: 6px; }
 .cmp-card-title { font-weight: 600; font-size: .95em;
   overflow-wrap: anywhere; }
 .cmp-card-sub { font-size: .82em; color: var(--text-muted);
@@ -736,6 +745,167 @@ COMPARE = """\
   }
   function isLocal(x) {
     return !!(x && local.has(x.id) && local.get(x.id).page === x.page);
+  }
+
+  const REPORT_TAGS = new Set([
+    "DIV", "H3", "H4", "H5", "H6", "P", "UL", "OL", "LI", "TABLE", "THEAD",
+    "TBODY", "TR", "TH", "TD", "CODE", "PRE", "STRONG", "EM", "A",
+    "BLOCKQUOTE", "HR", "BR", "SPAN",
+  ]);
+  const reportCache = new Map();
+  const reportPending = new Map();
+
+  function safeReportHref(href, basePath) {
+    if (typeof href !== "string") return "";
+    const trimmed = href.trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("#")) {
+      const frag = trimmed.slice(1);
+      if (/[\\x00-\\x1f\\x7f\\\\]/.test(frag)) return "";
+      if (!basePath || basePath === location.pathname) return trimmed;
+      return safePath(basePath) ? basePath + trimmed : "";
+    }
+    if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+      try {
+        const u = new URL(trimmed);
+        return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
+      } catch {
+        return "";
+      }
+    }
+    if (trimmed.startsWith("./") || trimmed.startsWith("../")) {
+      if (
+        !basePath ||
+        !safePath(basePath) ||
+        !location.origin ||
+        location.origin === "null"
+      ) {
+        return "";
+      }
+      try {
+        const u = new URL(trimmed, new URL(basePath, location.origin));
+        if (u.origin !== location.origin || !safePath(u.pathname)) return "";
+        const frag = u.hash ? u.hash.slice(1) : "";
+        if (/[\\x00-\\x1f\\x7f\\\\]/.test(frag)) return "";
+        return u.pathname + u.hash;
+      } catch {
+        return "";
+      }
+    }
+    if (safePath(trimmed)) return trimmed;
+    const hashIdx = trimmed.indexOf("#");
+    if (hashIdx > 0 && safePath(trimmed.slice(0, hashIdx))) {
+      const frag = trimmed.slice(hashIdx + 1);
+      if (!/[\\x00-\\x1f\\x7f\\\\]/.test(frag)) return trimmed;
+    }
+    return "";
+  }
+
+  function cloneReportNode(node, basePath, bindEvents) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return document.createTextNode(node.textContent || "");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
+    const tag = node.tagName;
+    if (!REPORT_TAGS.has(tag)) return null;
+    const copy = document.createElement(tag.toLowerCase());
+    if (tag === "DIV" && node.classList && node.classList.contains("scroll")) {
+      copy.className = "scroll";
+    }
+    if (tag === "A") {
+      const href = safeReportHref(node.getAttribute("href"), basePath);
+      if (href) {
+        copy.setAttribute("href", href);
+        if (href.startsWith("http://") || href.startsWith("https://")) {
+          copy.setAttribute("rel", "noopener");
+        } else if (bindEvents && href.startsWith("#")) {
+          copy.addEventListener("click", () => panel.close("jump"));
+        }
+      }
+    }
+    for (const child of node.childNodes) {
+      const c = cloneReportNode(child, basePath, bindEvents);
+      if (c) copy.appendChild(c);
+    }
+    return copy;
+  }
+
+  function extractReport(doc, basePath) {
+    const sec = doc.getElementById("report");
+    if (!sec) return null;
+    const scopes = (sec.getAttribute("data-report-scope") || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const h3 = sec.querySelector("h3");
+    const title = h3 && h3.textContent ? h3.textContent.trim() : "";
+    const nodes = [];
+    for (const child of sec.children) {
+      if (child.tagName === "H2") continue;
+      const cloned = cloneReportNode(child, basePath, false);
+      if (cloned) nodes.push(cloned);
+    }
+    if (!nodes.length) return null;
+    return { title, scopes, basePath, nodes };
+  }
+
+  function reportMatchesItem(rep, item) {
+    if (!rep || !item) return false;
+    if (!rep.scopes.length) return true;
+    const label = item.label || "";
+    return rep.scopes.some((p) => label === p || label.startsWith(p + "/"));
+  }
+
+  const localReport = extractReport(document, location.pathname);
+  if (safePath(location.pathname)) {
+    reportCache.set(location.pathname, localReport);
+  }
+
+  function getCachedReport(item) {
+    if (!item) return null;
+    if (isLocal(item)) return localReport;
+    return safePath(item.path) && reportCache.has(item.path)
+      ? reportCache.get(item.path)
+      : null;
+  }
+
+  function fetchHtmlDoc(path) {
+    if (!safePath(path)) return Promise.resolve(null);
+    return fetch(path, { credentials: "same-origin" })
+      .then((res) => {
+        if (!res.ok) return "";
+        const ct = res.headers.get("content-type") || "";
+        if (!ct.includes("text/html")) return "";
+        if (
+          res.url &&
+          location.origin !== "null" &&
+          new URL(res.url).origin !== location.origin
+        ) {
+          return "";
+        }
+        return res.text();
+      })
+      .then((html) => {
+        if (!html) return null;
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        if (!reportCache.has(path)) {
+          reportCache.set(path, extractReport(doc, path));
+        }
+        return doc;
+      })
+      .catch(() => null);
+  }
+
+  function fetchReport(path) {
+    if (!safePath(path)) return Promise.resolve(null);
+    if (reportCache.has(path)) return Promise.resolve(reportCache.get(path));
+    if (reportPending.has(path)) return reportPending.get(path);
+    const req = fetchHtmlDoc(path).then(() => {
+      reportPending.delete(path);
+      return reportCache.get(path) || null;
+    });
+    reportPending.set(path, req);
+    return req;
   }
 
   let pinnedA = loadA();
@@ -868,6 +1038,7 @@ COMPARE = """\
     let cfgDetails = null;
     let monDetails = null;
     let histDetails = null;
+    const reportDetailsMap = new Map();
 
     const changedBtn = el("button", "compare-btn", "Changed only");
     changedBtn.type = "button";
@@ -882,6 +1053,10 @@ COMPARE = """\
     const swapBtn = el("button", "compare-btn", "Swap A ↔ B");
     swapBtn.type = "button";
     swapBtn.addEventListener("click", () => {
+      const reportOpen = {};
+      for (const [k, det] of reportDetailsMap.entries()) {
+        reportOpen[k] = det.open;
+      }
       const saved = {
         q: filter.value,
         showAllCfg,
@@ -892,6 +1067,7 @@ COMPARE = """\
         cfgOpen: cfgDetails ? cfgDetails.open : true,
         monOpen: monDetails ? monDetails.open : false,
         histOpen: histDetails ? histDetails.open : false,
+        reportOpen,
       };
       const tmp = pinnedA;
       pinnedA = currentB;
@@ -949,24 +1125,39 @@ COMPARE = """\
 
     function makeCard(tag, item) {
       const card = el("div", "cmp-card");
+      const cfg = item.config || {};
       const top = el("div", "cmp-card-top");
       top.appendChild(el("span", "cmp-tag", tag));
+      if (Object.hasOwn(cfg, "status") && cfg.status) {
+        const kind =
+          cfg.status === "pass"
+            ? "pass"
+            : cfg.status === "fail" || cfg.status === "error"
+              ? "fail"
+              : "skip";
+        top.appendChild(el("span", "badge " + kind, cfg.status));
+      }
+      if (item.took) top.appendChild(el("span", "muted", item.took));
+      card.appendChild(top);
+
+      const titleRow = el("div", "cmp-card-title-row");
       if (isLocal(item)) {
         const link = el("a", "mono cmp-card-title", item.label);
         link.href = "#" + item.id;
+        link.setAttribute("aria-label", tag + ": " + item.label);
         link.addEventListener("click", () => panel.close("jump"));
-        top.appendChild(link);
+        titleRow.appendChild(link);
       } else if (safePath(item.path)) {
         const link = el("a", "mono cmp-card-title", item.label);
         link.href = item.path + "#" + item.id;
-        top.appendChild(link);
+        link.setAttribute("aria-label", tag + ": " + item.label);
+        titleRow.appendChild(link);
       } else {
-        top.appendChild(el("span", "mono cmp-card-title", item.label));
+        titleRow.appendChild(el("span", "mono cmp-card-title", item.label));
       }
-      card.appendChild(top);
+      card.appendChild(titleRow);
 
       const meta = el("div", "cmp-card-meta");
-      const cfg = item.config || {};
       if (Object.hasOwn(cfg, "model") && cfg.model) {
         meta.appendChild(makeChip("model", cfg.model));
       }
@@ -982,16 +1173,6 @@ COMPARE = """\
       if (Object.hasOwn(cfg, "shape") && cfg.shape) {
         meta.appendChild(makeChip("shape", cfg.shape));
       }
-      if (Object.hasOwn(cfg, "status") && cfg.status) {
-        const kind =
-          cfg.status === "pass"
-            ? "pass"
-            : cfg.status === "fail" || cfg.status === "error"
-              ? "fail"
-              : "skip";
-        meta.appendChild(el("span", "badge " + kind, cfg.status));
-      }
-      if (item.took) meta.appendChild(el("span", "muted", item.took));
       if (meta.childNodes.length) card.appendChild(meta);
 
       card.appendChild(el("div", "mono cmp-card-sub", item.page));
@@ -1002,6 +1183,92 @@ COMPARE = """\
     cards.appendChild(makeCard("A", pinnedA));
     cards.appendChild(makeCard("B", currentB));
     panel.appendChild(cards);
+
+    const reportsBox = el("div", "cmp-reports");
+    panel.appendChild(reportsBox);
+    const prevReportOpen = Object.assign(
+      Object.create(null),
+      prev.reportOpen || {}
+    );
+    const activeA = pinnedA;
+    const activeB = currentB;
+
+    function fillReports() {
+      for (const [k, det] of reportDetailsMap.entries()) {
+        prevReportOpen[k] = det.open;
+      }
+      reportsBox.textContent = "";
+      reportDetailsMap.clear();
+      const repA = getCachedReport(activeA);
+      const repB = getCachedReport(activeB);
+      const matchA = reportMatchesItem(repA, activeA);
+      const matchB = reportMatchesItem(repB, activeB);
+      const samePage = !!(
+        (isLocal(activeA) && isLocal(activeB)) ||
+        (activeA.path && activeB.path && activeA.path === activeB.path)
+      );
+      const list = [];
+      if (samePage) {
+        const rep = repA || repB;
+        if (rep && (matchA || matchB)) {
+          list.push({
+            key: "both",
+            heading: rep.title ? "Report: " + rep.title : "Report",
+            rep,
+          });
+        }
+      } else {
+        if (matchA) {
+          list.push({
+            key: "A",
+            heading: repA.title ? "Report (A): " + repA.title : "Report (A)",
+            rep: repA,
+          });
+        }
+        if (matchB) {
+          list.push({
+            key: "B",
+            heading: repB.title ? "Report (B): " + repB.title : "Report (B)",
+            rep: repB,
+          });
+        }
+      }
+      for (const item of list) {
+        const stateKey = item.rep.basePath || item.key;
+        const det = el("details", "cmp-details cmp-report");
+        det.open = !!prevReportOpen[stateKey];
+        det.appendChild(el("summary", "", item.heading));
+        const body = el("div", "cmp-report-body");
+        for (const n of item.rep.nodes) {
+          const cloned = cloneReportNode(n, item.rep.basePath, true);
+          if (cloned) body.appendChild(cloned);
+        }
+        det.appendChild(body);
+        reportsBox.appendChild(det);
+        reportDetailsMap.set(stateKey, det);
+      }
+    }
+
+    fillReports();
+    const missingPaths = [];
+    for (const it of [activeA, activeB]) {
+      if (
+        it &&
+        !isLocal(it) &&
+        safePath(it.path) &&
+        !reportCache.has(it.path) &&
+        !missingPaths.includes(it.path)
+      ) {
+        missingPaths.push(it.path);
+      }
+    }
+    if (missingPaths.length) {
+      Promise.all(missingPaths.map(fetchReport)).then(() => {
+        if (pinnedA === activeA && currentB === activeB && panel.open) {
+          fillReports();
+        }
+      });
+    }
 
     cfgDetails = el("details", "cmp-details");
     cfgDetails.open = prev.cfgOpen !== undefined ? prev.cfgOpen : true;
@@ -1611,35 +1878,19 @@ COMPARE = """\
     if (path === location.pathname && local.has(id)) {
       return Promise.resolve(local.get(id));
     }
-    return fetch(path, { credentials: "same-origin" })
-      .then((res) => {
-        if (!res.ok) return "";
-        const ct = res.headers.get("content-type") || "";
-        if (!ct.includes("text/html")) return "";
-        if (
-          res.url &&
-          location.origin !== "null" &&
-          new URL(res.url).origin !== location.origin
-        ) {
-          return "";
-        }
-        return res.text();
-      })
-      .then((html) => {
-        if (!html) return null;
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        for (const sc of doc.querySelectorAll("script.compare-data")) {
-          try {
-            const d = JSON.parse(sc.textContent || "{}");
-            if (validItem(d) && d.id === id) {
-              d.path = path;
-              return d;
-            }
-          } catch {}
-        }
-        return null;
-      })
-      .catch(() => null);
+    return fetchHtmlDoc(path).then((doc) => {
+      if (!doc) return null;
+      for (const sc of doc.querySelectorAll("script.compare-data")) {
+        try {
+          const d = JSON.parse(sc.textContent || "{}");
+          if (validItem(d) && d.id === id) {
+            d.path = path;
+            return d;
+          }
+        } catch {}
+      }
+      return null;
+    });
   }
 
   syncUI();
@@ -9796,10 +10047,60 @@ def _md_block(lines: Sequence[str], idx: int) -> tuple[str, int]:
     return f"<p>{_md_inline(' '.join(para))}</p>", max(end, idx + 1)
 
 
-def report_html(text: str) -> str:
-    """Render an optional commit report.md into a static HTML section."""
+def _parse_report_scopes(header: Sequence[str]) -> tuple[str, ...]:
+    scopes: list[str] = []
+    in_scope = False
+    saw_scope = False
+    for raw in header:
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("scope:"):
+            if saw_scope:
+                in_scope = False
+                continue
+            saw_scope = True
+            rest = line[6:].strip()
+            in_scope = not rest
+            if rest:
+                scopes.extend(p.strip() for p in rest.split(",") if p.strip())
+        elif in_scope and line.startswith(("- ", "-\t")):
+            val = line[1:].strip()
+            if val:
+                scopes.append(val)
+        else:
+            in_scope = False
+    return tuple(scopes)
+
+
+def parse_report(text: str) -> tuple[tuple[str, ...], str]:
+    """Split optional leading --- frontmatter (scope) from a report.md body."""
     cleaned = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip()
     if not cleaned:
+        return (), ""
+    lines = cleaned.splitlines()
+    if lines[0].strip() != "---":
+        return (), cleaned
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            body = "\n".join(lines[idx + 1 :]).strip()
+            return _parse_report_scopes(lines[1:idx]), body
+    return (), cleaned
+
+
+def report_matches(scopes: Sequence[str], key: str) -> bool:
+    """Return True when a report's scope covers a record key (or is unscoped)."""
+    if not scopes:
+        return True
+    return any(key == p or key.startswith(f"{p}/") for p in scopes)
+
+
+def report_html(text: str, keys: Sequence[str] | None = None) -> str:
+    """Render an optional commit report.md into a static HTML section."""
+    scopes, cleaned = parse_report(text)
+    if not cleaned:
+        return ""
+    if keys is not None and scopes and not any(report_matches(scopes, k) for k in keys):
         return ""
     lines = cleaned.splitlines()
     blocks: list[str] = []
@@ -9811,7 +10112,8 @@ def report_html(text: str) -> str:
         html, idx = _md_block(lines, idx)
         blocks.append(html)
     body = "".join(blocks)
-    return f'<section class="report" id="report"><h2>Report</h2>{body}</section>'
+    attrs = f' data-report-scope="{escape(",".join(scopes))}" hidden' if scopes else ""
+    return f'<section class="report" id="report"{attrs}><h2>Report</h2>{body}</section>'
 
 
 def tree_page(page: Page, footer: str) -> str:
@@ -9845,7 +10147,7 @@ def tree_page(page: Page, footer: str) -> str:
         )
         sections += f"<section><h2>{escape(name)}</h2>{shared}{differ}"
         sections += f"<div>{entries}</div></section>"
-    report = report_html(tree.report)
+    report = report_html(tree.report, keys=keys)
     body = (
         back_link(root, tree.project, tree.commit, "index.html")
         + head
