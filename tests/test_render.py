@@ -9001,7 +9001,10 @@ class PairedDiffs(unittest.TestCase):
         self.assertEqual(render.report_html(md, keys=("blktests/nvme",)), "")
         self.assertEqual(render.report_html(md, keys=()), "")
 
-        list_md = "---\nscope:\n  - syscall-replay\n  -\tfio/nvme\n---\n\n# List\n"
+        list_md = (
+            "---\n# SPDX-License-Identifier: copyleft-next-0.3.1\n"
+            "scope:\n  - syscall-replay\n  -\tfio/nvme\n---\n\n# List\n"
+        )
         self.assertEqual(
             render.parse_report(list_md)[0], ("syscall-replay", "fio/nvme")
         )

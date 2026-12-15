@@ -617,7 +617,7 @@ def _check_report_frontmatter(header: list[str]) -> Iterator[str]:
     scopes: list[str] = []
     for raw in header:
         line = raw.strip()
-        if not line:
+        if not line or line.startswith("#"):
             continue
         if line.startswith("scope:"):
             if saw_scope:

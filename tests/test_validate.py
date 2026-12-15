@@ -1478,7 +1478,8 @@ class Validate(unittest.TestCase):
                 "---\nscope: syscall-replay\n---\n\n# Scoped\n"
             ),
             (
-                "---\nscope:\n  - syscall-replay\n"
+                "---\n# SPDX-License-Identifier: copyleft-next-0.3.1\n"
+                "scope:\n  - syscall-replay\n"
                 "  -\tkvcache-bench/lmcache-fs\n---\n\n# List\n"
             ),
         )

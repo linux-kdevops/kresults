@@ -10053,7 +10053,7 @@ def _parse_report_scopes(header: Sequence[str]) -> tuple[str, ...]:
     saw_scope = False
     for raw in header:
         line = raw.strip()
-        if not line:
+        if not line or line.startswith("#"):
             continue
         if line.startswith("scope:"):
             if saw_scope:
