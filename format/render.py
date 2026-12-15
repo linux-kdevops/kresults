@@ -222,8 +222,8 @@ REVISION = re.compile(r"([0-9a-f]{40})(-dirty)?")
 NAME = "kresults"
 HOME = "https://github.com/linux-kdevops/kresults"
 CSP = (
-    "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none';"
-    " form-action 'self'"
+    "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self';"
+    " base-uri 'none'; form-action 'self'"
 )
 
 # The colour tokens, light and dark. The system's preference picks one unless
@@ -673,12 +673,23 @@ COMPARE = """\
 (() => {
   const KEY = "kresults.compareA";
   function safePath(p) {
-    return (
-      typeof p === "string" &&
-      p.startsWith("/") &&
-      !p.startsWith("//") &&
-      !p.includes("\\\\")
-    );
+    if (
+      typeof p !== "string" ||
+      location.protocol === "file:" ||
+      !p.startsWith("/") ||
+      p.startsWith("//") ||
+      /[\\x00-\\x1f\\x7f?#\\\\]/.test(p)
+    ) {
+      return false;
+    }
+    if (location.origin && location.origin !== "null") {
+      try {
+        return new URL(p, location.origin).origin === location.origin;
+      } catch {
+        return false;
+      }
+    }
+    return true;
   }
   const local = new Map();
   for (const script of document.querySelectorAll("script.compare-data")) {
@@ -1589,7 +1600,19 @@ COMPARE = """\
       return Promise.resolve(local.get(id));
     }
     return fetch(path, { credentials: "same-origin" })
-      .then((res) => (res.ok ? res.text() : ""))
+      .then((res) => {
+        if (!res.ok) return "";
+        const ct = res.headers.get("content-type") || "";
+        if (!ct.includes("text/html")) return "";
+        if (
+          res.url &&
+          location.origin !== "null" &&
+          new URL(res.url).origin !== location.origin
+        ) {
+          return "";
+        }
+        return res.text();
+      })
       .then((html) => {
         if (!html) return null;
         const doc = new DOMParser().parseFromString(html, "text/html");
@@ -1613,11 +1636,26 @@ COMPARE = """\
     if (parts.length === 2 && parts[0] && parts[1] && parts[0] !== parts[1]) {
       Promise.all([resolveSpec(parts[0]), resolveSpec(parts[1])]).then(
         ([itemA, itemB]) => {
-          if (itemA && itemB) {
+          if (
+            itemA &&
+            itemB &&
+            !(itemA.id === itemB.id && itemA.page === itemB.page)
+          ) {
             pinnedA = itemA;
             currentB = itemB;
             syncUI();
             renderPanel(false);
+          } else {
+            bar.textContent = "";
+            bar.hidden = false;
+            document.body.classList.add("has-compare-bar");
+            bar.appendChild(
+              el("span", "text-muted-sm", "Could not load A/B comparison target.")
+            );
+            const dismiss = el("button", "compare-btn", "Dismiss");
+            dismiss.type = "button";
+            dismiss.addEventListener("click", () => syncUI());
+            bar.appendChild(dismiss);
           }
         }
       );
