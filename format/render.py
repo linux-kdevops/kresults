@@ -672,11 +672,20 @@ STYLE_HASH = hashlib.sha256(STYLE.encode()).hexdigest()[:8]
 COMPARE = """\
 (() => {
   const KEY = "kresults.compareA";
+  function safePath(p) {
+    return (
+      typeof p === "string" &&
+      p.startsWith("/") &&
+      !p.startsWith("//") &&
+      !p.includes("\\\\")
+    );
+  }
   const local = new Map();
   for (const script of document.querySelectorAll("script.compare-data")) {
     try {
       const data = JSON.parse(script.textContent || "{}");
       if (data && typeof data.id === "string" && typeof data.page === "string") {
+        if (safePath(location.pathname)) data.path = location.pathname;
         local.set(data.id, data);
       }
     } catch {}
@@ -720,7 +729,8 @@ COMPARE = """\
   if (isLocal(pinnedA)) pinnedA = local.get(pinnedA.id);
   let currentB = null;
   let lastTrigger = null;
-  if (!local.size && !pinnedA) return;
+  const compareParam = new URLSearchParams(location.search).get("compare");
+  if (!local.size && !pinnedA && !compareParam) return;
 
   function isNum(v) {
     return typeof v === "number" && Number.isFinite(v);
@@ -881,13 +891,20 @@ COMPARE = """\
     tools.appendChild(changedBtn);
     tools.appendChild(sortBtn);
     tools.appendChild(swapBtn);
-    if (isLocal(pinnedA) && isLocal(currentB)) {
+    function specFor(item) {
+      if (isLocal(item)) return item.id;
+      if (safePath(item.path)) return item.path + "#" + item.id;
+      return "";
+    }
+    const specA = specFor(pinnedA);
+    const specB = specFor(currentB);
+    if (specA && specB) {
       const copyBtn = el("button", "compare-btn", "Copy link");
       copyBtn.type = "button";
       copyBtn.addEventListener("click", () => {
         const u = new URL(location.href);
         u.hash = "";
-        u.searchParams.set("compare", pinnedA.id + "," + currentB.id);
+        u.searchParams.set("compare", specA + "," + specB);
         const clip = navigator.clipboard;
         if (!clip || !clip.writeText) {
           copyBtn.textContent = "Copy unsupported";
@@ -928,6 +945,10 @@ COMPARE = """\
         const link = el("a", "mono cmp-card-title", item.label);
         link.href = "#" + item.id;
         link.addEventListener("click", () => panel.close("jump"));
+        top.appendChild(link);
+      } else if (safePath(item.path)) {
+        const link = el("a", "mono cmp-card-title", item.label);
+        link.href = item.path + "#" + item.id;
         top.appendChild(link);
       } else {
         top.appendChild(el("span", "mono cmp-card-title", item.label));
@@ -1505,7 +1526,15 @@ COMPARE = """\
     bar.hidden = false;
     document.body.classList.add("has-compare-bar");
     bar.appendChild(el("span", "", "Baseline A: "));
-    bar.appendChild(el("strong", "mono", pinnedA.label));
+    if (safePath(pinnedA.path)) {
+      const aLink = el("a", "mono", pinnedA.label);
+      aLink.href = isLocal(pinnedA)
+        ? "#" + pinnedA.id
+        : pinnedA.path + "#" + pinnedA.id;
+      bar.appendChild(aLink);
+    } else {
+      bar.appendChild(el("strong", "mono", pinnedA.label));
+    }
     bar.appendChild(el("span", "text-muted-sm", "(" + pinnedA.page + ")"));
     if (currentB) {
       const openBtn = el("button", "compare-btn", "Show A/B");
@@ -1550,18 +1579,48 @@ COMPARE = """\
     }
   });
 
+  function resolveSpec(spec) {
+    const hash = spec.indexOf("#");
+    if (hash === -1) return Promise.resolve(local.get(spec) || null);
+    const path = spec.slice(0, hash);
+    const id = spec.slice(hash + 1);
+    if (!id || !safePath(path)) return Promise.resolve(null);
+    if (path === location.pathname && local.has(id)) {
+      return Promise.resolve(local.get(id));
+    }
+    return fetch(path, { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.text() : ""))
+      .then((html) => {
+        if (!html) return null;
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        for (const sc of doc.querySelectorAll("script.compare-data")) {
+          try {
+            const d = JSON.parse(sc.textContent || "{}");
+            if (validItem(d) && d.id === id) {
+              d.path = path;
+              return d;
+            }
+          } catch {}
+        }
+        return null;
+      })
+      .catch(() => null);
+  }
+
   syncUI();
-  const param = new URLSearchParams(location.search).get("compare");
-  if (param) {
-    const parts = param.split(",");
-    if (parts.length === 2 && parts[0] !== parts[1]) {
-      const [aId, bId] = parts;
-      if (local.has(aId) && local.has(bId)) {
-        pinnedA = local.get(aId);
-        currentB = local.get(bId);
-        syncUI();
-        renderPanel(false);
-      }
+  if (compareParam) {
+    const parts = compareParam.split(",");
+    if (parts.length === 2 && parts[0] && parts[1] && parts[0] !== parts[1]) {
+      Promise.all([resolveSpec(parts[0]), resolveSpec(parts[1])]).then(
+        ([itemA, itemB]) => {
+          if (itemA && itemB) {
+            pinnedA = itemA;
+            currentB = itemB;
+            syncUI();
+            renderPanel(false);
+          }
+        }
+      );
     }
   }
 })();
@@ -4431,7 +4490,8 @@ def html_page(
 ) -> str:
     js = f'\n<script src="{url(root, "theme.js")}"></script>'
     js += "".join(
-        f'\n<script src="{url(root, script)}" defer></script>' for script in scripts
+        f'\n<script src="{url(root, script)}" defer></script>'
+        for script in dict.fromkeys((*scripts, "compare.js"))
     )
     return f"""<!doctype html>
 <html lang="en">
