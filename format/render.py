@@ -619,7 +619,7 @@ body.has-compare-bar { padding-bottom: 64px; }
 .cmp-head h2 { margin: 0; font-size: 1.15em; }
 .cmp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cmp-filter { padding: 4px 8px; font: inherit; font-size: .88em;
-  color: var(--text); background: var(--card-bg);
+  min-width: 220px; color: var(--text); background: var(--card-bg);
   border: 1px solid var(--border); border-radius: 4px; }
 .cmp-good { color: var(--status-reviewed); font-weight: 600; }
 .cmp-bad { color: var(--status-failed); font-weight: 600; }
@@ -652,8 +652,10 @@ body.has-compare-bar { padding-bottom: 64px; }
 @media (max-width: 680px) { .cmp-cards { grid-template-columns: 1fr; } }
 .cmp-card { padding: 10px 12px; border: 1px solid var(--border-light);
   border-radius: 6px; background: var(--card-bg); min-width: 0; }
-.cmp-card-top { display: flex; flex-wrap: wrap; align-items: center;
-  gap: 6px; margin-bottom: 4px; }
+.cmp-card-top { display: flex; align-items: baseline;
+  gap: 8px; margin-bottom: 6px; }
+.cmp-card-meta { display: flex; flex-wrap: wrap; align-items: center;
+  gap: 6px; margin-bottom: 6px; }
 .cmp-tag { display: inline-block; padding: 1px 7px; border-radius: 4px;
   font-size: .8em; font-weight: 700; border: 1px solid var(--link);
   color: var(--text);
@@ -938,20 +940,17 @@ COMPARE = """\
     head.appendChild(tools);
     panel.appendChild(head);
 
+    function makeChip(k, v) {
+      const chip = el("span", "chip");
+      chip.appendChild(el("span", "muted", k));
+      chip.appendChild(document.createTextNode(" " + v));
+      return chip;
+    }
+
     function makeCard(tag, item) {
       const card = el("div", "cmp-card");
       const top = el("div", "cmp-card-top");
       top.appendChild(el("span", "cmp-tag", tag));
-      const cfg = item.config || {};
-      if (Object.hasOwn(cfg, "status") && cfg.status) {
-        const stCls =
-          cfg.status === "pass"
-            ? "cmp-good"
-            : cfg.status === "fail" || cfg.status === "error"
-              ? "cmp-bad"
-              : "text-muted-sm";
-        top.appendChild(el("span", stCls, cfg.status));
-      }
       if (isLocal(item)) {
         const link = el("a", "mono cmp-card-title", item.label);
         link.href = "#" + item.id;
@@ -965,24 +964,37 @@ COMPARE = """\
         top.appendChild(el("span", "mono cmp-card-title", item.label));
       }
       card.appendChild(top);
-      card.appendChild(el("div", "mono cmp-card-sub", item.page));
-      const hints = [];
-      if (Object.hasOwn(cfg, "model") && cfg.model) hints.push(cfg.model);
+
+      const meta = el("div", "cmp-card-meta");
+      const cfg = item.config || {};
+      if (Object.hasOwn(cfg, "model") && cfg.model) {
+        meta.appendChild(makeChip("model", cfg.model));
+      }
       if (Object.hasOwn(cfg, "device.model") && cfg["device.model"]) {
-        hints.push(cfg["device.model"]);
+        meta.appendChild(makeChip("device", cfg["device.model"]));
       }
       if (
         Object.hasOwn(cfg, "queue.logical_block_size") &&
         cfg["queue.logical_block_size"]
       ) {
-        hints.push("LBS " + cfg["queue.logical_block_size"] + " B");
+        meta.appendChild(makeChip("LBS", cfg["queue.logical_block_size"] + " B"));
       }
       if (Object.hasOwn(cfg, "shape") && cfg.shape) {
-        hints.push("shape " + cfg.shape);
+        meta.appendChild(makeChip("shape", cfg.shape));
       }
-      if (hints.length) {
-        card.appendChild(el("div", "cmp-card-sub", hints.join(" · ")));
+      if (Object.hasOwn(cfg, "status") && cfg.status) {
+        const kind =
+          cfg.status === "pass"
+            ? "pass"
+            : cfg.status === "fail" || cfg.status === "error"
+              ? "fail"
+              : "skip";
+        meta.appendChild(el("span", "badge " + kind, cfg.status));
       }
+      if (item.took) meta.appendChild(el("span", "muted", item.took));
+      if (meta.childNodes.length) card.appendChild(meta);
+
+      card.appendChild(el("div", "mono cmp-card-sub", item.page));
       return card;
     }
 
@@ -9592,6 +9604,7 @@ def compare_payload_html(
         "id": anchor,
         "label": key,
         "page": f"{page.tree.project}/{page.tree.commit}/{page.tree.named}",
+        "took": lasting(entry.seconds),
         "config": _compare_config(page, entry, model),
         "metrics": metrics,
         "scopes": _compare_scopes(entry, metrics, histograms),
