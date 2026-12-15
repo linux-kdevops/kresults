@@ -8948,6 +8948,30 @@ class PairedDiffs(unittest.TestCase):
                 self.assertIn(("mps", 256), host.device.pcie)
                 self.assertIn(("link_downgraded", "speed"), host.device.pcie)
 
+    def test_report_html_static_markdown(self) -> None:
+        """Render report.md headings, lists, tables, code, and safe anchors."""
+        md = (
+            "<!-- SPDX-License-Identifier: copyleft-next-0.3.1 -->\n\n"
+            "# Storage summary\n\n"
+            "See [run](#r-syscall-replay) with `mdts=9`.\n\n"
+            "- Item one\n"
+            "  continued\n"
+            "- Item two\n\n"
+            "| Geometry | Write IOs |\n"
+            "| --- | --- |\n"
+            "| `mdts=5` | 3,852 |\n"
+            "| `mdts=9` | 252 |\n"
+        )
+        html = render.report_html(md)
+        self.assertIn('<section class="report" id="report"><h2>Report</h2>', html)
+        self.assertIn("<h3>Storage summary</h3>", html)
+        self.assertIn('<a href="#r-syscall-replay">run</a>', html)
+        self.assertIn("<code>mdts=9</code>", html)
+        self.assertIn("<li>Item one continued</li>", html)
+        self.assertIn("<th>Geometry</th><th>Write IOs</th>", html)
+        self.assertIn("<td><code>mdts=9</code></td><td>252</td>", html)
+        self.assertEqual(render.report_html("<!-- comment only -->"), "")
+
 
 class SplitTargets(unittest.TestCase):
     """Preserve distinct target configs inside a single measured entry."""

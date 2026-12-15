@@ -441,6 +441,19 @@ details.histograms details[data-monitor]:target,
 details.histograms details[data-monitor].highlighted:target {
   border: 1px solid var(--link); box-shadow: none; }
 .note { padding: 4px 8px; overflow-wrap: anywhere; }
+section.report { margin: 12px 0 18px; padding: 12px 16px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+section.report h2 { margin-top: 0; }
+section.report h3, section.report h4 { margin: 12px 0 6px; font-size: 1em; }
+section.report p { margin: 6px 0; line-height: 1.5; }
+section.report ul { margin: 6px 0 6px 20px; padding: 0; }
+section.report li { margin: 3px 0; line-height: 1.5; }
+section.report pre { padding: 8px 10px; background: var(--code-bg);
+  border-radius: 4px; overflow-x: auto; font-size: 0.9em; }
+section.report table { margin: 8px 0; width: 100%; border-collapse: collapse; }
+section.report th, section.report td { padding: 4px 8px;
+  border-bottom: 1px solid var(--border-light); text-align: left; }
+section.report th { font-weight: 600; }
 .step { padding: 6px 8px; background: var(--code-bg);
   border-top: 1px solid var(--border-light);
   border-bottom: 1px solid var(--border-light); overflow-wrap: anywhere; }
@@ -2339,6 +2352,7 @@ class Tree:
     recorded: Recorded | None
     cover: Cover | Unreadable | None = None
     b4_log: str | Unreadable | None = None
+    report: str = ""
     # Every entry of each record that could be read, its representative
     # among them.
     runs: Mapping[str, tuple[Record, ...]] = dataclasses.field(
@@ -3089,6 +3103,7 @@ class Came:
     series: Series | Unreadable | None = None
     cover: Cover | Unreadable | None = None
     b4_log: str | Unreadable | None = None
+    report: str = ""
 
 
 def load_came(records: Path, commit: Path) -> Came:
@@ -3264,6 +3279,11 @@ def load_tree(
     files += [f"{KMSG}/{digest.removeprefix('sha256:')}.log" for digest in logs]
     jobs = jobs_of(directory, runs)
     files += [f"{JOBS}/{digest.removeprefix('sha256:')}.job" for digest in jobs]
+    report_file = directory / "report.md"
+    report_text = ""
+    if report_file.is_file():
+        report_text = report_file.read_text("utf-8", errors="replace")
+        files.append("report.md")
     tree = Tree(
         project,
         commit,
@@ -3274,6 +3294,7 @@ def load_tree(
         recorded=None,
         cover=came.cover,
         b4_log=came.b4_log,
+        report=report_text,
         runs=runs,
         kmsg=logs,
         jobs=jobs,
@@ -9569,6 +9590,119 @@ def entry_html(  # noqa: PLR0913
     )
 
 
+MD_INLINE = re.compile(r"`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*")
+MD_TABLE_SEP = re.compile(r"^\|?[\s:-]+(?:\|[\s:-]+)+\|?$")
+
+
+def _md_inline(text: str) -> str:
+    """Render inline code, safe links, and bold spans to escaped HTML."""
+    out: list[str] = []
+    pos = 0
+    for match in MD_INLINE.finditer(text):
+        out.append(escape(text[pos : match.start()]))
+        code, label, href, bold = match.groups()
+        if code is not None:
+            out.append(f"<code>{escape(code)}</code>")
+        elif label is not None and href is not None:
+            safe = href.startswith(("#", "https://", "http://", "/", "./", "../"))
+            if safe:
+                out.append(f'<a href="{escape(href)}">{escape(label)}</a>')
+            else:
+                out.append(escape(match.group(0)))
+        elif bold is not None:
+            out.append(f"<strong>{escape(bold)}</strong>")
+        pos = match.end()
+    out.append(escape(text[pos:]))
+    return "".join(out)
+
+
+def _md_table(lines: Sequence[str]) -> str:
+    """Render a GFM pipe table into a scrollable HTML table."""
+
+    def split(row: str) -> list[str]:
+        return [cell.strip() for cell in row.strip().strip("|").split("|")]
+
+    head = "".join(f"<th>{_md_inline(c)}</th>" for c in split(lines[0]))
+    body_rows: list[str] = []
+    for row in lines[2:]:
+        cells = "".join(f"<td>{_md_inline(c)}</td>" for c in split(row))
+        body_rows.append(f"<tr>{cells}</tr>")
+    return (
+        '<div class="scroll"><table><thead>'
+        f"<tr>{head}</tr></thead><tbody>{''.join(body_rows)}</tbody></table></div>"
+    )
+
+
+def _md_list(lines: Sequence[str], idx: int) -> tuple[str, int]:
+    """Parse a Markdown unordered list starting at lines[idx]."""
+    items: list[str] = []
+    end = idx
+    while end < len(lines) and lines[end].strip().startswith(("- ", "* ")):
+        item = lines[end].strip()[2:]
+        end += 1
+        while (
+            end < len(lines)
+            and lines[end].startswith("  ")
+            and not lines[end].strip().startswith(("- ", "* "))
+        ):
+            item += " " + lines[end].strip()
+            end += 1
+        items.append(f"<li>{_md_inline(item)}</li>")
+    return f"<ul>{''.join(items)}</ul>", end
+
+
+def _md_block(lines: Sequence[str], idx: int) -> tuple[str, int]:
+    """Parse one Markdown block starting at lines[idx], returning (html, next_idx)."""
+    line = lines[idx]
+    stripped = line.strip()
+    if stripped.startswith("```"):
+        end = idx + 1
+        while end < len(lines) and not lines[end].strip().startswith("```"):
+            end += 1
+        code = escape("\n".join(lines[idx + 1 : end]))
+        return f"<pre><code>{code}</code></pre>", min(end + 1, len(lines))
+    if heading := re.match(r"^(#{1,4})\s+(.*)$", stripped):
+        level = min(6, len(heading[1]) + 2)
+        return f"<h{level}>{_md_inline(heading[2])}</h{level}>", idx + 1
+    if (
+        "|" in line
+        and idx + 1 < len(lines)
+        and MD_TABLE_SEP.fullmatch(lines[idx + 1].strip())
+    ):
+        end = idx + 2
+        while end < len(lines) and "|" in lines[end] and lines[end].strip():
+            end += 1
+        return _md_table(lines[idx:end]), end
+    if stripped.startswith(("- ", "* ")):
+        return _md_list(lines, idx)
+    para: list[str] = []
+    end = idx
+    while end < len(lines) and lines[end].strip():
+        if lines[end].strip().startswith(("```", "#", "- ", "* ")):
+            break
+        para.append(lines[end].strip())
+        end += 1
+    return f"<p>{_md_inline(' '.join(para))}</p>", max(end, idx + 1)
+
+
+def report_html(text: str) -> str:
+    """Render an optional commit report.md into a static HTML section."""
+    cleaned = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip()
+    if not cleaned:
+        return ""
+    lines = cleaned.splitlines()
+    blocks: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        if not lines[idx].strip():
+            idx += 1
+            continue
+        html, idx = _md_block(lines, idx)
+        blocks.append(html)
+    body = "".join(blocks)
+    return f'<section class="report" id="report"><h2>Report</h2>{body}</section>'
+
+
 def tree_page(page: Page, footer: str) -> str:
     tree = page.tree
     root = "../" * len(tree.parts)
@@ -9600,7 +9734,13 @@ def tree_page(page: Page, footer: str) -> str:
         )
         sections += f"<section><h2>{escape(name)}</h2>{shared}{differ}"
         sections += f"<div>{entries}</div></section>"
-    body = back_link(root, tree.project, tree.commit, "index.html") + head + sections
+    report = report_html(tree.report)
+    body = (
+        back_link(root, tree.project, tree.commit, "index.html")
+        + head
+        + report
+        + sections
+    )
     return html_page(title, root, body, footer, scripts=("compare.js",))
 
 

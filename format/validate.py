@@ -572,6 +572,17 @@ def check_json(file: Path, place: Place) -> Iterator[str]:
         yield from check_logs(file, place, cast("Record", fields))
 
 
+def check_report(file: Path) -> Iterator[str]:
+    """Yield problems in a commit's Markdown report."""
+    try:
+        text = file.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        yield f"is not UTF-8 text: {error}"
+        return
+    if HOME.search(text):
+        yield "names a home directory; write it as ~"
+
+
 def check_file(file: Path, place: Place | None) -> Iterator[str]:
     if file.is_symlink():
         yield "is a symbolic link"
@@ -579,6 +590,8 @@ def check_file(file: Path, place: Place | None) -> Iterator[str]:
         yield "lies under no commit or series"
     elif place.kept:
         yield from check_kept(file, place)
+    elif place.below == ("report.md",):
+        yield from check_report(file)
     elif file.name.endswith(".json"):
         if is_record(file, place):
             yield from check_name(place)
@@ -639,8 +652,9 @@ def check(records: Path) -> Iterator[tuple[str, str]]:
     walk = Walk()
     for file in files(records):
         relative = file.relative_to(records)
-        # A linked worktree keeps .git as a file.
-        if relative.parts == (".git",):
+        # Root dotfiles (.git, .gitignore, .pre-commit-config.yaml, etc.) are
+        # repository tooling, not records.
+        if len(relative.parts) == 1 and relative.parts[0].startswith("."):
             continue
         place = locate(records, relative.parts)
         if place:
