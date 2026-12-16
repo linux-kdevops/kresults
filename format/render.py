@@ -370,7 +370,9 @@ dl.meta .meta-row:target {
 dl.meta dt { font-weight: 600; color: var(--text-dim); }
 dl.meta dd { color: var(--text); }
 dl.meta + dl.meta { padding-top: 0; }
-section > dl.meta { padding: 2px 0 6px; }
+section > dl.meta { background: var(--card-bg);
+  border: 1px solid var(--border-light); border-radius: 4px;
+  margin-bottom: 4px; }
 ul.tools { list-style: none; margin: 0; padding: 0; }
 ul.tools li + li { margin-top: 2px; }
 .sep { color: var(--text-dim); padding: 0 4px; }
