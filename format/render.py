@@ -701,6 +701,29 @@ body.has-compare-bar { padding-bottom: 64px; }
 .study-matrix th:not(:first-child), .study-matrix td:not(:first-child) {
   text-align: right; font-variant-numeric: tabular-nums; }
 .study-delta { display: block; font-size: .82em; }
+.study-hist { border: 1px solid var(--border-light); border-radius: 6px;
+  background: var(--card-bg); padding: 10px 12px; margin: 10px 0; }
+.study-hist h3 { margin: 0 0 8px; font-size: .95em; }
+.study-hist-legend { display: flex; flex-wrap: wrap; gap: 6px 12px;
+  margin: 0 0 10px; font-size: .82em; }
+.study-hist-leg { display: inline-flex; align-items: center; gap: 5px; }
+.study-hist-swatch { width: 10px; height: 10px; border-radius: 2px;
+  background: var(--mon-c); display: inline-block; flex: 0 0 auto; }
+.study-hist-rows { display: grid; grid-template-columns: minmax(140px, 240px) 1fr auto;
+  gap: 6px 10px; align-items: center; margin-bottom: 8px; }
+.study-hist-label { font-size: .85em; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+svg.study-hist-bar { display: block; width: 100%; height: 18px; border-radius: 3px;
+  background: var(--code-bg); border: 1px solid var(--border-light); }
+.study-hist-seg { fill: var(--mon-c); }
+[data-hist-tier="1"] { opacity: .62; }
+[data-hist-tier="2"] { opacity: .38; }
+.study-hist-total { font-size: .82em; color: var(--text-muted);
+  font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+@media (max-width: 680px) {
+  .study-hist-rows { grid-template-columns: 1fr auto; }
+  .study-hist-label { grid-column: 1 / -1; }
+}
 .study-list { list-style: none; padding: 0; margin: 12px 0;
   display: grid; gap: 10px; }
 .study-item { padding: 12px 14px; border: 1px solid var(--border-light);
@@ -5735,6 +5758,7 @@ class Study:
     metrics: tuple[str, ...]
     runs: tuple[StudyRun, ...]
     report: str = ""
+    histograms: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -11220,6 +11244,16 @@ def _load_one_study(path: Path) -> Study | None:
         if isinstance(raw_metrics, list)
         else ()
     )
+    raw_histograms = data.get("histograms")
+    histograms = (
+        tuple(
+            h.strip()
+            for h in cast("list[object]", raw_histograms)
+            if isinstance(h, str) and h.strip()
+        )
+        if isinstance(raw_histograms, list)
+        else ()
+    )
     md_path = path.with_suffix(".md")
     report_text = ""
     if md_path.is_file() and regular(md_path):
@@ -11232,6 +11266,7 @@ def _load_one_study(path: Path) -> Study | None:
         metrics=metrics,
         runs=runs,
         report=report_text,
+        histograms=histograms,
     )
 
 
@@ -11496,6 +11531,185 @@ def _study_run_cards_html(
     return f'<div class="study-runs">{"".join(cards)}</div>'
 
 
+STUDY_HIST_WIDTH = 1000.0
+STUDY_HIST_HEIGHT = 18
+STUDY_HIST_COLORS = 8
+
+
+def _study_hist_attrs(index: int) -> str:
+    """Palette index and secondary tier attributes for a histogram bucket."""
+    tier = min(index // STUDY_HIST_COLORS, 2)
+    tier_attr = f' data-hist-tier="{tier}"' if tier else ""
+    return f'data-mon-i="{index % STUDY_HIST_COLORS}"{tier_attr}'
+
+
+def _study_hist_units(
+    name: str,
+    per_run: Sequence[Mapping[tuple[str, str], Counter[Bucket]]],
+) -> list[str]:
+    """Distinct units for histogram name across runs, in order of appearance."""
+    units: list[str] = []
+    seen: set[str] = set()
+    for found in per_run:
+        for hname, hunit in found:
+            if hname == name and hunit not in seen:
+                seen.add(hunit)
+                units.append(hunit)
+    return units
+
+
+def _study_hist_collect(
+    name: str,
+    unit: str,
+    per_run: Sequence[Mapping[tuple[str, str], Counter[Bucket]]],
+) -> tuple[list[Counter[Bucket] | None], list[Bucket]]:
+    """Collect positive bucket counts per run and sorted union of buckets."""
+    run_counts: list[Counter[Bucket] | None] = []
+    all_buckets: set[Bucket] = set()
+    key = (name, unit)
+    for found in per_run:
+        raw = found.get(key)
+        if raw is None:
+            run_counts.append(None)
+            continue
+        pos = Counter({b: c for b, c in raw.items() if c > 0})
+        run_counts.append(pos)
+        all_buckets.update(pos)
+    ordered = sorted(
+        all_buckets,
+        key=lambda b: (b[0], b[1] is not None, b[1] if b[1] is not None else 0),
+    )
+    return run_counts, ordered
+
+
+def _study_hist_bars_html(
+    run_labels: Sequence[str],
+    run_counts: Sequence[Counter[Bucket] | None],
+    ordered: Sequence[Bucket],
+    labels: Mapping[Bucket, str],
+) -> str:
+    """Render CSP-safe 100%-stacked SVG bars for every run of a histogram."""
+    rows: list[str] = []
+    for display, counts in zip(run_labels, run_counts, strict=True):
+        total = sum(counts.values()) if counts is not None else 0
+        rects: list[str] = []
+        if counts is not None and total > 0:
+            x = 0.0
+            for i, b in enumerate(ordered):
+                if (c := counts[b]) <= 0:
+                    continue
+                w = STUDY_HIST_WIDTH * c / total
+                pct = f"{100.0 * c / total:.1f}%"
+                share = "<0.1%" if pct == "0.0%" else pct
+                tip = f"{display}: {labels[b]} — {c:,} ({share})"
+                rects.append(
+                    f'<rect class="study-hist-seg" {_study_hist_attrs(i)}'
+                    f' x="{x:.3f}" width="{w:.3f}" height="{STUDY_HIST_HEIGHT}">'
+                    f"<title>{escape(tip)}</title></rect>"
+                )
+                x += w
+        aria = (
+            f"{display}: no data" if counts is None else f"{display}: {total:,} samples"
+        )
+        total_html = (
+            '<div class="study-hist-total muted">—</div>'
+            if counts is None
+            else f'<div class="study-hist-total">{total:,}</div>'
+        )
+        rows.append(
+            f'<div class="study-hist-label" title="{escape(display)}">'
+            f"{escape(display)}</div>"
+            f'<svg class="study-hist-bar" viewBox="0 0 {int(STUDY_HIST_WIDTH)}'
+            f' {STUDY_HIST_HEIGHT}" preserveAspectRatio="none" role="img"'
+            f' aria-label="{escape(aria)}">{"".join(rects)}</svg>'
+            f"{total_html}"
+        )
+    return f'<div class="study-hist-rows">{"".join(rows)}</div>'
+
+
+def _study_hist_table_html(
+    run_labels: Sequence[str],
+    run_counts: Sequence[Counter[Bucket] | None],
+    ordered: Sequence[Bucket],
+    labels: Mapping[Bucket, str],
+    unit: str,
+) -> str:
+    """Render collapsible lazy-hydrated exact bucket-counts table."""
+    th = "".join(f"<th>{escape(display)}</th>" for display in run_labels)
+    trows: list[str] = []
+    for b in ordered:
+        exact = f"{bucket_text(b[0], b[1], '')} {unit}"
+        title = f' title="{escape(exact)}"' if unit in SCALED else ""
+        cells: list[str] = []
+        for counts in run_counts:
+            if counts is None:
+                cells.append('<td class="num muted">—</td>')
+            elif (c := counts[b]) > 0:
+                cells.append(f'<td class="num">{c:,}</td>')
+            else:
+                cells.append('<td class="num muted">0</td>')
+        trows.append(f"<tr><td{title}>{escape(labels[b])}</td>{''.join(cells)}</tr>")
+    return (
+        '<details class="cmp-details">'
+        '<summary class="text-muted-sm">Exact bucket counts</summary>'
+        '<template><div class="scroll"><table class="study-matrix"><thead>'
+        f"<tr><th>Bucket</th>{th}</tr></thead>"
+        f"<tbody>{''.join(trows)}</tbody></table></div></template></details>"
+    )
+
+
+def _study_one_histogram_html(
+    name: str,
+    unit: str,
+    run_labels: Sequence[str],
+    per_run: Sequence[Mapping[tuple[str, str], Counter[Bucket]]],
+) -> str:
+    """Render one multi-run 100%-stacked comparison histogram and counts table."""
+    run_counts, ordered = _study_hist_collect(name, unit, per_run)
+    if not ordered:
+        return ""
+    labels = {b: bucket_text(b[0], b[1], unit) for b in ordered}
+    legend = "".join(
+        '<span class="study-hist-leg">'
+        f'<span class="study-hist-swatch" {_study_hist_attrs(i)}'
+        f' aria-hidden="true"></span>{escape(labels[b])}</span>'
+        for i, b in enumerate(ordered)
+    )
+    bars = _study_hist_bars_html(run_labels, run_counts, ordered, labels)
+    table = _study_hist_table_html(run_labels, run_counts, ordered, labels, unit)
+    title = f"{name} ({unit})" if unit else name
+    return (
+        '<div class="study-hist">'
+        f"<h3>{mono(title)}</h3>"
+        f'<div class="study-hist-legend">{legend}</div>'
+        f"{bars}{table}</div>"
+    )
+
+
+def _study_histograms_html(
+    histograms: Sequence[str],
+    resolved: Sequence[ResolvedRun],
+    base_idx: int,
+) -> str:
+    """Render multi-run comparison histograms listed in study.histograms."""
+    if not histograms:
+        return ""
+    run_labels = [
+        f"{r.spec.label} (baseline)" if i == base_idx else r.spec.label
+        for i, r in enumerate(resolved)
+    ]
+    per_run = [summed(r.entry.invocations) for r in resolved]
+    blocks = [
+        block
+        for name in dict.fromkeys(histograms)
+        for unit in _study_hist_units(name, per_run)
+        if (block := _study_one_histogram_html(name, unit, run_labels, per_run))
+    ]
+    if not blocks:
+        return ""
+    return f"<section><h2>Histograms ({len(blocks)})</h2>{''.join(blocks)}</section>"
+
+
 def study_page(study: Study, resolved: Sequence[ResolvedRun], footer: str) -> str:
     """Render a static N-way comparison study page at comparisons/<slug>/index.html."""
     root = "../../"
@@ -11532,8 +11746,10 @@ def study_page(study: Study, resolved: Sequence[ResolvedRun], footer: str) -> st
     mon_metrics = [
         m for m in all_metrics if metric_monitor(m) is not None and m not in key_metrics
     ]
+    hist_sec = _study_histograms_html(study.histograms, resolved, base_idx)
     tables = (
         _study_metrics_table("Key metrics", key_metrics, resolved, base_idx)
+        + hist_sec
         + _study_metrics_table("Suite metrics", suite_metrics, resolved, base_idx)
         + _study_metrics_table(
             "Monitor metrics", mon_metrics, resolved, base_idx, collapsible=True

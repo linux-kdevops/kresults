@@ -9534,6 +9534,140 @@ class ComparisonStudies(unittest.TestCase):
             self.assertIn("comparisons/index.html", root_html)
             self.assertIn(">Studies<", root_html)
 
+    def test_study_histograms(self) -> None:
+        key = "syscall-replay/qemu-nvme-ctrl/slice"
+        inv_a = invocation(
+            started="2026-12-16T00:00:00Z",
+            metrics=[
+                {"name": "elapsed_s", "unit": "s", "value": 0.1, "better": "lower"}
+            ],
+            histograms=[
+                {
+                    "name": "nvme_write_size",
+                    "unit": "B",
+                    "buckets": [
+                        {"from": 262144, "count": 100},
+                        {"from": 41943040, "count": 0},
+                    ],
+                },
+                {
+                    "name": "lat",
+                    "unit": "ns",
+                    "buckets": [
+                        {"from": -10, "to": 0, "count": 2},
+                        {"from": -10, "count": 3},
+                    ],
+                },
+            ],
+        )
+        inv_b = invocation(
+            started="2026-12-16T00:01:00Z",
+            metrics=[
+                {"name": "elapsed_s", "unit": "s", "value": 0.2, "better": "lower"}
+            ],
+            histograms=[
+                {
+                    "name": "nvme_write_size",
+                    "unit": "B",
+                    "buckets": [{"from": 1 << (12 + i), "count": 1} for i in range(10)],
+                },
+                {
+                    "name": "lat",
+                    "unit": "<i>",
+                    "buckets": [{"from": 1, "to": 2, "count": 5}],
+                },
+            ],
+        )
+        entry_a = render.parse_entry(
+            entry(shape="sha256:" + "1" * 64) | {"invocations": [inv_a]}
+        )
+        entry_b = render.parse_entry(
+            entry(shape="sha256:" + "2" * 64) | {"invocations": [inv_b]}
+        )
+        tree = render.Tree(
+            project="linux",
+            commit="v7.3",
+            series=None,
+            build=render.Build(("defconfig",), "x86_64", "gcc"),
+            config=None,
+            recorded=None,
+            records={key: entry_b},
+            runs={key: (entry_a, entry_b)},
+        )
+        page = render.Page(tree=tree, series=None, base=None, comparisons={})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            comp = root / "comparisons"
+            comp.mkdir()
+            (comp / "hist-study.json").write_text(
+                json.dumps(
+                    {
+                        "title": "Histogram study",
+                        "baseline": 0,
+                        "histograms": [
+                            " nvme_write_size ",
+                            "",
+                            123,
+                            "nvme_write_size",
+                            "lat",
+                            "missing_hist",
+                        ],
+                        "runs": [
+                            {
+                                "label": "run <1>",
+                                "project": "linux",
+                                "commit": "v7.3",
+                                "build": "defconfig/x86_64/gcc",
+                                "record": key,
+                                "shape": "1" * 12,
+                            },
+                            {
+                                "label": "run 2",
+                                "project": "linux",
+                                "commit": "v7.3",
+                                "build": "defconfig/x86_64/gcc",
+                                "record": key,
+                                "shape": "2" * 12,
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            studies = render.load_studies(root)
+            self.assertEqual(len(studies), 1)
+            self.assertEqual(
+                studies[0].histograms,
+                ("nvme_write_size", "nvme_write_size", "lat", "missing_hist"),
+            )
+            site = render.Site(
+                overviews=render.overviews_of([page]),
+                unapplied=(),
+                footer="footer",
+                dated=False,
+                studies=studies,
+            )
+            out = root / "site"
+            render.write_site(out, site)
+            study_html = (out / "comparisons" / "hist-study" / "index.html").read_text(
+                "utf-8"
+            )
+            self.assertNotIn(" style=", study_html)
+            self.assertIn("<h2>Histograms (3)</h2>", study_html)
+            self.assertIn("nvme_write_size (B)", study_html)
+            self.assertIn("lat (ns)", study_html)
+            self.assertIn("lat (&lt;i&gt;)", study_html)
+            self.assertIn("run &lt;1&gt; (baseline)", study_html)
+            self.assertIn('<svg class="study-hist-bar"', study_html)
+            self.assertIn('data-hist-tier="1"', study_html)
+            self.assertIn('<details class="cmp-details">', study_html)
+            self.assertIn("<template>", study_html)
+            self.assertIn('<div class="study-hist-total muted">—</div>', study_html)
+            self.assertLess(
+                study_html.index('<td title="-10 ns">-10 ns</td>'),
+                study_html.index('<td title="[-10, 0) ns">[-10 ns, 0 ns)</td>'),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
