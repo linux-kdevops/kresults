@@ -18,6 +18,14 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       # The Python of validate, whose schemas jsonschema checks.
       python = pkgs: pkgs.python3.withPackages (ps: [ ps.jsonschema ]);
+      # The Python of krecords-mcp, lint, and tests (includes MCP SDK).
+      mcpPython =
+        pkgs:
+        pkgs.python3.withPackages (ps: [
+          ps.jsonschema
+          ps.mcp
+          ps.uvicorn
+        ]);
       # Sphinx with what docs/conf.py loads.
       docsPython =
         pkgs:
@@ -40,7 +48,7 @@
         krecord = pkgs.writeShellApplication {
           name = "krecord";
           runtimeInputs = [
-            pkgs.python3
+            (mcpPython pkgs)
             pkgs.git
             # lscpu, which names the host's CPU.
             pkgs.util-linux
@@ -55,7 +63,7 @@
           ];
           text = ''exec python3 ${./format}/render.py --revision ${nixpkgs.lib.escapeShellArg revision} "$@"'';
         };
-        # The three programs and the units, which find them by store path
+        # The programs and the units, which find them by store path
         # where a clone's units search a developer's own directories.
         kresults = pkgs.symlinkJoin {
           name = "kresults";
@@ -80,7 +88,7 @@
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = [
-            (python pkgs)
+            (mcpPython pkgs)
             pkgs.black
             pkgs.ruff
             pkgs.pyright
@@ -95,7 +103,7 @@
           pkgs.runCommand "kresults-lint"
             {
               nativeBuildInputs = [
-                (python pkgs)
+                (mcpPython pkgs)
                 pkgs.black
                 pkgs.ruff
                 pkgs.pyright
@@ -113,7 +121,7 @@
           pkgs.runCommand "kresults-tests"
             {
               nativeBuildInputs = [
-                (python pkgs)
+                (mcpPython pkgs)
                 pkgs.git
               ];
             }

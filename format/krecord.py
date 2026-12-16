@@ -31,6 +31,8 @@ SUBCOMMANDS = {
     "sample": "sample",
     "message": "message",
     "find": "find",
+    "query": "query",
+    "mcp": "mcp_server",
     "changed": "changed",
     "commit": "commit",
 }

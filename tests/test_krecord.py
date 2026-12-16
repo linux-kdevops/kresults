@@ -15,7 +15,7 @@ import krecord
 
 NAMES = (
     "run, series, objects, files, blktests, pynfs, fstests, lore, sample, "
-    "message, find, changed, commit"
+    "message, find, query, mcp, changed, commit"
 )
 
 

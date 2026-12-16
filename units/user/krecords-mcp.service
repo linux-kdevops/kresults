@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: copyleft-next-0.3.1
+#
+# Unified HTTP server for the rendered kresults site (/) and the krecords
+# Streamable HTTP MCP endpoint (/mcp). A drop-in sets another PORT.
+
+[Unit]
+Description=krecords Site and MCP HTTP Server
+Documentation=https://github.com/linux-kdevops/kresults/blob/main/docs/deploy.rst
+Wants=kresults-render.path kresults-render.service
+After=kresults-render.service
+Conflicts=kresults-serve.service
+
+[Service]
+Type=exec
+Environment=PORT=8088
+ExecSearchPath=%h/.local/bin:%h/.nix-profile/bin:/usr/local/bin:/usr/bin
+ExecStart=krecord mcp --records %S/krecords --site %C/kresults/site --transport streamable-http --host 127.0.0.1 --port ${PORT}
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateUsers=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=-%S/krecords
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target
