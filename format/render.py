@@ -344,6 +344,11 @@ tr.unlike td { color: var(--warn-text); font-weight: 600; }
    of an SVG, stretched over its cell. */
 td.bar { width: 40%; vertical-align: middle; }
 svg.bar { display: block; width: 100%; height: 10px; }
+progress.bar { display: block; width: 100%; height: 10px; appearance: none;
+  border: 0; background: transparent; }
+progress.bar::-webkit-progress-bar { background: transparent; }
+progress.bar::-webkit-progress-value { background: var(--series-1); }
+progress.bar::-moz-progress-bar { background: var(--series-1); }
 .histograms details { margin: 4px 8px; }
 .apart { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
 .chip { display: inline-block; font-size: .85em; padding: 0 5px;
@@ -2032,6 +2037,15 @@ document.addEventListener("click", (event) => {
     }
   }
 });
+const hydrate = (d) => {
+  const tpl = d.querySelector(":scope > template");
+  if (tpl) tpl.replaceWith(tpl.content);
+};
+document.addEventListener("toggle", (e) => {
+  if (e.target instanceof HTMLDetailsElement && e.target.open) {
+    hydrate(e.target);
+  }
+}, true);
 const openTarget = () => {
   if (!location.hash) return;
   let id;
@@ -2041,15 +2055,18 @@ const openTarget = () => {
   let target = el;
   let opened = false;
   if (el.tagName === "DETAILS") {
+    hydrate(el);
     el.open = true;
     opened = true;
   } else if (el.tagName === "SPAN" && el.nextElementSibling?.tagName === "DETAILS") {
+    hydrate(el.nextElementSibling);
     el.nextElementSibling.open = true;
     target = el.nextElementSibling;
     opened = true;
   }
   for (let p = target.parentElement; p; p = p.parentElement) {
     if (p.tagName === "DETAILS") {
+      hydrate(p);
       p.open = true;
       opened = true;
     }
@@ -9168,9 +9185,9 @@ def histogram_html(
             f"<tr><td{title}>{bucket_text(start, end, unit)}</td>"
             f'<td class="num">{count}</td>'
             f'<td class="num">{"&lt;0.1%" if share == "0.0%" else share}</td>'
-            f'<td class="bar"><svg class="bar s1" viewBox="0 0 {BAR} 1"'
-            ' preserveAspectRatio="none" aria-hidden="true">'
-            f'<rect width="{num(BAR * count / most)}" height="1"/></svg></td></tr>'
+            f'<td class="bar"><progress class="bar s1" max="{BAR}"'
+            f' value="{num(BAR * count / most)}" aria-hidden="true"></progress>'
+            "</td></tr>"
         )
     label = f"{name} ({unit})" if unit else name
     head = stats_cells("th", ["Bucket", "Count", "Share", ""], 1)
@@ -9185,8 +9202,8 @@ def histogram_html(
     return (
         f'<details{id_attr}{attrs}><summary class="text-muted-sm">{mono(label)}'
         f" {total} in {plural(len(counts), 'bucket')}{link}</summary>"
-        f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
-        f"<tbody>{rows}</tbody></table></div></details>"
+        f'<template><div class="scroll"><table><thead><tr>{head}</tr></thead>'
+        f"<tbody>{rows}</tbody></table></div></template></details>"
     )
 
 
@@ -9238,9 +9255,9 @@ def category_histogram_html(
             f"<tr><td>{mono(name)}</td>"
             f'<td class="num">{count}</td>'
             f'<td class="num">{"&lt;0.1%" if share == "0.0%" else share}</td>'
-            f'<td class="bar"><svg class="bar s1" viewBox="0 0 {BAR} 1"'
-            ' preserveAspectRatio="none" aria-hidden="true">'
-            f'<rect width="{num(BAR * count / most)}" height="1"/></svg></td></tr>'
+            f'<td class="bar"><progress class="bar s1" max="{BAR}"'
+            f' value="{num(BAR * count / most)}" aria-hidden="true"></progress>'
+            "</td></tr>"
         )
     head = stats_cells("th", [col_head, "Count", "Share", ""], 1)
     id_attr = f' id="{escape(anchor)}"' if anchor else ""
@@ -9255,8 +9272,8 @@ def category_histogram_html(
     return (
         f'<details{id_attr}{attrs}><summary class="text-muted-sm">{mono(label)}'
         f" {total} in {plural(len(counts), noun)}{link}</summary>"
-        f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
-        f"<tbody>{rows}</tbody></table></div></details>"
+        f'<template><div class="scroll"><table><thead><tr>{head}</tr></thead>'
+        f"<tbody>{rows}</tbody></table></div></template></details>"
     )
 
 

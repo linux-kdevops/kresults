@@ -6994,8 +6994,8 @@ class Histograms(unittest.TestCase):
         """Each row of a histogram's table: its bucket, count, share and bar."""
         found = re.findall(
             r"<tr><td[^>]*>(.*?)</td><td class=\"num\">(.*?)</td>"
-            r"<td class=\"num\">(.*?)</td><td class=\"bar\">.*?<rect"
-            r" width=\"(.*?)\"",
+            r"<td class=\"num\">(.*?)</td><td class=\"bar\">.*?<progress[^>]*?"
+            r" value=\"(.*?)\"",
             html,
         )
         return [list(row) for row in found]
