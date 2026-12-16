@@ -315,7 +315,9 @@ def file_sample(args: argparse.Namespace) -> None:
         invocation["line"] = line
     invocation |= {"job_url": args.job_url} if args.job_url else {}
     invocation |= resources_in(args.resources) | resources_in(args.server, "server")
-    invocation |= counted
+    invocation |= counted | (
+        {"host": machine_of(args.host) | {"virtual": False}} if args.host else {}
+    )
     entry["invocations"] = [invocation | {"machine": machine}]
     filed = directory / args.output
     need(
@@ -342,6 +344,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--started", required=True, metavar="TIME")
     parser.add_argument("--seconds", type=float, required=True, metavar="SECONDS")
     parser.add_argument("--machine", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--host", type=Path, metavar="DIR")
     parser.add_argument("--install", type=Path, metavar="DIR")
     parser.add_argument("--qemu", type=Path, metavar="FILE")
     parser.add_argument("--env", action="append", default=[], metavar="VAR")

@@ -351,6 +351,10 @@
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
         },
+        "host": {
+          "description": "The physical host that ran a virtual machine under test",
+          "$ref": "#/definitions/invocation/properties/machine"
+        },
         "machine": {
           "description": "The machine the command ran on; never its name",
           "type": "object",

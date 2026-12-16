@@ -2325,6 +2325,9 @@ class Host:
     page_size: int | None = None
     swap: int | None = None
     mm: tuple[tuple[str, str], ...] = ()
+    cpu_max_mhz: float | None = None
+    memory_hw: str | None = None
+    nvme_devs: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
@@ -2528,6 +2531,7 @@ class Invocation:
     # How long it ran, where its tool or its service manager said.
     seconds: float | None
     host: Host
+    physical_host: Host | None = None
     # What the run took, as its resources give it, in the schema's order,
     # and what the server it ran against took.
     resources: tuple[Figure, ...] = ()
@@ -2605,6 +2609,11 @@ class Record:
     runs: int = field(default=1, compare=False)
     # Every invocation, the oldest first.
     invocations: tuple[Invocation, ...] = field(default=(), compare=False)
+
+    @property
+    def physical_host(self) -> Host | None:
+        """The physical host of the latest invocation, if recorded."""
+        return self.invocations[-1].physical_host if self.invocations else None
 
     @property
     def ran(self) -> tuple[object, ...]:
@@ -3152,10 +3161,90 @@ def parse_mm(machine: Mapping[str, object]) -> tuple[tuple[str, str], ...]:
     return tuple(_flatten_mm("", mm))
 
 
+def _parse_memory_hw(machine: Mapping[str, object]) -> str | None:
+    """Summarize populated DIMM facts from a machine object, if present."""
+    raw = machine.get("memory_hardware")
+    if not isinstance(raw, dict):
+        return None
+    hw = cast("dict[str, object]", raw)
+    parts: list[str] = []
+    dimms = hw.get("dimms")
+    if isinstance(dimms, int) and not isinstance(dimms, bool) and dimms > 0:
+        parts.append(f"{dimms} DIMMs")
+    mtype = hw.get("type")
+    if isinstance(mtype, str) and mtype:
+        parts.append(mtype)
+    speed = hw.get("speed_mts")
+    if isinstance(speed, int) and not isinstance(speed, bool) and speed > 0:
+        parts.append(f"{speed} MT/s")
+    return " ".join(parts) if parts else None
+
+
+def _parse_nvme_devs(machine: Mapping[str, object]) -> tuple[str, ...]:
+    """Summarize NVMe PCIe controllers from a machine object, if present."""
+    raw = machine.get("nvme")
+    if not isinstance(raw, list):
+        return ()
+    found: list[str] = []
+    for raw_item in cast("list[object]", raw):
+        if not isinstance(raw_item, dict):
+            continue
+        item = cast("dict[str, object]", raw_item)
+        model = item.get("model") or item.get("name")
+        if not isinstance(model, str) or not model:
+            continue
+        desc = model
+        raw_pcie = item.get("pcie")
+        if isinstance(raw_pcie, dict):
+            pcie = cast("dict[str, object]", raw_pcie)
+            spd = pcie.get("current_link_speed")
+            wid = pcie.get("current_link_width")
+            if isinstance(spd, str) and isinstance(wid, str):
+                desc += f" ({spd} x{wid})"
+        found.append(desc)
+    return tuple(found)
+
+
+def _parse_host(machine: Mapping[str, object]) -> Host:
+    """Parse a machine or physical host JSON object into a Host dataclass."""
+    raw_mhz = machine.get("cpu_max_mhz")
+    max_mhz = (
+        float(raw_mhz)
+        if isinstance(raw_mhz, (int, float)) and not isinstance(raw_mhz, bool)
+        else None
+    )
+    return Host(
+        machine=want(machine, "arch", str, "a string"),
+        cpu=want(machine, "cpu", str, "a string"),
+        cpus=want(machine, "cpus", int, "an integer"),
+        memory=want(machine, "memory", int, "an integer"),
+        virtual=virtual_of(machine),
+        device=parse_device(machine["device"]) if "device" in machine else None,
+        caches=parse_caches(machine),
+        numa_nodes=optional(machine, "numa_nodes", int, "an integer"),
+        smt=virtual_of(machine, "smt"),
+        governor=optional(machine, "governor", str, "a string"),
+        gpu=parse_gpu(machine),
+        os=parse_os(machine),
+        cmdline=optional(machine, "cmdline", str, "a string"),
+        page_size=optional(machine, "page_size", int, "an integer"),
+        swap=optional(machine, "swap", int, "an integer"),
+        mm=parse_mm(machine),
+        cpu_max_mhz=max_mhz,
+        memory_hw=_parse_memory_hw(machine),
+        nvme_devs=_parse_nvme_devs(machine),
+    )
+
+
 def parse_invocation(data: object) -> Invocation:
     fields = json_object(data, "an invocation is not a JSON object")
     producer = json_object(member(fields, "producer"), "producer is not a JSON object")
     machine = json_object(member(fields, "machine"), "machine is not a JSON object")
+    phys = (
+        _parse_host(json_object(fields["host"], "host is not a JSON object"))
+        if "host" in fields
+        else None
+    )
     resources, resources_meta = parse_resources(fields, "resources")
     server, server_meta = parse_resources(fields, "server")
     return Invocation(
@@ -3167,24 +3256,8 @@ def parse_invocation(data: object) -> Invocation:
         run=want(fields, "run", str, "a string"),
         started=want(fields, "started", str, "a string"),
         seconds=seconds_of(fields),
-        host=Host(
-            machine=want(machine, "arch", str, "a string"),
-            cpu=want(machine, "cpu", str, "a string"),
-            cpus=want(machine, "cpus", int, "an integer"),
-            memory=want(machine, "memory", int, "an integer"),
-            virtual=virtual_of(machine),
-            device=parse_device(machine["device"]) if "device" in machine else None,
-            caches=parse_caches(machine),
-            numa_nodes=optional(machine, "numa_nodes", int, "an integer"),
-            smt=virtual_of(machine, "smt"),
-            governor=optional(machine, "governor", str, "a string"),
-            gpu=parse_gpu(machine),
-            os=parse_os(machine),
-            cmdline=optional(machine, "cmdline", str, "a string"),
-            page_size=optional(machine, "page_size", int, "an integer"),
-            swap=optional(machine, "swap", int, "an integer"),
-            mm=parse_mm(machine),
-        ),
+        host=_parse_host(machine),
+        physical_host=phys,
         resources=resources,
         server=server,
         resources_meta=resources_meta,
@@ -7751,8 +7824,8 @@ def memory_rows(host: Host) -> list[tuple[str, str]]:
     return [("Memory", joined_parts(memory))] if memory else []
 
 
-def machine_rows(host: Host) -> list[tuple[str, str]]:
-    """A machine's facts grouped into rows: host, caches, GPUs and device."""
+def _machine_summary_parts(host: Host) -> list[str]:
+    """Headline CPU, memory, OS and platform tokens for a machine row."""
     parts = [
         escape(host.cpu),
         plural(host.cpus, "CPU"),
@@ -7764,11 +7837,22 @@ def machine_rows(host: Host) -> list[tuple[str, str]]:
         parts.append("SMT" if host.smt else "no SMT")
     if host.governor is not None:
         parts.append(f"governor {escape(host.governor)}")
+    if host.cpu_max_mhz is not None:
+        parts.append(f"max {host.cpu_max_mhz / 1000:.2f} GHz")
+    if host.memory_hw is not None:
+        parts.append(escape(host.memory_hw))
     if host.os is not None:
         parts.append(escape(" ".join(filter(None, host.os))))
     if not host.device and host.virtual is not None:
         parts.append("virtual" if host.virtual else "not virtual")
-    rows = [("Machine", joined_parts(parts))]
+    return parts
+
+
+def machine_rows(host: Host) -> list[tuple[str, str]]:
+    """A machine's facts grouped into rows: host, caches, GPUs and device."""
+    rows = [("Machine", joined_parts(_machine_summary_parts(host)))]
+    if host.nvme_devs:
+        rows.append(("NVMe", joined_parts([escape(d) for d in host.nvme_devs])))
     if host.caches:
         caches = [
             f"{escape(level)} {bytes_text(size)} in {count}"
@@ -7876,6 +7960,14 @@ def invocation_html(record: Record, job: str = "", *, anchor: str = "") -> str:
     rows = [("Run", joined_parts(run)), *model_rows(job)]
     if record.host:
         rows.extend(machine_rows(record.host))
+    if record.physical_host:
+        rows.extend(
+            (
+                "Host" if label == "Machine" else f"Host {label.lower()}",
+                val,
+            )
+            for label, val in machine_rows(record.physical_host)
+        )
     rows.extend(cgroup_rows(record))
     shown = _meta_dl_html(rows, anchor)
     if record.crash:
