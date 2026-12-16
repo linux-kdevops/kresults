@@ -13,7 +13,7 @@ After=kresults-render.service
 Type=exec
 Environment=PORT=8002
 ExecSearchPath=%h/.local/bin:%h/.nix-profile/bin:/usr/local/bin:/usr/bin
-ExecStart=python3 -m http.server --bind 127.0.0.1 --directory %C/kresults/site ${PORT}
+ExecStart=kserve --bind 127.0.0.1 --directory %C/kresults/site ${PORT}
 Restart=on-failure
 NoNewPrivileges=yes
 PrivateUsers=yes
