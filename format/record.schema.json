@@ -688,6 +688,48 @@
               "type": "integer",
               "minimum": 1
             },
+            "sockets": {
+              "description": "lscpu's Socket(s)",
+              "type": "integer",
+              "minimum": 1
+            },
+            "cores": {
+              "description": "Total physical CPU cores",
+              "type": "integer",
+              "minimum": 1
+            },
+            "cpu_max_mhz": {
+              "description": "Maximum CPU boost frequency in MHz",
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "nvme": {
+              "description": "Host NVMe controllers and PCIe link attributes",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "model": { "type": "string" },
+                  "firmware_rev": { "type": "string" },
+                  "transport": { "type": "string" },
+                  "pcie": { "type": "object" }
+                }
+              }
+            },
+            "memory_hardware": {
+              "description": "Populated DIMM facts from dmidecode --type memory",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["dimms"],
+              "properties": {
+                "dimms": { "type": "integer", "minimum": 1 },
+                "type": { "type": "string" },
+                "speed_mts": { "type": "integer", "minimum": 1 },
+                "data_width_bits": { "type": "integer", "minimum": 1 }
+              }
+            },
             "smt": {
               "description": "Whether a core runs more than one thread, by lscpu's Thread(s) per core",
               "type": "boolean"

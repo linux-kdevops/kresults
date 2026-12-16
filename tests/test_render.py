@@ -8937,7 +8937,9 @@ class PairedDiffs(unittest.TestCase):
         ]
         parsed = render.parse_entry(found)
         dev_html = render.device_html(parsed, None, anchor="r-kv-1")
-        self.assertIn("PCIe link and DMA (7)", dev_html)
+        self.assertIn("PCIe link and DMA (11)", dev_html)
+        self.assertIn("wire_4k_read_ceiling", dev_html)
+        self.assertIn("Gen3 x4, MPS 256B", dev_html)
         self.assertIn('id="r-kv-1-pcie-mps"', dev_html)
         self.assertIn('class="unlike"', dev_html)
         host = parsed.host
@@ -9388,6 +9390,149 @@ class SplitTargets(unittest.TestCase):
                 "buckets": [["read", 100], ["write", 50]],
             },
         )
+
+
+class ComparisonStudies(unittest.TestCase):
+    """Load, resolve, and render N-way comparison studies."""
+
+    def test_nway_study_rendering_and_backlinks(self) -> None:
+        """Render comparisons/<slug>/index.html with deltas, config diff, and chips."""
+        inv_a = invocation(
+            started="2026-12-15T10:00:00Z",
+            machine=MACHINE
+            | {
+                "device": {
+                    "model": "QEMU NVMe Ctrl",
+                    "size": 2**36,
+                    "nvme": {"lbads": 9, "mdts": 5},
+                    "queue": {"logical_block_size": "512", "max_hw_sectors_kb": "128"},
+                }
+            },
+            metrics=[
+                {"name": "elapsed_s", "unit": "s", "value": 0.10, "better": "lower"},
+                {
+                    "name": "nvme_write_ios",
+                    "unit": "count",
+                    "value": 3852,
+                    "better": "lower",
+                },
+            ],
+        )
+        inv_b = invocation(
+            started="2026-12-15T10:05:00Z",
+            machine=MACHINE
+            | {
+                "device": {
+                    "model": "QEMU NVMe Ctrl",
+                    "size": 2**36,
+                    "nvme": {"lbads": 12, "mdts": 9},
+                    "queue": {
+                        "logical_block_size": "4096",
+                        "max_hw_sectors_kb": "2048",
+                    },
+                }
+            },
+            metrics=[
+                {"name": "elapsed_s", "unit": "s", "value": 0.08, "better": "lower"},
+                {
+                    "name": "nvme_write_ios",
+                    "unit": "count",
+                    "value": 252,
+                    "better": "lower",
+                },
+            ],
+        )
+        entry_a = render.parse_entry(
+            entry(shape="sha256:" + "a" * 64) | {"invocations": [inv_a]}
+        )
+        entry_b = render.parse_entry(
+            entry(shape="sha256:" + "b" * 64) | {"invocations": [inv_b]}
+        )
+        key = "syscall-replay/qemu-nvme-ctrl/lmcache-slice"
+        tree = render.Tree(
+            project="linux",
+            commit="v7.3",
+            series=None,
+            build=render.Build(("defconfig",), "x86_64", "gcc"),
+            config=None,
+            recorded=None,
+            records={key: entry_b},
+            runs={key: (entry_a, entry_b)},
+        )
+        page = render.Page(tree=tree, series=None, base=None, comparisons={})
+        # Include an unresolved run before baseline=1 to verify baseline does not shift,
+        # and a scoped report.md to verify it stays visible on the study page.
+        study = render.Study(
+            slug="geometry-sweep",
+            title="QEMU NVMe geometry sweep",
+            summary="Compare mdts=5 vs mdts=9.",
+            baseline=1,
+            metrics=("nvme_write_ios", "nvme_write_ios"),
+            runs=(
+                render.StudyRun(
+                    label="missing",
+                    project="linux",
+                    commit="v7.3",
+                    build="defconfig/x86_64/gcc",
+                    record="syscall-replay/missing",
+                ),
+                render.StudyRun(
+                    label="mdts=5, lbs=512",
+                    project="linux",
+                    commit="v7.3",
+                    build="defconfig/x86_64/gcc",
+                    record=key,
+                    shape="sha256:" + "a" * 16,
+                ),
+                render.StudyRun(
+                    label="mdts=9, lbs=4096",
+                    project="linux",
+                    commit="v7.3",
+                    build="defconfig/x86_64/gcc",
+                    record=key,
+                    shape="bbbbbbbbbbbb",
+                ),
+            ),
+            report=(
+                "---\nscope: syscall-replay\n---\n\n"
+                "# Summary\n\nRaising mdts lowers write IOs.\n"
+            ),
+        )
+        site = render.Site(
+            overviews=render.overviews_of([page]),
+            unapplied=(),
+            footer="footer",
+            dated=False,
+            studies=(study,),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            render.write_site(out, site)
+            idx_html = (out / "comparisons" / "index.html").read_text("utf-8")
+            self.assertIn("QEMU NVMe geometry sweep", idx_html)
+            self.assertIn("2 runs", idx_html)
+
+            study_html = (
+                out / "comparisons" / "geometry-sweep" / "index.html"
+            ).read_text("utf-8")
+            self.assertIn("What varies across runs", study_html)
+            self.assertIn("queue.logical_block_size", study_html)
+            self.assertIn("Key metrics (1)", study_html)
+            self.assertIn("-93.5%", study_html)
+            self.assertIn("Compare with baseline", study_html)
+            self.assertNotIn("../.././", study_html)
+            self.assertIn("Raising mdts lowers write IOs.", study_html)
+            self.assertNotIn("data-report-scope=", study_html)
+
+            build_html = (
+                out / "linux" / "v7.3" / "defconfig" / "x86_64" / "gcc" / "index.html"
+            ).read_text("utf-8")
+            self.assertIn("comparisons/geometry-sweep/index.html", build_html)
+            self.assertIn("QEMU NVMe geometry sweep", build_html)
+
+            root_html = (out / "index.html").read_text("utf-8")
+            self.assertIn("comparisons/index.html", root_html)
+            self.assertIn(">Studies<", root_html)
 
 
 if __name__ == "__main__":

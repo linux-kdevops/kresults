@@ -1193,6 +1193,14 @@ def processors_of(lscpu: str, governors: str) -> Json:
     found: Json = {"caches": caches} if caches else {}
     if nodes := find(r"^NUMA node\(s\):\s*(\d+)$", lscpu):
         found["numa_nodes"] = int(nodes)
+    sockets_s = find(r"^Socket\(s\):\s*(\d+)$", lscpu)
+    cores_per_socket_s = find(r"^Core\(s\) per socket:\s*(\d+)$", lscpu)
+    if sockets_s:
+        found["sockets"] = int(sockets_s)
+    if cores_per_socket_s:
+        found["cores"] = int(cores_per_socket_s) * int(sockets_s or "1")
+    if max_mhz := find(r"^CPU max MHz:\s*([\d.]+)$", lscpu):
+        found["cpu_max_mhz"] = round(float(max_mhz), 2)
     if threads:
         found["smt"] = max(map(int, threads)) > 1
     if names := sorted(set(governors.split())):
@@ -1284,6 +1292,49 @@ def machine() -> Json:
     } | processors_of(lscpu, "".join(file.read_text("utf-8") for file in governors))
 
 
+def _parse_dimm_block(block: str) -> tuple[str | None, int | None, int | None] | None:
+    """Parse one dmidecode Memory Device block, or return None if unpopulated."""
+    if "Memory Device" not in block:
+        return None
+    size_m = re.search(r"^\s*Size:\s*(.+)$", block, re.MULTILINE)
+    if not size_m:
+        return None
+    size_val = size_m.group(1).strip()
+    if not size_val or size_val.startswith(("No Module", "Unknown", "Not ")):
+        return None
+    mtype: str | None = None
+    if (type_m := re.search(r"^\s*Type:\s*(\S+)", block, re.MULTILINE)) and (
+        val := type_m.group(1).strip()
+    ) not in ("Unknown", "Other"):
+        mtype = val
+    speed_m = re.search(
+        r"^\s*Configured Memory Speed:\s*(\d+)\s*(?:MT/s|MHz)", block, re.MULTILINE
+    ) or re.search(r"^\s*Speed:\s*(\d+)\s*(?:MT/s|MHz)", block, re.MULTILINE)
+    speed = int(speed_m.group(1)) if speed_m else None
+    width_m = re.search(r"^\s*Data Width:\s*(\d+)\s*bits", block, re.MULTILINE)
+    width = int(width_m.group(1)) if width_m else None
+    return (mtype, speed, width)
+
+
+def dmidecode_memory_of(text: str) -> Json:
+    """Return populated DIMM facts from dmidecode --type memory output."""
+    blocks = re.split(r"^Handle 0x[0-9A-Fa-f]+", text, flags=re.MULTILINE)
+    rows = [row for b in blocks if (row := _parse_dimm_block(b)) is not None]
+    if not rows:
+        return {}
+    hw: Json = {"dimms": len(rows)}
+    mem_types = [r[0] for r in rows if r[0] is not None]
+    speeds = [r[1] for r in rows if r[1] is not None]
+    widths = [r[2] for r in rows if r[2] is not None]
+    if mem_types:
+        hw["type"] = mem_types[0]
+    if speeds:
+        hw["speed_mts"] = min(speeds)
+    if widths:
+        hw["data_width_bits"] = widths[0]
+    return {"memory_hardware": hw}
+
+
 def machine_of(facts: Path) -> Json:
     """Return the machine under test, as an invocation names one."""
     for fact in ("arch", "cpuinfo", "meminfo"):
@@ -1305,7 +1356,18 @@ def machine_of(facts: Path) -> Json:
     for fact, value in found.items():
         need(value, f"{facts} names no {fact} of the machine under test")
     found |= processors_of(named, said("governor")) | gpu_of(said("nvidia-smi"))
+    if (
+        "cpu_max_mhz" not in found
+        and (max_khz := said("cpuinfo_max_freq").strip())
+        and max_khz.isdigit()
+    ):
+        found["cpu_max_mhz"] = round(int(max_khz) / 1000.0, 2)
+    if nvme_text := said("nvme.json").strip():
+        nvme_list = json.loads(nvme_text)
+        if isinstance(nvme_list, list) and nvme_list:
+            found["nvme"] = nvme_list
     found |= swap_of(facts / "meminfo") | memory_config_of(said("memory"))
+    found |= dmidecode_memory_of(said("dmidecode-memory"))
     return found | os_of(said("os-release")) | cmdline_of(said("cmdline"))
 
 

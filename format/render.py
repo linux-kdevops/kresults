@@ -57,6 +57,13 @@ from statistics import NormalDist, median
 from typing import TypeIs, cast
 from urllib.parse import quote, unquote, urlsplit
 
+from pcie_overhead import (
+    DEFAULT_MRRS,
+    IoType,
+    LinkConfig,
+    io_overhead_summary,
+    link_gen_from_speed,
+)
 from record import (
     ARCHES,
     COMPILERS,
@@ -189,6 +196,7 @@ EXTENDED = frozenset({"38", "48", "58"})
 # The site's own files at its root, which a project must not be named, nor
 # index-N.html (PAGED), nor either after another project's name and "-", as
 # that project's listings are.
+COMPARISONS = "comparisons"
 RESERVED = frozenset(
     {
         "index.html",
@@ -676,6 +684,25 @@ body.has-compare-bar { padding-bottom: 64px; }
 .cmp-cat th { background: var(--code-bg); color: var(--text-muted);
   font-size: .82em; text-transform: uppercase; letter-spacing: .04em;
   padding: 5px 8px; text-align: left; }
+.study-runs { display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px; margin: 12px 0 16px; }
+.study-card-actions { display: flex; flex-wrap: wrap; align-items: center;
+  gap: 8px; margin-top: 6px; font-size: .85em; }
+.study-matrix th, .study-matrix td { padding: 5px 8px;
+  border-bottom: 1px solid var(--border-light); white-space: nowrap; }
+.study-matrix th:first-child, .study-matrix td:first-child {
+  text-align: left; }
+.study-matrix th:not(:first-child), .study-matrix td:not(:first-child) {
+  text-align: right; font-variant-numeric: tabular-nums; }
+.study-delta { display: block; font-size: .82em; }
+.study-list { list-style: none; padding: 0; margin: 12px 0;
+  display: grid; gap: 10px; }
+.study-item { padding: 12px 14px; border: 1px solid var(--border-light);
+  border-radius: 6px; background: var(--card-bg); }
+.study-item-head { display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: 8px; margin-bottom: 4px; }
+.study-item-title { font-weight: 600; font-size: 1.02em; }
 """
 STYLE = TOKENS + CSS
 STYLE_HASH = hashlib.sha256(STYLE.encode()).hexdigest()[:8]
@@ -3703,7 +3730,11 @@ def last_of(
 
 
 def projects(records: Path) -> list[Path]:
-    return [path for path in subdirs(records) if not path.name.startswith(".")]
+    return [
+        path
+        for path in subdirs(records)
+        if not path.name.startswith(".") and path.name != COMPARISONS
+    ]
 
 
 def directories(project: Path) -> list[Path]:
@@ -5664,6 +5695,47 @@ SEPARATOR = '<span class="stats-sep"></span>'
 
 
 @dataclass(frozen=True, slots=True)
+class StudyRun:
+    """One run referenced by a comparison study."""
+
+    label: str
+    project: str
+    commit: str
+    build: str
+    record: str
+    anchor: str | None = None
+    shape: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Study:
+    """A saved N-way comparison study under comparisons/<slug>.json."""
+
+    slug: str
+    title: str
+    summary: str
+    baseline: int
+    metrics: tuple[str, ...]
+    runs: tuple[StudyRun, ...]
+    report: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedRun:
+    """A StudyRun resolved to a rendered entry on a build page."""
+
+    index: int
+    spec: StudyRun
+    page: Page
+    key: str
+    anchor: str
+    entry: Record
+    path: str
+    config: dict[str, str]
+    metrics: dict[str, dict[str, object]]
+
+
+@dataclass(frozen=True, slots=True)
 class Site:
     """Everything the site's pages are rendered from."""
 
@@ -5679,6 +5751,7 @@ class Site:
     # and what each project's listings put before a root page's name.
     project: str = ""
     prefixes: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
+    studies: tuple[Study, ...] = ()
 
     def page(self, name: str) -> str:
         """The file of this project's page that the default project has as name."""
@@ -5843,6 +5916,9 @@ def status_bar(site: Site, here: str | None = None) -> str:
     links = SEPARATOR.join(
         page_link(name, site.page(page), page, here) for name, page in PAGES
     )
+    if site.studies:
+        study_href = escape(url("", COMPARISONS, "index.html"))
+        links += f'{SEPARATOR}<a class="stats-link" href="{study_href}">Studies</a>'
     contents = {
         "about.html": about_html(site.page("")),
         "settings.html": settings_html(),
@@ -8088,6 +8164,69 @@ def smart_summary(smart: Sequence[tuple[str, int]], during: Mapping[str, str]) -
     return f": {said}" if said else ""
 
 
+_IOPS_MILLION = 1e6
+_IOPS_THOUSAND = 1e3
+
+
+def _pcie_wire_ceiling_rows(
+    pcie_dict: Mapping[str, int | str],
+) -> tuple[list[tuple[str, str]], set[str]]:
+    """Return computed PCIe/NVMe wire ceiling rows for a device.pcie mapping."""
+    speed = pcie_dict.get("current_link_speed")
+    width_raw = pcie_dict.get("current_link_width")
+    mps_raw = pcie_dict.get("mps")
+    if not isinstance(speed, str) or width_raw is None or mps_raw is None:
+        return [], set()
+    try:
+        lanes = int(width_raw)
+        mps = int(mps_raw)
+        mrrs = int(pcie_dict.get("mrrs", DEFAULT_MRRS))
+    except (TypeError, ValueError):
+        return [], set()
+    link = link_gen_from_speed(speed)
+    if link is None:
+        return [], set()
+    cfg = LinkConfig(speed, lanes, mps, mrrs)
+    rows: list[tuple[str, str]] = []
+    unlike: set[str] = set()
+    specs: tuple[tuple[str, int, IoType], ...] = (
+        ("wire_4k_read_ceiling", 4096, "read"),
+        ("wire_4k_write_ceiling", 4096, "write"),
+        ("wire_128k_read_ceiling", 131072, "read"),
+        ("wire_128k_write_ceiling", 131072, "write"),
+    )
+    for label, payload, io_type in specs:
+        res = io_overhead_summary(cfg, payload, io_type)
+        if res is None:
+            continue
+        iops_str = (
+            f"{res.iops_bound / _IOPS_MILLION:.2f}M IOPS"
+            if res.iops_bound >= _IOPS_MILLION
+            else f"{res.iops_bound / _IOPS_THOUSAND:.1f}K IOPS"
+        )
+        summary = (
+            f"{res.bw_bound_gbps:.2f} GB/s bound ({res.bw_gbps:.2f} GB/s est), "
+            f"{iops_str}, {res.oh_pct:.1f}% OH ({link.gen_label} x{lanes}, "
+            f"MPS {mps}B)"
+        )
+        rows.append((label, summary))
+    mps_max_raw = pcie_dict.get("mps_max")
+    if isinstance(mps_max_raw, int) and mps_max_raw > mps:
+        cur = io_overhead_summary(cfg, 131072, "read")
+        opt = io_overhead_summary(
+            LinkConfig(speed, lanes, mps_max_raw, mrrs), 131072, "read"
+        )
+        if cur is not None and opt is not None:
+            delta_bw = opt.bw_bound_gbps - cur.bw_bound_gbps
+            clamp_msg = (
+                f"MPS {mps}B < max {mps_max_raw}B "
+                f"(+{delta_bw:.2f} GB/s at MPS {mps_max_raw}B, 128K read)"
+            )
+            rows.append(("wire_mps_clamped", clamp_msg))
+            unlike.add("wire_mps_clamped")
+    return rows, unlike
+
+
 def device_html(
     record: Record, comparison: Comparison | None, *, anchor: str = ""
 ) -> str:
@@ -8132,17 +8271,22 @@ def device_html(
         id_attr, link = _section_anchor(anchor, "pcie", "PCIe link and DMA")
         pcie_dict = dict(device.pcie)
         downgraded = pcie_dict.get("link_downgraded")
-        unlike_pcie = {"link_downgraded"} if downgraded not in (None, "no") else ()
+        unlike_pcie: set[str] = (
+            {"link_downgraded"} if downgraded not in (None, "no") else set()
+        )
+        ceiling_rows, ceiling_unlike = _pcie_wire_ceiling_rows(pcie_dict)
+        unlike_pcie |= ceiling_unlike
+        pcie_rows = [*device.pcie, *ceiling_rows]
         pcie_table = pairs_table(
             ["Field", "Value"],
-            device.pcie,
+            pcie_rows,
             unlike_pcie,
             anchor=anchor,
             section="pcie",
         )
         tables += (
             f'<details{id_attr}><summary class="text-muted-sm">'
-            f"PCIe link and DMA ({len(device.pcie)}){link}</summary>"
+            f"PCIe link and DMA ({len(pcie_rows)}){link}</summary>"
             f"{dev_note}{pcie_table}</details>"
         )
     if device.nvme:
@@ -8467,6 +8611,7 @@ MONITOR_PREFIXES: tuple[tuple[str, str], ...] = (
     ("server_gpu_", "nvidia-smi"),
     ("blockstat_", "blockstat"),
     ("device_", "block_stat"),
+    ("qemu_", "qemu-threads"),
 )
 MONITOR_EXACT = {"server_gpu_memory": "nvidia-smi"}
 MONITOR_COLORS = 8
@@ -8491,6 +8636,10 @@ MONITOR_SCOPES: dict[str, tuple[str, str]] = {
     "buddyinfo": ("system", "Host-wide /proc/buddyinfo free-block snapshot."),
     "pagetypeinfo": ("system", "Host-wide /proc/pagetypeinfo pageblock snapshot."),
     "procstat": ("system", "Host-wide /proc/stat CPU time delta during the run."),
+    "qemu-threads": (
+        "system",
+        "Host QEMU per-thread vCPU and IOThread CPU accounting from schedstat.",
+    ),
 }
 
 
@@ -9526,6 +9675,7 @@ def entries_html(  # noqa: PLR0913
     base_ids: Mapping[str, str],
     shared: str,
     differ: str = "",
+    run_studies: Mapping[str, Sequence[Study]] | None = None,
 ) -> str:
     """A record's entries on a build's page: one, or measured_entries() each.
 
@@ -9543,6 +9693,7 @@ def entries_html(  # noqa: PLR0913
             base_ids=base_ids,
             tools=not shared,
             differ=differ,
+            studies=run_studies.get(anchor, ()) if run_studies else (),
         )
     found = f'<span id="{escape(anchor)}"></span>'
     ran = tools_unlike(several)
@@ -9551,10 +9702,11 @@ def entries_html(  # noqa: PLR0913
         several, told_apart(several), ran, reference_of(several), strict=True
     ):
         where = entry_anchor(anchor, several, reference) if reference else ""
+        item_anchor = entry_anchor(anchor, several, entry)
         found += entry_html(
             page,
             key,
-            anchor=entry_anchor(anchor, several, entry),
+            anchor=item_anchor,
             base_ids=base_ids,
             tools=tools_html(entry) != shared,
             differ=differ,
@@ -9563,6 +9715,7 @@ def entries_html(  # noqa: PLR0913
             ran=tools,
             reference=reference_html(entry, reference, where),
             show_shape=show_shape,
+            studies=run_studies.get(item_anchor, ()) if run_studies else (),
         )
     return found
 
@@ -9843,8 +9996,15 @@ def _compare_scopes(
     return scopes
 
 
-def compare_payload_html(
-    page: Page, key: str, entry: Record, anchor: str, model: str | None
+def compare_payload_html(  # noqa: PLR0913
+    page: Page,
+    key: str,
+    entry: Record,
+    anchor: str,
+    model: str | None,
+    *,
+    root: str = "",
+    studies: Sequence[Study] = (),
 ) -> str:
     """Interactive Pin-A / Compare-B controls and JSON payload for a measured entry."""
     metrics = _compare_metrics(entry)
@@ -9866,12 +10026,18 @@ def compare_payload_html(
         "<", "\\u003c"
     )
     aid = escape(anchor)
+    study_links = "".join(
+        f'<a class="chip"'
+        f' href="{escape(url(root, COMPARISONS, s.slug, "index.html"))}">'
+        f'<span class="muted">study</span> {escape(s.title)}</a>'
+        for s in studies
+    )
     return (
         f'<div class="compare-actions" data-compare-id="{aid}">'
         '<button type="button" class="compare-btn" data-act="pin"'
         ' aria-pressed="false">Pin as A</button>'
         '<button type="button" class="compare-btn" data-act="cmp" hidden>'
-        "Compare with A</button></div>"
+        f"Compare with A</button>{study_links}</div>"
         f'<script type="application/json" class="compare-data">{raw}</script>'
     )
 
@@ -9889,6 +10055,7 @@ def entry_html(  # noqa: PLR0913
     ran: Unlike = (),
     reference: str = "",
     show_shape: bool = True,
+    studies: Sequence[Study] = (),
 ) -> str:
     """An entry of a build's page; tools is whether it names its own.
 
@@ -9911,7 +10078,9 @@ def entry_html(  # noqa: PLR0913
     )
     model, _ = job_model(job)
     if isinstance(entry, Record):
-        body = compare_payload_html(page, key, entry, anchor, model)
+        body = compare_payload_html(
+            page, key, entry, anchor, model, root=root, studies=studies
+        )
         body += command_html(entry, job) + (tools_html(entry) if tools else "")
         body += invocation_html(entry, job, anchor=anchor)
         body += resources_html(entry, comparison, anchor=anchor)
@@ -10095,12 +10264,22 @@ def report_matches(scopes: Sequence[str], key: str) -> bool:
     return any(key == p or key.startswith(f"{p}/") for p in scopes)
 
 
-def report_html(text: str, keys: Sequence[str] | None = None) -> str:
+def report_html(
+    text: str,
+    keys: Sequence[str] | None = None,
+    *,
+    scoped: bool = True,
+) -> str:
     """Render an optional commit report.md into a static HTML section."""
     scopes, cleaned = parse_report(text)
     if not cleaned:
         return ""
-    if keys is not None and scopes and not any(report_matches(scopes, k) for k in keys):
+    if (
+        scoped
+        and keys is not None
+        and scopes
+        and not any(report_matches(scopes, k) for k in keys)
+    ):
         return ""
     lines = cleaned.splitlines()
     blocks: list[str] = []
@@ -10112,11 +10291,19 @@ def report_html(text: str, keys: Sequence[str] | None = None) -> str:
         html, idx = _md_block(lines, idx)
         blocks.append(html)
     body = "".join(blocks)
-    attrs = f' data-report-scope="{escape(",".join(scopes))}" hidden' if scopes else ""
+    attrs = (
+        f' data-report-scope="{escape(",".join(scopes))}" hidden'
+        if scoped and scopes
+        else ""
+    )
     return f'<section class="report" id="report"{attrs}><h2>Report</h2>{body}</section>'
 
 
-def tree_page(page: Page, footer: str) -> str:
+def tree_page(
+    page: Page,
+    footer: str,
+    run_studies: Mapping[str, Sequence[Study]] | None = None,
+) -> str:
     tree = page.tree
     root = "../" * len(tree.parts)
     if page.series:
@@ -10142,6 +10329,7 @@ def tree_page(page: Page, footer: str) -> str:
                 base_ids=base_ids,
                 shared=shared,
                 differ=differ,
+                run_studies=run_studies,
             )
             for key in named
         )
@@ -10935,6 +11123,448 @@ def print_list(site: Site, project: str | None) -> None:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
+STUDY_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+STUDY_BUILD_PARTS = 3
+STUDY_MIN_RUNS = 2
+
+
+def _parse_study_run(raw: object) -> StudyRun | None:
+    if not isinstance(raw, dict):
+        return None
+    obj = cast("dict[str, object]", raw)
+    req = [obj.get(k) for k in ("label", "project", "commit", "build", "record")]
+    if not all(isinstance(v, str) and v.strip() for v in req):
+        return None
+    label, project, commit, build, record = cast("list[str]", req)
+    parts = build.split("/")
+    if len(parts) != STUDY_BUILD_PARTS or any(not p.strip() for p in parts):
+        return None
+    anchor = obj.get("anchor")
+    shape = obj.get("shape")
+    if anchor is not None and (not isinstance(anchor, str) or not anchor.strip()):
+        return None
+    if shape is not None and (not isinstance(shape, str) or not shape.strip()):
+        return None
+    return StudyRun(
+        label=label.strip(),
+        project=project.strip(),
+        commit=commit.strip(),
+        build=build.strip(),
+        record=record.strip(),
+        anchor=anchor.strip() if isinstance(anchor, str) else None,
+        shape=shape.strip() if isinstance(shape, str) else None,
+    )
+
+
+def _parse_study_runs(raw_runs: object) -> tuple[StudyRun, ...] | None:
+    if not isinstance(raw_runs, list):
+        return None
+    parsed_runs: list[StudyRun] = []
+    for item in cast("list[object]", raw_runs):
+        parsed = _parse_study_run(item)
+        if parsed is None:
+            return None
+        parsed_runs.append(parsed)
+    return tuple(parsed_runs) if len(parsed_runs) >= STUDY_MIN_RUNS else None
+
+
+def _load_one_study(path: Path) -> Study | None:
+    slug = path.stem
+    if slug == "index" or not STUDY_SLUG.fullmatch(slug):
+        return None
+    try:
+        raw_data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw_data, dict):
+        return None
+    data = cast("dict[str, object]", raw_data)
+    title = data.get("title")
+    runs = _parse_study_runs(data.get("runs"))
+    if not isinstance(title, str) or not title.strip() or runs is None:
+        return None
+    summary = data.get("summary")
+    summary_text = summary.strip() if isinstance(summary, str) else ""
+    raw_base = data.get("baseline", 0)
+    baseline = (
+        raw_base
+        if isinstance(raw_base, int)
+        and not isinstance(raw_base, bool)
+        and 0 <= raw_base < len(runs)
+        else 0
+    )
+    raw_metrics = data.get("metrics")
+    metrics = (
+        tuple(
+            m.strip()
+            for m in cast("list[object]", raw_metrics)
+            if isinstance(m, str) and m.strip()
+        )
+        if isinstance(raw_metrics, list)
+        else ()
+    )
+    md_path = path.with_suffix(".md")
+    report_text = ""
+    if md_path.is_file() and regular(md_path):
+        report_text = md_path.read_text("utf-8", errors="replace")
+    return Study(
+        slug=slug,
+        title=title.strip(),
+        summary=summary_text,
+        baseline=baseline,
+        metrics=metrics,
+        runs=runs,
+        report=report_text,
+    )
+
+
+def load_studies(records: Path) -> tuple[Study, ...]:
+    """Load saved N-way comparison studies from comparisons/*.json."""
+    directory = inside(records, COMPARISONS)
+    if directory is None or not directory.is_dir():
+        return ()
+    found: list[Study] = []
+    for path in sorted(directory.iterdir()):
+        if path.suffix != ".json" or not regular(path):
+            continue
+        if (study := _load_one_study(path)) is not None:
+            found.append(study)
+    return tuple(found)
+
+
+def _page_index(site: Site) -> dict[tuple[str, str, str], Page]:
+    index: dict[tuple[str, str, str], Page] = {}
+    for overview in site.overviews:
+        for build in overview.builds:
+            tree = build.tree
+            if tree.build is not None:
+                build_str = "/".join(tree.build.parts)
+                index[(tree.project, tree.commit, build_str)] = build
+    return index
+
+
+def _pick_slice(
+    page: Page,
+    spec: StudyRun,
+    base_anchor: str,
+) -> tuple[str, Record] | None:
+    several = measured_entries(page.tree, spec.record)
+    if several:
+        pairs = [(entry_anchor(base_anchor, several, e), e) for e in several]
+    else:
+        latest = page.tree.records.get(spec.record)
+        pairs = [(base_anchor, latest)] if isinstance(latest, Record) else []
+    if not pairs:
+        return None
+    if spec.anchor:
+        for aid, entry in pairs:
+            if aid == spec.anchor:
+                return aid, entry
+        return None
+    if spec.shape:
+        want = spec.shape.rpartition(":")[2]
+        for aid, entry in pairs:
+            if entry.shape and entry.shape.rpartition(":")[2].startswith(want):
+                return aid, entry
+        return None
+    return pairs[0]
+
+
+def resolve_study(
+    study: Study,
+    pages: Mapping[tuple[str, str, str], Page],
+) -> list[ResolvedRun]:
+    """Resolve a study's runs against the loaded site's build pages."""
+    resolved: list[ResolvedRun] = []
+    anchor_cache: dict[tuple[str, ...], dict[str, str]] = {}
+    for idx, spec in enumerate(study.runs):
+        page = pages.get((spec.project, spec.commit, spec.build))
+        if page is None:
+            continue
+        tree = page.tree
+        if tree.parts not in anchor_cache:
+            keys = list(page.comparisons if page.series else tree.records)
+            cur = page
+            keys.sort(key=lambda k, p=cur: not prominent(p, k))
+            anchor_cache[tree.parts] = anchors(keys)
+        base_anchor = anchor_cache[tree.parts].get(spec.record)
+        if not base_anchor:
+            continue
+        picked = _pick_slice(page, spec, base_anchor)
+        if picked is None:
+            continue
+        aid, entry = picked
+        job = tree.jobs.get(entry.job, "") if entry.job else ""
+        model, _ = job_model(job)
+        path = "/".join(quote(p, safe="") for p in (*tree.parts, "index.html"))
+        resolved.append(
+            ResolvedRun(
+                index=idx,
+                spec=spec,
+                page=page,
+                key=spec.record,
+                anchor=aid,
+                entry=entry,
+                path=path,
+                config=_compare_config(page, entry, model),
+                metrics=_compare_metrics(entry),
+            )
+        )
+    return resolved
+
+
+def _study_delta_html(
+    base_m: Mapping[str, object] | None,
+    cur_m: Mapping[str, object] | None,
+) -> str:
+    if not base_m or not cur_m:
+        return ""
+    bv = base_m.get("value")
+    cv = cur_m.get("value")
+    if not isinstance(bv, int | float) or not isinstance(cv, int | float):
+        return ""
+    diff = float(cv) - float(bv)
+    if diff == 0:
+        return '<span class="study-delta muted">0%</span>'
+    if bv == 0:
+        return ""
+    pct = (diff / abs(float(bv))) * 100.0
+    sign = "+" if pct > 0 else ""
+    better = cur_m.get("better") or base_m.get("better")
+    cls = "muted"
+    if better == "higher":
+        cls = "cmp-good" if diff > 0 else "cmp-bad"
+    elif better == "lower":
+        cls = "cmp-good" if diff < 0 else "cmp-bad"
+    return f'<span class="study-delta {cls}">{sign}{pct:.1f}%</span>'
+
+
+def _study_metric_cell(
+    m: Mapping[str, object] | None,
+    base_m: Mapping[str, object] | None,
+    *,
+    is_base: bool,
+) -> str:
+    if not m or not isinstance(val := m.get("value"), int | float):
+        return '<td class="muted">—</td>'
+    raw_unit = m.get("unit")
+    unit = raw_unit if isinstance(raw_unit, str) else ""
+    text = escape(metric_text(float(val), unit))
+    delta = "" if is_base else _study_delta_html(base_m, m)
+    return f"<td>{text}{delta}</td>"
+
+
+def _study_metrics_table(
+    title: str,
+    names: Sequence[str],
+    resolved: Sequence[ResolvedRun],
+    base_idx: int,
+    *,
+    collapsible: bool = False,
+) -> str:
+    if not names:
+        return ""
+    base = resolved[base_idx]
+    base_tag = ' <span class="muted">(baseline)</span>'
+    headers = "".join(
+        f"<th>{escape(r.spec.label)}{base_tag if i == base_idx else ''}</th>"
+        for i, r in enumerate(resolved)
+    )
+    rows: list[str] = []
+    for name in names:
+        unit = ""
+        for r in resolved:
+            m = r.metrics.get(name)
+            if m and isinstance(u := m.get("unit"), str) and u:
+                unit = u
+                break
+        label = f"{escape(name)} ({escape(unit)})" if unit else escape(name)
+        base_m = base.metrics.get(name)
+        cells = "".join(
+            _study_metric_cell(r.metrics.get(name), base_m, is_base=(i == base_idx))
+            for i, r in enumerate(resolved)
+        )
+        rows.append(f'<tr><td class="mono">{label}</td>{cells}</tr>')
+    table = (
+        '<div class="scroll"><table class="study-matrix">'
+        f"<thead><tr><th>Metric</th>{headers}</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table></div>"
+    )
+    if collapsible:
+        return (
+            '<details class="cmp-details">'
+            f"<summary>{escape(title)} ({len(names)})</summary>{table}</details>"
+        )
+    return f"<section><h2>{escape(title)} ({len(names)})</h2>{table}</section>"
+
+
+def _study_config_diff_html(
+    resolved: Sequence[ResolvedRun],
+    base_idx: int,
+) -> str:
+    all_keys: list[str] = []
+    seen: set[str] = set()
+    for r in resolved:
+        for k in r.config:
+            if k not in seen:
+                seen.add(k)
+                all_keys.append(k)
+    varying = [k for k in all_keys if len({r.config.get(k, "") for r in resolved}) > 1]
+    if not varying:
+        return ""
+    headers = "".join(
+        f"<th>{escape(r.spec.label)}{' (baseline)' if i == base_idx else ''}</th>"
+        for i, r in enumerate(resolved)
+    )
+    rows: list[str] = []
+    for k in varying:
+        cells = "".join(
+            f'<td class="mono">{escape(r.config.get(k, "—") or "—")}</td>'
+            for r in resolved
+        )
+        rows.append(f'<tr><td class="mono">{escape(k)}</td>{cells}</tr>')
+    table = (
+        '<div class="scroll"><table class="cmp-table">'
+        f"<thead><tr><th>Field</th>{headers}</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table></div>"
+    )
+    return (
+        '<details class="cmp-details" open>'
+        f"<summary>What varies across runs ({len(varying)} fields)</summary>"
+        f"{table}</details>"
+    )
+
+
+def _study_run_cards_html(
+    resolved: Sequence[ResolvedRun],
+    base_idx: int,
+    root: str,
+) -> str:
+    base = resolved[base_idx]
+    cross_base = quote(f"/{base.path}#{base.anchor}", safe="")
+    local_base = quote(base.anchor, safe="")
+    cards: list[str] = []
+    for i, r in enumerate(resolved):
+        tag = "Baseline" if i == base_idx else f"#{i + 1}"
+        status = r.config.get("status", "")
+        kind = (
+            "pass"
+            if status == "pass"
+            else "fail" if status in ("fail", "error") else "skip"
+        )
+        badge = f'<span class="badge {kind}">{escape(status)}</span>' if status else ""
+        took = lasting(r.entry.seconds)
+        took_html = f'<span class="muted">{escape(took)}</span>' if took else ""
+        href = escape(f"{root}{r.path}#{r.anchor}")
+        page_label = escape(
+            f"{r.page.tree.project}/{r.page.tree.commit}/{r.page.tree.named}"
+        )
+        actions = f'<a href="{href}">Open run</a>'
+        if i != base_idx:
+            base_spec = local_base if r.path == base.path else cross_base
+            cmp_spec = quote(r.anchor, safe="")
+            cmp_href = escape(f"{root}{r.path}?compare={base_spec},{cmp_spec}")
+            actions += f' · <a href="{cmp_href}">Compare with baseline</a>'
+        cards.append(
+            '<div class="cmp-card">'
+            f'<div class="cmp-card-top"><span class="cmp-tag">{escape(tag)}</span>'
+            f"{badge}{took_html}</div>"
+            f'<div class="cmp-card-title-row">'
+            f'<a class="mono cmp-card-title" href="{href}">'
+            f"{escape(r.spec.label)}</a></div>"
+            f'<div class="mono cmp-card-sub">{page_label}</div>'
+            f'<div class="study-card-actions">{actions}</div>'
+            "</div>"
+        )
+    return f'<div class="study-runs">{"".join(cards)}</div>'
+
+
+def study_page(study: Study, resolved: Sequence[ResolvedRun], footer: str) -> str:
+    """Render a static N-way comparison study page at comparisons/<slug>/index.html."""
+    root = "../../"
+    back = (
+        f'<p class="back"><a href="{escape(url(root, COMPARISONS, "index.html"))}">'
+        "\N{LEFTWARDS ARROW} Studies</a></p>"
+    )
+    summary = f'<p class="muted">{escape(study.summary)}</p>' if study.summary else ""
+    head = f"<h1>{escape(study.title)}</h1>{summary}"
+    if len(resolved) < STUDY_MIN_RUNS:
+        body = (
+            back
+            + head
+            + '<p class="note muted">Fewer than two runs of this study were found'
+            " in the current records.</p>"
+        )
+        return html_page(study.title, root, body, footer, scripts=("compare.js",))
+    base_idx = next((i for i, r in enumerate(resolved) if r.index == study.baseline), 0)
+    cards = _study_run_cards_html(resolved, base_idx, root)
+    report_sec = report_html(study.report, scoped=False) if study.report else ""
+    cfg_diff = _study_config_diff_html(resolved, base_idx)
+
+    all_metrics: list[str] = []
+    seen_m: set[str] = set()
+    for r in resolved:
+        for k in r.metrics:
+            if k not in seen_m:
+                seen_m.add(k)
+                all_metrics.append(k)
+    key_metrics = list(dict.fromkeys(m for m in study.metrics if m in seen_m))
+    suite_metrics = [
+        m for m in all_metrics if metric_monitor(m) is None and m not in key_metrics
+    ]
+    mon_metrics = [
+        m for m in all_metrics if metric_monitor(m) is not None and m not in key_metrics
+    ]
+    tables = (
+        _study_metrics_table("Key metrics", key_metrics, resolved, base_idx)
+        + _study_metrics_table("Suite metrics", suite_metrics, resolved, base_idx)
+        + _study_metrics_table(
+            "Monitor metrics", mon_metrics, resolved, base_idx, collapsible=True
+        )
+    )
+    body = back + head + cards + report_sec + cfg_diff + tables
+    return html_page(study.title, root, body, footer, scripts=("compare.js",))
+
+
+def studies_index_page(
+    site: Site,
+    resolved_map: Mapping[str, Sequence[ResolvedRun]],
+) -> str:
+    """Render comparisons/index.html listing all saved comparison studies."""
+    root = "../"
+    back = (
+        f'<p class="back"><a href="{escape(url(root, "index.html"))}">'
+        f"\N{LEFTWARDS ARROW} {NAME}</a></p>"
+    )
+    items: list[str] = []
+    for study in site.studies:
+        runs = resolved_map.get(study.slug, ())
+        href = escape(url("", study.slug, "index.html"))
+        labels = " · ".join(escape(r.spec.label) for r in runs)
+        summary = (
+            f'<p class="muted">{escape(study.summary)}</p>' if study.summary else ""
+        )
+        noun = "run" if len(runs) == 1 else "runs"
+        items.append(
+            '<li class="study-item">'
+            f'<div class="study-item-head">'
+            f'<a class="study-item-title" href="{href}">{escape(study.title)}</a>'
+            f'<span class="chip">{len(runs)} {noun}</span></div>'
+            f"{summary}"
+            f'<div class="mono cmp-card-sub">{labels}</div>'
+            "</li>"
+        )
+    listing = (
+        f'<ul class="study-list">{"".join(items)}</ul>'
+        if items
+        else '<p class="note muted">No comparison studies recorded.</p>'
+    )
+    body = f"{back}<h1>Comparison studies</h1>{listing}"
+    return html_page(
+        "Comparison studies", root, body, site.footer, scripts=("compare.js",)
+    )
+
+
 def load_site(
     records: Path,
     epoch: int | None = None,
@@ -10958,6 +11588,7 @@ def load_site(
         dated=git is not None,
         revision=revision,
         address=address,
+        studies=load_studies(records),
     )
 
 
@@ -10992,13 +11623,40 @@ def write_site(output: Path, site: Site) -> None:
     write(output / "settings.js", SETTINGS)
     write(output / "stats.js", STATS)
     write(output / "compare.js", COMPARE)
+    pages = _page_index(site)
+    resolved_map: dict[str, list[ResolvedRun]] = {}
+    by_page: dict[tuple[str, ...], dict[str, list[Study]]] = {}
+    for study in site.studies:
+        runs = resolve_study(study, pages)
+        resolved_map[study.slug] = runs
+        for r in runs:
+            page_map = by_page.setdefault(r.page.tree.parts, {})
+            dest = page_map.setdefault(r.anchor, [])
+            if study not in dest:
+                dest.append(study)
+    if site.studies:
+        write(
+            output / COMPARISONS / "index.html",
+            studies_index_page(site, resolved_map),
+        )
+        for study in site.studies:
+            write(
+                output / COMPARISONS / study.slug / "index.html",
+                study_page(study, resolved_map.get(study.slug, ()), site.footer),
+            )
     for part in project_sites(site):
         for name, page in index_pages(part).items():
             write(output / part.page(name), page)
-        write_project(output, part)
+        write_project(output, part, by_page)
 
 
-def write_project(output: Path, site: Site) -> None:
+def write_project(
+    output: Path,
+    site: Site,
+    studies_by_page: (
+        Mapping[tuple[str, ...], Mapping[str, Sequence[Study]]] | None
+    ) = None,
+) -> None:
     """Write the pages of each commit and series of site, a project's."""
     by_parts, footer, versions = site.by_parts, site.footer, site.versions
     for item in site.unapplied:
@@ -11019,7 +11677,8 @@ def write_project(output: Path, site: Site) -> None:
         for build in overview.builds:
             tree = build.tree
             out = output.joinpath(*tree.parts)
-            write(out / "index.html", tree_page(build, footer))
+            run_studies = studies_by_page.get(tree.parts) if studies_by_page else None
+            write(out / "index.html", tree_page(build, footer, run_studies))
             if tree.config is not None:
                 (out / CONFIG).write_bytes(tree.config)
             for key, entry in tree.records.items():
