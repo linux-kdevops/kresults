@@ -97,11 +97,8 @@ MAKE = "make"
 BUILD = "make/all"
 # Where an earlier commit's build of a series shows on the series' page.
 BISECT = "bisect"
-# Positions, which move when a series moves code, dropped only to match a
-# series' lines with its base's: :LINE[:COL[-COL]] after a file name, a
-# compiler's source gutter ("  162 | "), a line named in prose ("jumps to
-# line 4090") and the hash of a Nix store path, which moves when what it
-# holds changes.
+# Strip line positions, source gutters, prose line numbers, and Nix store
+# hashes when matching series output against base output.
 POSITION = re.compile(r"(\.[A-Za-z0-9]+):\d+(?::\d+(?:-\d+)?)?")
 GUTTER = re.compile(r"^\s*\d+ \|")
 LINE = re.compile(r"\bline \d+")
@@ -2180,10 +2177,8 @@ for (const mark of document.querySelectorAll("svg.chart a.mark")) {
 }
 """
 
-# search.html's script: it hides the rows whose data-search lacks a word
-# typed, or given as ?q=, and a table none of whose rows match, and keeps ?q=
-# in the address, so a search can be linked. A filter is of series alone.
-# Without it every row shows.
+# search.html filter: hides non-matching series rows and empty tables,
+# keeping ?q= in the URL for linkable searches.
 SEARCH = """\
 "use strict";
 const box = document.getElementById("search");
@@ -8571,11 +8566,8 @@ def spread(values: Sequence[float], unit: str = "") -> str:
     return shown
 
 
-# The samples of a metric a side needs before its row is judged. TAIL is the
-# odds, one in so many, that shift()'s interval leaves beyond each of its
-# ends: 2.5%, which keeps 95% between them. EXACT is the largest side whose
-# rankings are counted; a larger one takes the normal approximation
-# (designs/site.md).
+# Minimum samples per side to judge a metric, 1/40 = 2.5% per tail (95% CI),
+# and exact-vs-normal cutoff for rank counts (designs/site.md).
 JUDGED = 5
 TAIL = 40
 EXACT = 50

@@ -57,11 +57,8 @@ OS_RELEASE = Path("/etc/os-release")
 MEMINFO = Path("/proc/meminfo")
 SELF_CGROUP = Path("/proc/self/cgroup")
 CGROUPS = Path("/sys/fs/cgroup")
-# A run that is filed later: the file, where --unit names one, that holds
-# what the unit's ExecStopPost= printed of it, each line after MARK. A
-# line is one of the manager's show, EXIT_CODE or EXIT_STATUS, as
-# NAME=VALUE, or one of a file of the unit's cgroup or of the machine, as
-# FILE:LINE.
+# Unit ExecStopPost= output file (--unit): lines after MARK carry NAME=VALUE
+# from systemctl show or FILE:LINE from cgroup/machine files.
 UNIT: list[Path] = []
 MARK = "unit: "
 # What the unit's command printed of the tool it wraps, in the same file.
@@ -1549,10 +1546,8 @@ def write_base(directory: Path, commit: str, name: str) -> None:
 def built(config: Path, settings: bytes, configuration: str) -> Json:
     """Return the build a .config names, as an entry does."""
     text = settings.decode(errors="replace")
-    # The .config names the machine built for: its header the arch, and,
-    # where an arch builds two word sizes, its symbols the machine, as
-    # kbuild's UTS_MACHINE does (README.md). The ARCH the run set
-    # changes neither and stays in env.
+    # Derive arch from the .config header and word-size symbols (UTS_MACHINE
+    # in kbuild); env ARCH changes neither and stays in env.
     srcarch = find(r"^# Linux/(\S+) .*Kernel Configuration$", text)
     arch = next(
         (

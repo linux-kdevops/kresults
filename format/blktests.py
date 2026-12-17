@@ -170,10 +170,8 @@ TOOLS_DIFFER = "tools_differ="
 RAN = frozenset({"pass", "fail"})
 # An entry's verdict, by the status of a result.
 VERDICTS = {"pass": "pass", "fail": "fail", "not run": "skip"}
-# The line check prints of a test as it ends, on a device, on an array of
-# them or on none: the test, with its condition if it has one and its
-# description, or a whole group it did not run, loop/***, with neither. The
-# lines of why it did not run follow, indented.
+# Check line for a test (with optional device, condition, description) or
+# skipped group (loop/***). Indented skip reasons follow on later lines.
 NAMED = (
     r"(\S+?)(?:/\*\*\*|(/\d+))(?: =>((?: [^\s(\[]\S*)+))?"
     r"(?:(?: \(([^()]*)\))? \(.*\))?\s*"
@@ -196,11 +194,9 @@ MARKER = re.compile(r"run blktests (\S+/\d+) at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)
 SINCE = re.compile(r"\[ *(\d+\.\d+)\]")
 # The first line a kernel prints as it boots, which ends what a test printed.
 BOOT = re.compile(r"Linux version \d")
-# What the kernel prints as it crashes or hangs: a panic, which panic=-1,
-# hung_task_panic=1 and softlockup_panic=1 make of every hang, an oops and
-# BUG(), and the hangs it reports on a kernel without those options. A
-# WARNING does not stop a test, and check reads it in the result's dmesg.
-# "NMI watchdog:" and "watchdog:" alone are lines of every boot.
+# Kernel crash and hang lines: panic, BUG, Oops, and lockups/stalls.
+# WARNING does not stop a test (check reads it in dmesg), and bare
+# "watchdog:" lines appear on every boot.
 CRASH = re.compile(
     r"Kernel panic - not syncing|\bBUG: |kernel BUG at |\bOops\b"
     r"|general protection fault|blocked for more than \d+ seconds"

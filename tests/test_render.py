@@ -1429,8 +1429,6 @@ class CompilerFindings(unittest.TestCase):
 
 # What a series checks with no counterpart: its own patches, files it adds, and
 # a path the base was checked on for another series.
-# What a series checks with no counterpart: its own patches, files it adds, and
-# a path the base was checked on for another series.
 OWN_SERIES = render.Series(
     "b" * 40,
     "v1",
@@ -5895,11 +5893,8 @@ class Metrics(unittest.TestCase):
                 self.assertEqual(counts, render.rank_counts(theirs, ours))
 
     def test_depth(self) -> None:
-        # One more than the critical U of the published tables of the
-        # Mann-Whitney test, two-sided at 0.05: 2 for 5 and 5, 3 for 5 and
-        # 6, 5 for 6 and 6, 8 for 7 and 7, 13 for 8 and 8, 23 for 10 and 10,
-        # 64 for 15 and 15, 127 for 20 and 20. For 5 and 5 by hand: P(U <= 2)
-        # is 4/252 = 1.6%, and P(U <= 3) is 7/252 = 2.8%, over 2.5%.
+        # Critical U + 1 from published two-sided 0.05 Mann-Whitney tables
+        # (for 5x5: P(U <= 2) = 4/252 = 1.6%, P(U <= 3) = 7/252 = 2.8%).
         for ours, theirs, inward in (
             (5, 5, 3),
             (5, 6, 4),

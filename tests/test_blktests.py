@@ -75,10 +75,8 @@ SKIPPED = (
     "    runtime    ...  0.046s\n"
     "    fcloop does not support set_marginal_rport\n"
 )
-# What check printed on a QEMU guest whose devices it was given by their
-# links, by the group asked for: on an NVMe namespace, without a condition
-# and with one, on a device-mapper device, on an array, on a device it made
-# itself for want of one, and on none.
+# Sample check output on a QEMU guest given device symlinks, covering NVMe,
+# dm, array, self-created, and deviceless groups.
 LINKED = {
     "block": "block/003 => nvme-QEMU_NVMe_Ctrl_nvme0_1 (run various discard"
     " sizes) [passed]\n"
