@@ -8,6 +8,7 @@
 
     check-prose.py --message FILE|-    a commit message, as the hook sees it
     check-prose.py --commit REV        REV's message and the prose REV adds
+    check-prose.py --staged            prose added in the staged index
     check-prose.py --file PATH...      all the prose in each file
 
 DENY fails, WARN only prints. Each DENY pattern was measured on commit
@@ -20,8 +21,8 @@ A heading of a .md or .rst file is refused when it describes its subject
 where it should name it.
 
 Prose is a .md or .rst file outside its code blocks, the comments and
-docstrings of Python, and the comments of a shell script, Nix, YAML, TOML,
-INI, JSONC and systemd units. Code is not prose, so a string can hold a
+docstrings of Python, and the comments of a shell script, a Makefile, Nix,
+YAML, TOML, INI, JSONC and systemd units. Code is not prose, so a string can hold a
 refused word, as the patterns here do.
 """
 
@@ -93,6 +94,10 @@ HEADING_DENY = {
 }
 ATX = re.compile(r"\s{0,3}#{1,6}\s+(?:[A-Z]?\d+(?:\.\d+)*[a-z]?[.)]\s+)?(.*?)[\s#]*$")
 ADORNMENT = re.compile(r"([^\w\s])\1*$")
+# A comment inside the code holds one reason, and the rest has a home of
+# its own (designs/writing.md, "Comments and docstrings"). The file's
+# leading block is its header and is exempt.
+COMMENT_LINES = 3
 LIST_ITEM = re.compile(r"\s*(?:[-*]|\d+[.)])\s")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z-]*: \S")
 # Below this line a verbose commit's template holds the diff, not the message.
@@ -103,8 +108,31 @@ FENCE = re.compile(r"`{3,}|~{3,}")
 # holds prose.
 RST_LITERAL = re.compile(r"\.\. (?:code-block|code|sourcecode)::|(?!\.\.).*::$")
 DOCUMENTED = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-# A file with no suffix that starts with a shebang takes # comments too.
-HASH = (".sh", ".nix", ".yaml", ".yml", ".toml", ".ini", ".service", ".timer")
+# A file with no suffix takes # comments too, by its first line.
+HASH = (
+    ".sh",
+    ".mk",
+    ".nix",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".service",
+    ".timer",
+    ".mount",
+    ".conf",
+    ".qemu",
+)
+
+
+def hashed(path: str, source: str) -> bool:
+    """Return whether a file's comments start with #, as its name or first line says."""
+    name = PurePath(path)
+    if name.suffix in HASH or name.name == "Makefile":
+        return True
+    return not name.suffix and source.startswith(
+        ("#!", "# shellcheck ", "# SPDX-License-Identifier:")
+    )
 
 
 def git(*args: str) -> str:
@@ -255,9 +283,37 @@ def prose_of(path: str, source: str) -> list[Line]:
         return python_prose(source)
     if suffix == ".jsonc":
         return line_comments(source, "//")
-    if suffix in HASH or (not suffix and source.startswith("#!")):
+    if hashed(path, source):
         return line_comments(source)
     return []
+
+
+def long_comments(path: str, source: str) -> list[range]:
+    """Return the line ranges of the comment blocks past the file's header."""
+    suffix = PurePath(path).suffix
+    leader = "//" if suffix == ".jsonc" else "#"
+    if suffix not in (".py", ".jsonc") and not hashed(path, source):
+        return []
+    blocks: list[range] = []
+    start = 0
+    lines = [*source.splitlines(), ""]
+    for n, text in enumerate(lines, 1):
+        stripped = text.strip()
+        # A ## line is a task's header, and a shellcheck one a directive.
+        comment = stripped.startswith(leader) and not stripped.startswith(
+            ("##", "#!", "# shellcheck ")
+        )
+        if comment and not start:
+            start = n
+        elif not comment and start:
+            header = all(
+                not t.strip() or t.lstrip().startswith(leader)
+                for t in lines[: start - 1]
+            )
+            if n - start > COMMENT_LINES and not header:
+                blocks.append(range(start, n))
+            start = 0
+    return blocks
 
 
 def check_prose(path: str, source: str, added: Collection[int] | None = None) -> bool:
@@ -269,13 +325,18 @@ def check_prose(path: str, source: str, added: Collection[int] | None = None) ->
             if (added is None or n in added) and re.search(pattern, title):
                 print(f"error: {path}:{n}: {name}: {title}")
                 failed = True
+    for block in long_comments(path, source):
+        if added is None or any(n in added for n in block):
+            print(
+                f"error: {path}:{block.start}: a comment of {len(block)} lines;"
+                f" keep one reason in at most {COMMENT_LINES}"
+            )
+            failed = True
     return failed
 
 
-def added_lines(rev: str) -> dict[str, set[int]]:
-    """Return the lines REV adds to each file, as REV's tree numbers them."""
-    options = ("--unified=0", "--no-renames", "--no-color", "--no-ext-diff")
-    diff = git("show", "--format=", *options, "--dst-prefix=b/", rev)
+def parse_added_diff(diff: str) -> dict[str, set[int]]:
+    """Parse unified diff text into path -> set of added 1-based line numbers."""
     added: dict[str, set[int]] = {}
     path = None
     for line in diff.splitlines():
@@ -291,11 +352,33 @@ def added_lines(rev: str) -> dict[str, set[int]]:
     return added
 
 
+def added_lines(rev: str) -> dict[str, set[int]]:
+    """Return the lines REV adds to each file, as REV's tree numbers them."""
+    options = ("--unified=0", "--no-renames", "--no-color", "--no-ext-diff")
+    diff = git("show", "--format=", *options, "--dst-prefix=b/", rev)
+    return parse_added_diff(diff)
+
+
+def check_staged() -> bool:
+    """Report findings on prose added in the staged index; return whether it fails."""
+    options = ("--cached", "--unified=0", "--no-renames", "--no-color", "--no-ext-diff")
+    diff = git("diff", *options, "--dst-prefix=b/")
+    failed = False
+    for path, added in parse_added_diff(diff).items():
+        if path.startswith(("vendor/", "LICENSES/")) or path == ".clang-format":
+            continue
+        failed |= check_prose(path, git("show", f":{path}"), added)
+    return failed
+
+
 def check_commit(rev: str) -> bool:
     """Report the findings of REV's message and added prose; return whether it fails."""
     message = git("log", "--max-count=1", "--format=%B", rev)
     failed = check_message(f"{rev[:12]} message", message)
     for path, added in added_lines(rev).items():
+        # vendor/ and upstream config files keep their own prose.
+        if path.startswith("vendor/") or path == ".clang-format":
+            continue
         failed |= check_prose(path, git("show", f"{rev}:{path}"), added)
     return failed
 
@@ -306,15 +389,27 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--message", metavar="FILE", help="a commit message; - is stdin")
     mode.add_argument("--commit", metavar="REV", help="its message and added prose")
+    mode.add_argument(
+        "--staged", action="store_true", help="prose added in the staged index"
+    )
     mode.add_argument("--file", metavar="PATH", nargs="+", help="all of its prose")
     args = parser.parse_args()
     if args.commit:
-        return int(check_commit(git("rev-parse", "--verify", args.commit).strip()))
-    if args.message == "-":
-        return int(check_message("commit message", sys.stdin.read()))
-    if args.message:
-        return int(check_message("commit message", read(args.message)))
-    return max(int(check_prose(path, read(path))) for path in args.file)
+        failed = check_commit(git("rev-parse", "--verify", args.commit).strip())
+    elif args.staged:
+        failed = check_staged()
+    elif args.message == "-":
+        failed = check_message("commit message", sys.stdin.read())
+    elif args.message:
+        failed = check_message("commit message", read(args.message))
+    else:
+        failed = any(check_prose(path, read(path)) for path in args.file)
+    if failed:
+        print(
+            "hint: see designs/writing.md and .agents/skills/writing/SKILL.md",
+            file=sys.stderr,
+        )
+    return int(failed)
 
 
 if __name__ == "__main__":

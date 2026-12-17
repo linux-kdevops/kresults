@@ -27,10 +27,20 @@ draft gets before it is committed.
      "command line"), and a heading that opens with What, Where, When
      or How or hangs a relative clause on its noun (the writing rules,
      "Terms, headings and labels");
-   - an opening or a closing line that says nothing.
+   - compression (the writing rules, "Sentences"): a sentence that
+     chains facts with colons and commas, a numeral or pronoun with no
+     noun ("Four are supported", "the same build of each"), a sentence
+     with no agent, a project verb ("turned", "files") where a plain
+     word exists, and a closing clause that restates the sentence;
+   - an opening or a closing line that says nothing;
+   - in a comment, anything but the one reason the code cannot show
+     (the writing rules, "Comments and docstrings").
 3. Keep the kernel's register: no first person, no opinion, no humour.
+   On a change, trim only the comments it adds or edits; a cleanup of
+   others is a commit of its own.
 4. Check the form. A subject is `subsystem: summary` in 75 columns. A body
-   is wrapped at 75 and has no list. A page is wrapped at 80. The only
-   trailer is the owner's `Signed-off-by`.
+   is wrapped at 75 and has no list. A page is wrapped at 80. The last
+   trailer is the owner's `Signed-off-by`, and the only other ones are a
+   co-developer's `Co-developed-by` and `Signed-off-by` above it.
 5. Hand anything longer than a few lines to a second reader, with the
    brief at the end of the writing rules.

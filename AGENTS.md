@@ -38,12 +38,17 @@ lasts goes to `designs/` before the work ends.
 ## Format
 
 Ask the owner before any change to the format. `designs/format.md` says
-when a change raises its version.
+when a change raises its version. Keep `format/render.py`,
+`format/validate.py`, and the JSON Schemas in sync, and cover every new
+field with a parity test.
 
 ## Checks
 
-`nix flake check` runs the lint (black, ruff and pyright), the tests, the
-prose check and the build of the pages. Run it before each commit.
+`scripts/check-style.sh` checks whitespace, SPDX headers, prose, and
+commit trailers. `nix flake check` runs the lint (black, ruff and
+pyright), the tests, the prose check and the build of the pages. The
+`.pre-commit-config.yaml` hooks run them on commit and push. Run them
+before each commit.
 
 ## Commits
 

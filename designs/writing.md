@@ -14,6 +14,9 @@ Viro.
 ## Commits
 
 A commit makes one change; a spelling fix does not ride along with code.
+What corrects a commit not yet pushed is folded into it, a rename
+included: no commit fixes up another. No message, page or example names
+an earlier tree, a series or a branch: an example uses a placeholder.
 Its subject is `subsystem: summary` in the imperative, at most 75
 characters, the subsystem naming the area changed (`format`, `render`,
 `docs`, `kresults` for the project as a whole). Its body is plain
@@ -22,9 +25,11 @@ diff does not show.
 
 The message closes with a `Signed-off-by` in your Git identity, a
 person's, who answers for the change under the
-[Developer Certificate of Origin]. No trailer marks the use of a tool. A
-message names a tool only when the tool found the problem the commit
-fixes.
+[Developer Certificate of Origin]. A change that carries another
+person's work names them in a `Co-developed-by`, followed at once by
+their own `Signed-off-by`, above yours, as [submitting-patches.rst]
+asks. No trailer marks the use of a tool. A message names a tool only
+when the tool found the problem the commit fixes.
 
 ## Commit messages
 
@@ -103,6 +108,17 @@ handbook and the [KVM x86] handbook:
 
 Why a change was made goes in its commit body, not in a comment.
 
+A comment in the code holds one reason, in at most three lines, above
+the line it explains. A design's reasons belong in `designs/`, and how a
+tool works belongs in the tool's manual: a comment that repeats one of
+them is cut, and so is one that only names a page or a rule's number,
+since the rule is already written there. The test is to delete the
+comment: if no reason is lost, it stays deleted. A reason goes too when
+the code already carries it, in an option, a variable's name or a unit's
+setting, and when the comment beside it gives it already: a reason is
+said once, where a reader meets it first. A comment over a value says
+why that value, never the value.
+
 ## Terms, headings and labels
 
 A thing that has a name is called by it. A developer says "command
@@ -130,6 +146,30 @@ every pattern. The tests:
 - Where a check or a rule refuses a word, take the field's plain term,
   not a paraphrase of the refused one.
 
+## Sentences
+
+A page can pass every pattern and still read as generated. When a draft
+model avoids padding, it often compresses instead. It packs three or
+four facts into one sentence and drops the words that say who acts and
+what a pronoun means. The reader then has to rebuild the sentence. The
+rules below undo that compression:
+
+- Give one fact to a sentence. A chain of clauses joined by colons,
+  commas and "so" makes each clause depend on the one before it. Split
+  the chain into sentences, or into a list when the facts are parallel.
+- Name what a numeral or a pronoun stands for. "Four are supported",
+  "the preferred one", "of each" and "that build" send the reader back
+  to find the noun. Write the noun again.
+- Say who acts. The subject is kresults, a command, a validator or the
+  reader, never "we". A sentence whose subject is a count or a quality
+  hides the agent.
+- Use the plain word over a project verb. "Set against", "lies under"
+  and "is of" become "compared with", "is stored under" and "belongs
+  to". A command, an option or a tool keeps its own name in a literal.
+- End a sentence on its fact. A last clause that restates the sentence
+  as a maxim either becomes a sentence of its own with a subject or is
+  deleted.
+
 ## Documentation
 
 From the kernel's [doc guide]: keep the markup simple, update the content
@@ -154,6 +194,9 @@ the site includes as it is:
 - A file the reader writes is a code block of its content, captioned with
   its path, which a button copies. No command that prints a file or pipes
   text into one stands for it.
+- A change the reader makes to a file is a `diff` code block of the
+  lines, captioned with the file's path, as `git diff` prints it. No
+  `sed` or other command that edits the file stands for it.
 - A command is linked with the `:cmd:` role, which takes its manual from
   the `cmd_links` table of `docs/conf.py`, and a path of this repository
   with `:src:`. An unknown command or a missing path fails the build.
@@ -172,16 +215,17 @@ the site includes as it is:
 `scripts/check-prose.py` refuses the phrasing these maintainers almost
 never write. The script holds the patterns and the rates measured for
 them. It reads a commit message (`--message`), a commit's message with the
-prose the commit adds (`--commit`), or whole files (`--file`). Prose is a
-Markdown or reStructuredText file outside its code blocks, and the
-comments and docstrings of code. By kind:
+prose the commit adds (`--commit`), the staged diff (`--staged`), or whole
+files (`--file`). Prose is a Markdown or reStructuredText file outside its
+code blocks, and the comments and docstrings of code. By kind:
 
 - Refused: the vocabulary of generated text, the patch or commit as the
   subject of a sentence, en and em dashes, filler openers and summary
   headings, a list in a commit body, a heading that opens with a
   question word, an article or a possessive, or hangs a relative clause
-  on its noun, and, in comments, history words and lines that only name
-  an increment or decrement.
+  on its noun, and, in comments, history words, lines that only name an
+  increment or decrement, and a block of more than three lines past the
+  file's header.
 - Warned: inflated words, connective openers, padding such as a long way
   of saying "to", and, in comments, openers that restate the code or
   describe "this function" or a "helper". A warning prints and passes; a
@@ -191,9 +235,19 @@ Some words stay off the list on purpose: robust, utilize, various and
 properly appear in maintainer commits as often as anywhere else, so
 refusing them would refuse good writing.
 
-`nix flake check` runs it on the pages, the designs, the READMEs and the
-programs' comments and docstrings, and holds the pages of `docs/` to 80
-columns.
+`scripts/check-style.sh` refuses, in the tracked files, trailing
+whitespace, a carriage return, a missing final newline, and a file that
+can carry a comment and has no SPDX line in its first two lines. With
+`--commit-msg` it refuses a trailer that marks the use of a tool and a
+last `Signed-off-by` that is not the committer's, and runs the prose
+check on the message.
+
+`.pre-commit-config.yaml` runs `scripts/check-style.sh`,
+`scripts/check-prose.py --staged`, the linters, type checks, and unit
+tests on commit, trailer and prose checks on `commit-msg`, and
+`nix flake check` on push. `nix flake check` runs the prose check on the
+pages, the designs, the READMEs and the programs' comments and
+docstrings, and holds the pages of `docs/` to 80 columns.
 
 ## Second reader
 
@@ -209,8 +263,12 @@ You are the editor, not the author. Read designs/writing.md and two of
 its example commits. For the draft below, list every sentence that
 restates the diff, narrates the patch, explains how rather than why, or
 could be deleted without loss, then give the shortest version that keeps
-every fact a reviewer needs. Keep technical terms, numbers and commit
-references exactly. Do not add anything.
+every fact a reviewer needs. Then list every sentence that breaks a rule
+of its "Sentences" section: facts chained with colons and commas, a
+numeral or pronoun whose noun is missing, no agent, a project verb, a
+closing maxim. Rewrite each one, even if the rewrite is longer. Keep
+technical terms, numbers and commit references exactly. Do not add a
+fact.
 ```
 
 [Developer Certificate of Origin]: https://developercertificate.org/

@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: copyleft-next-0.3.1
+# Local-only hooks: every hook runs a tool provided by the host or the
+# Nix devShell. Install once:
+#   pre-commit install --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
+exclude: '^LICENSES/'
+default_stages: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      - id: check-style
+        name: check-style.sh
+        entry: bash scripts/check-style.sh
+        language: system
+        pass_filenames: false
+
+      - id: check-prose-staged
+        name: check-prose (staged diff)
+        entry: python3 scripts/check-prose.py --staged
+        language: system
+        pass_filenames: false
+
+      - id: black
+        name: black
+        entry: black --check
+        language: system
+        types: [python]
+
+      - id: ruff
+        name: ruff
+        entry: ruff check --no-cache
+        language: system
+        types: [python]
+        exclude: '^docs/conf\.py$'
+
+      - id: pyright
+        name: pyright
+        entry: pyright
+        language: system
+        types: [python]
+        exclude: '^docs/conf\.py$'
+
+      - id: nixfmt
+        name: nixfmt
+        entry: nixfmt --check
+        language: system
+        files: '\.nix$'
+
+      - id: doc8
+        name: doc8
+        entry: doc8
+        language: system
+        files: '^docs/.*\.rst$'
+
+      - id: unittest
+        name: unit tests
+        entry: python3 -m unittest discover --start-directory tests
+        language: system
+        files: '^(format/|tests/)'
+        pass_filenames: false
+
+      - id: commit-msg
+        name: commit-msg style and trailers
+        entry: bash scripts/check-style.sh --commit-msg
+        language: system
+        stages: [commit-msg]
+
+      - id: nix-flake-check
+        name: nix flake check
+        entry: nix flake check path:.
+        language: system
+        pass_filenames: false
+        stages: [pre-push]
