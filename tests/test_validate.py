@@ -2,6 +2,7 @@
 """Test validate: a tree in the format passes, and each break of it is named."""
 
 import contextlib
+import dataclasses
 import hashlib
 import io
 import json
@@ -16,6 +17,7 @@ from jsonschema import Draft7Validator
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "format"))
 
+import render
 import validate
 
 type Json = dict[str, Any]
@@ -1511,6 +1513,161 @@ class Validate(unittest.TestCase):
                 files = good()
                 files[report_path] = text
                 self.assert_problem(files, report_path, expected)
+
+    def test_comparison_studies(self) -> None:
+        run0: Json = {
+            "label": "mdts=5",
+            "project": "linux",
+            "commit": "v1.2",
+            "build": "tinyconfig/x86_64/clang",
+            "record": "fstests/xfs_4k/generic/001",
+        }
+        run1: Json = {
+            "label": "mdts=9",
+            "project": "linux",
+            "commit": "v1.2",
+            "build": "tinyconfig/x86_64/clang",
+            "record": "fstests/xfs_4k/generic/001",
+            "shape": "deadbeef",
+        }
+        study: Json = {
+            "title": "Geometry sweep",
+            "summary": "Compare mdts values.",
+            "baseline": 0,
+            "metrics": ["nvme_write_ios"],
+            "histograms": ["nvme_write_size", "nvme_write_alignment"],
+            "runs": [run0, run1],
+        }
+        files = good()
+        files["comparisons/geometry-sweep.json"] = study
+        files["comparisons/geometry-sweep.md"] = "# Notes\n\nDetails.\n"
+        self.assertEqual(problems(files), [])
+
+        orphan = good()
+        orphan["comparisons/orphan.md"] = "# Orphan\n"
+        self.assert_problem(
+            orphan, "comparisons/orphan.md", "has no matching comparisons/orphan.json"
+        )
+
+        too_few = good()
+        too_few["comparisons/one.json"] = study | {"runs": [run0]}
+        self.assert_problem(
+            too_few, "comparisons/one.json", "must list at least two runs"
+        )
+
+        bad_base = good()
+        bad_base["comparisons/base.json"] = study | {"baseline": 5}
+        self.assert_problem(bad_base, "comparisons/base.json", "baseline: must be")
+
+        bad_slug = good()
+        bad_slug["comparisons/index.json"] = study
+        self.assert_problem(
+            bad_slug, "comparisons/index.json", "has invalid study name"
+        )
+
+        bool_base = good()
+        bool_base["comparisons/bool.json"] = study | {"baseline": True}
+        self.assert_problem(bool_base, "comparisons/bool.json", "baseline: must be")
+
+        empty_build = good()
+        empty_build["comparisons/build.json"] = study | {
+            "runs": [run0 | {"build": "//"}, run1]
+        }
+        self.assert_problem(
+            empty_build,
+            "comparisons/build.json",
+            "must be <config>/<arch>/<compiler>",
+        )
+
+        dup_label = good()
+        dup_label["comparisons/dup.json"] = study | {
+            "runs": [run0, run1 | {"label": "mdts=5"}]
+        }
+        self.assert_problem(dup_label, "comparisons/dup.json", "duplicates 'mdts=5'")
+
+        bad_hist = good()
+        bad_hist["comparisons/hist.json"] = study | {
+            "histograms": ["nvme_write_size", ""]
+        }
+        self.assert_problem(
+            bad_hist,
+            "comparisons/hist.json",
+            "histograms: must be a list of non-empty strings",
+        )
+
+        unknown_key = good()
+        unknown_key["comparisons/extra.json"] = study | {"extra": 1}
+        self.assert_problem(
+            unknown_key, "comparisons/extra.json", "has unknown key 'extra'"
+        )
+
+        nested = good()
+        nested["comparisons/sub/a.json"] = study
+        self.assert_problem(
+            nested, "comparisons/sub/a.json", "is not a file the format names"
+        )
+
+        stray = good()
+        stray["comparisons/notes.txt"] = "stray\n"
+        self.assert_problem(
+            stray, "comparisons/notes.txt", "is not a file the format names"
+        )
+
+        home_leak = good()
+        home_leak["comparisons/home.json"] = study | {"summary": "from /home/alice/x"}
+        self.assert_problem(
+            home_leak,
+            "comparisons/home.json",
+            "names a home directory; write it as ~",
+        )
+
+    def test_comparison_study_render_validate_parity(self) -> None:
+        """Every study field render reads must be validated, and vice versa."""
+        render_study_keys = {f.name for f in dataclasses.fields(render.Study)} - {
+            "slug",
+            "report",
+        }
+        render_run_keys = {f.name for f in dataclasses.fields(render.StudyRun)}
+        self.assertEqual(validate.STUDY_KEYS, render_study_keys)
+        self.assertEqual(validate.STUDY_RUN_KEYS, render_run_keys)
+        self.assertEqual(validate.COMPARISONS, render.COMPARISONS)
+        self.assertEqual(validate.STUDY_SLUG.pattern, render.STUDY_SLUG.pattern)
+
+        files = good()
+        files["comparisons/parity-check.json"] = {
+            "title": "Parity check",
+            "summary": "Round-trip check.",
+            "baseline": 0,
+            "metrics": ["nvme_write_ios"],
+            "histograms": ["nvme_write_size"],
+            "runs": [
+                {
+                    "label": "base",
+                    "project": "linux",
+                    "commit": "v1.2",
+                    "build": "tinyconfig/x86_64/clang",
+                    "record": "fstests/xfs_4k/generic/001",
+                },
+                {
+                    "label": "head",
+                    "project": "linux",
+                    "commit": "v1.2",
+                    "build": "tinyconfig/x86_64/clang",
+                    "record": "fstests/xfs_4k/generic/001",
+                    "shape": "deadbeef",
+                },
+            ],
+        }
+        files["comparisons/parity-check.md"] = "# Parity\n\nNotes.\n"
+        with tree(files) as root:
+            self.assertEqual(list(validate.check(root)), [])
+            studies = render.load_studies(root)
+            self.assertEqual(len(studies), 1)
+            loaded = studies[0]
+            self.assertEqual(loaded.slug, "parity-check")
+            self.assertEqual(loaded.metrics, ("nvme_write_ios",))
+            self.assertEqual(loaded.histograms, ("nvme_write_size",))
+            self.assertIn("Notes.", loaded.report)
 
 
 if __name__ == "__main__":

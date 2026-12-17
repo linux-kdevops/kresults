@@ -728,6 +728,139 @@ class Walk:
             yield TOOL_SERIES
 
 
+COMPARISONS = "comparisons"
+STUDY_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+STUDY_KEYS = frozenset(
+    {"title", "summary", "baseline", "metrics", "histograms", "runs"}
+)
+STUDY_RUN_KEYS = frozenset(
+    {"label", "project", "commit", "build", "record", "anchor", "shape"}
+)
+STUDY_BUILD_PARTS = 3
+STUDY_MIN_RUNS = 2
+STUDY_PATH_PARTS = 2
+
+
+def _check_study_run(index: int, run: object) -> Iterator[str]:
+    if not isinstance(run, dict):
+        yield f"runs[{index}]: must be an object"
+        return
+    obj = cast("dict[str, object]", run)
+    for key in sorted(set(obj) - STUDY_RUN_KEYS):
+        yield f"runs[{index}]: has unknown key {key!r}"
+    for req in ("label", "project", "commit", "build", "record"):
+        val = obj.get(req)
+        if not isinstance(val, str) or not val.strip():
+            yield f"runs[{index}].{req}: must be a non-empty string"
+    build = obj.get("build")
+    if isinstance(build, str):
+        parts = build.split("/")
+        if len(parts) != STUDY_BUILD_PARTS or any(not p.strip() for p in parts):
+            yield f"runs[{index}].build: must be <config>/<arch>/<compiler>"
+    for opt in ("anchor", "shape"):
+        val = obj.get(opt)
+        if val is not None and (not isinstance(val, str) or not val.strip()):
+            yield f"runs[{index}].{opt}: must be a non-empty string"
+
+
+def _check_study_meta(data: dict[str, object]) -> Iterator[str]:
+    for key in sorted(set(data) - STUDY_KEYS):
+        yield f"has unknown key {key!r}"
+    title = data.get("title")
+    if not isinstance(title, str) or not title.strip():
+        yield "title: must be a non-empty string"
+    summary = data.get("summary")
+    if summary is not None and not isinstance(summary, str):
+        yield "summary: must be a string"
+    for name in ("metrics", "histograms"):
+        raw = data.get(name)
+        if raw is not None and (
+            not isinstance(raw, list)
+            or not all(
+                isinstance(item, str) and item.strip()
+                for item in cast("list[object]", raw)
+            )
+        ):
+            yield f"{name}: must be a list of non-empty strings"
+
+
+def _check_study_runs(data: dict[str, object]) -> Iterator[str]:
+    raw_runs = data.get("runs")
+    if not isinstance(raw_runs, list):
+        yield "runs: must list at least two runs"
+        return
+    runs = cast("list[object]", raw_runs)
+    if len(runs) < STUDY_MIN_RUNS:
+        yield "runs: must list at least two runs"
+        return
+    baseline = data.get("baseline", 0)
+    if (
+        isinstance(baseline, bool)
+        or not isinstance(baseline, int)
+        or not (0 <= baseline < len(runs))
+    ):
+        yield f"baseline: must be an integer between 0 and {len(runs) - 1}"
+    seen_labels: set[str] = set()
+    for idx, run in enumerate(runs):
+        yield from _check_study_run(idx, run)
+        if isinstance(run, dict):
+            obj = cast("dict[str, object]", run)
+            lbl = obj.get("label")
+            if isinstance(lbl, str):
+                norm = lbl.strip()
+                if norm and norm in seen_labels:
+                    yield f"runs[{idx}].label: duplicates {norm!r}"
+                seen_labels.add(norm)
+
+
+def _check_study_json(file: Path) -> Iterator[str]:
+    try:
+        text = file.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        yield f"is not UTF-8 text: {error}"
+        return
+    if HOME.search(text):
+        yield "names a home directory; write it as ~"
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as error:
+        yield f"is not valid JSON: {error.msg}"
+        return
+    if not isinstance(raw, dict):
+        yield "must be a JSON object"
+        return
+    data = cast("dict[str, object]", raw)
+    yield from _check_study_meta(data)
+    yield from _check_study_runs(data)
+
+
+def check_study_file(records: Path, file: Path, relative: Path) -> Iterator[str]:
+    """Yield problems in a comparisons/<slug>.{json,md} file."""
+    if file.is_symlink():
+        yield "is a symbolic link"
+        return
+    if len(relative.parts) != STUDY_PATH_PARTS:
+        yield "is not a file the format names"
+        return
+    name = relative.parts[1]
+    if name.endswith(".json"):
+        slug = name[:-5]
+        if slug == "index" or not STUDY_SLUG.fullmatch(slug):
+            yield f"has invalid study name {slug!r}"
+            return
+        yield from _check_study_json(file)
+    elif name.endswith(".md"):
+        slug = name[:-3]
+        if slug == "index" or not STUDY_SLUG.fullmatch(slug):
+            yield f"has invalid study name {slug!r}"
+            return
+        if not (records / COMPARISONS / f"{slug}.json").is_file():
+            yield f"has no matching {COMPARISONS}/{slug}.json"
+        yield from check_report(file)
+    else:
+        yield "is not a file the format names"
+
+
 def check(records: Path) -> Iterator[tuple[str, str]]:
     """Yield each file under records that breaks the format, and why."""
     commits: set[str] = set()
@@ -737,6 +870,10 @@ def check(records: Path) -> Iterator[tuple[str, str]]:
         # Root dotfiles (.git, .gitignore, .pre-commit-config.yaml, etc.) are
         # repository tooling, not records.
         if len(relative.parts) == 1 and relative.parts[0].startswith("."):
+            continue
+        if relative.parts[0] == COMPARISONS:
+            for problem in check_study_file(records, file, relative):
+                yield relative.as_posix(), problem
             continue
         place = locate(records, relative.parts)
         if place:
