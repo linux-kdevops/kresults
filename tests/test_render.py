@@ -8203,6 +8203,12 @@ class JobAndHead(unittest.TestCase):
                         "better": "lower",
                     },
                     {
+                        "name": "perf_ipc",
+                        "value": 1.25,
+                        "unit": "",
+                        "better": "higher",
+                    },
+                    {
                         "name": "server_gpu_memory",
                         "value": 64,
                         "unit": "GiB",
@@ -8234,6 +8240,8 @@ class JobAndHead(unittest.TestCase):
         self.assertIn("Syscalls of the server cgroup.", m_html)
         self.assertIn('data-pick="procstat"', m_html)
         self.assertIn('data-pick="blockstat"', m_html)
+        self.assertIn('data-pick="perf_stat"', m_html)
+        self.assertIn("Hardware PMU counters of the server cgroup.", m_html)
 
         h_html = render.histograms_html(parsed, anchor="r-kv-1")
         self.assertIn("Syscalls of the server cgroup.", h_html)

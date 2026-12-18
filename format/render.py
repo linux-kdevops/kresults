@@ -8739,6 +8739,7 @@ MONITOR_PREFIXES: tuple[tuple[str, str], ...] = (
     ("blockstat_", "blockstat"),
     ("device_", "block_stat"),
     ("qemu_", "qemu-threads"),
+    ("perf_", "perf_stat"),
 )
 MONITOR_EXACT = {"server_gpu_memory": "nvidia-smi"}
 MONITOR_COLORS = 8
@@ -8767,6 +8768,7 @@ MONITOR_SCOPES: dict[str, tuple[str, str]] = {
         "system",
         "Host QEMU per-thread vCPU and IOThread CPU accounting from schedstat.",
     ),
+    "perf_stat": ("cgroup", "Hardware PMU counters of the {cgroup}."),
 }
 
 
