@@ -716,6 +716,7 @@
                 "properties": {
                   "name": { "type": "string" },
                   "model": { "type": "string" },
+                  "product": { "type": "string", "minLength": 1 },
                   "firmware_rev": { "type": "string" },
                   "transport": { "type": "string" },
                   "pcie": { "type": "object" }
@@ -968,6 +969,48 @@
           "description": "The model the device reports, such as QEMU NVMe Ctrl",
           "type": "string",
           "minLength": 1
+        },
+        "product": {
+          "description": "The marketing or product family name when distinct from the OEM model string, such as PM9E1",
+          "type": "string",
+          "minLength": 1
+        },
+        "spec": {
+          "description": "Manufacturer-rated peak performance figures and datasheet/product URL, when known",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "seq_read_mb_s": {
+              "description": "Rated peak sequential read throughput in MB/s",
+              "type": "integer",
+              "minimum": 1
+            },
+            "seq_write_mb_s": {
+              "description": "Rated peak sequential write throughput in MB/s",
+              "type": "integer",
+              "minimum": 1
+            },
+            "rand_read_kiops": {
+              "description": "Rated peak 4 KiB random read IOPS in thousands",
+              "type": "integer",
+              "minimum": 1
+            },
+            "rand_write_kiops": {
+              "description": "Rated peak 4 KiB random write IOPS in thousands",
+              "type": "integer",
+              "minimum": 1
+            },
+            "url": {
+              "description": "Manufacturer product page URL",
+              "type": "string",
+              "pattern": "^https?://"
+            },
+            "source_url": {
+              "description": "Datasheet or technical blog URL for the rated figures when separate from the product page",
+              "type": "string",
+              "pattern": "^https?://"
+            }
+          }
         },
         "firmware": {
           "description": "The firmware revision the device reports",

@@ -9849,6 +9849,67 @@ class ComparisonStudies(unittest.TestCase):
                 study_html.index('<td title="[-10, 0) ns">[-10 ns, 0 ns)</td>'),
             )
 
+    def test_device_product_and_spec_rendering(self) -> None:
+        inv = render.parse_invocation(
+            {
+                "producer": {"name": "kdevops-ng", "version": "1"},
+                "origin": "spark",
+                "run": "manual",
+                "started": "2026-12-17T16:59:10Z",
+                "seconds": 10.0,
+                "machine": {
+                    "arch": "aarch64",
+                    "cpu": "Cortex-X925",
+                    "cpus": 20,
+                    "memory": 130663657472,
+                    "virtual": False,
+                    "device": {
+                        "model": "SAMSUNG MZALC4T0HBL1-00B07",
+                        "product": "PM9E1",
+                        "size": 4096805658624,
+                        "firmware": "NXHB202Q",
+                        "transport": "pcie",
+                        "spec": {
+                            "seq_read_mb_s": 14500,
+                            "seq_write_mb_s": 12600,
+                            "rand_read_kiops": 2000,
+                            "rand_write_kiops": 2640,
+                            "url": "https://semiconductor.samsung.com/ssd/pc-ssd/pm9e1/",
+                            "source_url": "https://semiconductor.samsung.com/news-events/tech-blog/samsung-pm9e1-inside-the-leading-ai-optimized-pcie-gen5-ssd/",
+                        },
+                    },
+                    "nvme": [
+                        {
+                            "name": "nvme0",
+                            "model": "SAMSUNG MZALC4T0HBL1-00B07",
+                            "product": "PM9E1",
+                            "pcie": {
+                                "current_link_speed": "32.0 GT/s PCIe",
+                                "current_link_width": "4",
+                            },
+                        }
+                    ],
+                },
+            }
+        )
+        rows = dict(render.machine_rows(inv.host))
+        self.assertIn(
+            'SAMSUNG MZALC4T0HBL1-00B07 (<a href="https://semiconductor.samsung.com/ssd/pc-ssd/pm9e1/"'
+            ' target="_blank" rel="noopener">PM9E1</a>)',
+            rows["Device"],
+        )
+        self.assertIn(
+            "rated 13.50/11.73 GiB/s seq R/W, 2.00M/2.64M 4K rand IOPS",
+            rows["Device"],
+        )
+        self.assertIn(
+            "samsung-pm9e1-inside-the-leading-ai-optimized-pcie-gen5-ssd/",
+            rows["Device"],
+        )
+        self.assertIn("Seq write 12,600 MB/s", rows["Device"])
+        self.assertIn("4K rand write 2,640 KIOPS", rows["Device"])
+        self.assertIn("SAMSUNG MZALC4T0HBL1-00B07 (PM9E1) (PCIe Gen5 x4", rows["NVMe"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1684,6 +1684,33 @@ class Validate(unittest.TestCase):
             self.assertEqual(loaded.histograms, ("nvme_write_size",))
             self.assertIn("Notes.", loaded.report)
 
+    def test_device_product_and_spec_valid(self) -> None:
+        files = good()
+        rec = cast("Json", files[TEST])
+        machine = rec["entries"][0]["invocations"][0]["machine"]
+        machine["nvme"] = [
+            {
+                "name": "nvme0",
+                "model": "SAMSUNG MZALC4T0HBL1-00B07",
+                "product": "PM9E1",
+            }
+        ]
+        machine["device"] = {
+            "model": "SAMSUNG MZALC4T0HBL1-00B07",
+            "product": "PM9E1",
+            "size": 4096805658624,
+            "spec": {
+                "seq_read_mb_s": 14500,
+                "seq_write_mb_s": 12600,
+                "rand_read_kiops": 2000,
+                "rand_write_kiops": 2640,
+                "url": "https://semiconductor.samsung.com/ssd/pc-ssd/pm9e1/",
+                "source_url": "https://semiconductor.samsung.com/news-events/tech-blog/samsung-pm9e1-inside-the-leading-ai-optimized-pcie-gen5-ssd/",
+            },
+        }
+        with tree(files) as root:
+            self.assertEqual(list(validate.check(root)), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2266,12 +2266,26 @@ class RenderError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class DeviceSpec:
+    """Manufacturer-rated peak figures and product/spec URLs for a device."""
+
+    seq_read_mb_s: int | None = None
+    seq_write_mb_s: int | None = None
+    rand_read_kiops: int | None = None
+    rand_write_kiops: int | None = None
+    url: str | None = None
+    source_url: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Device:
     """The device a benchmark ran on, as an invocation's machine names it."""
 
     model: str
     # In bytes.
     size: int
+    product: str | None = None
+    spec: DeviceSpec | None = None
     firmware: str | None = None
     transport: str | None = None
     # The attributes of its queue/ in sysfs, which the kernel under test
@@ -3088,9 +3102,22 @@ def parse_device(data: object) -> Device:
     if "filesystem" in fields:
         held = json_object(fields["filesystem"], "filesystem is not a JSON object")
         mounted = want(held, "type", str, "a string"), strings(held, "options")
+    spec = None
+    if "spec" in fields:
+        raw_spec = json_object(fields["spec"], "spec is not a JSON object")
+        spec = DeviceSpec(
+            seq_read_mb_s=optional(raw_spec, "seq_read_mb_s", int, "an integer"),
+            seq_write_mb_s=optional(raw_spec, "seq_write_mb_s", int, "an integer"),
+            rand_read_kiops=optional(raw_spec, "rand_read_kiops", int, "an integer"),
+            rand_write_kiops=optional(raw_spec, "rand_write_kiops", int, "an integer"),
+            url=optional(raw_spec, "url", str, "a string"),
+            source_url=optional(raw_spec, "source_url", str, "a string"),
+        )
     return Device(
         model=want(fields, "model", str, "a string"),
         size=want(fields, "size", int, "an integer"),
+        product=optional(fields, "product", str, "a string"),
+        spec=spec,
         firmware=optional(fields, "firmware", str, "a string"),
         transport=optional(fields, "transport", str, "a string"),
         queue=tuple((name, str(value)) for name, value in queue),
@@ -3234,6 +3261,9 @@ def _parse_nvme_devs(machine: Mapping[str, object]) -> tuple[str, ...]:
         if not isinstance(model, str) or not model:
             continue
         desc = model
+        product = item.get("product")
+        if isinstance(product, str) and product and product not in desc:
+            desc += f" ({product})"
         raw_pcie = item.get("pcie")
         if isinstance(raw_pcie, dict):
             desc += _format_nvme_pcie(cast("dict[str, object]", raw_pcie))
@@ -7826,14 +7856,108 @@ def joined_parts(parts: Sequence[str]) -> str:
     return '<span class="sep">\N{MIDDLE DOT}</span>'.join(parts)
 
 
+KIOPS_PER_MIOPS = 1000
+
+
+def _mb_s_to_gib_s(mb_s: int) -> float:
+    """Convert decimal MB/s (10^6 B/s) to binary GiB/s (2^30 B/s)."""
+    return mb_s * 1_000_000 / 2**30
+
+
+def _kiops_short(kiops: int) -> str:
+    """Format thousands of IOPS concisely: 2000 -> '2.00M', 620 -> '620K'."""
+    if kiops >= KIOPS_PER_MIOPS:
+        return f"{kiops / KIOPS_PER_MIOPS:.2f}M"
+    return f"{kiops:,}K"
+
+
+def _spec_pair(read: str | None, write: str | None, unit: str) -> str | None:
+    """Format a read/write pair as 'R/W <unit> R/W', or a single direction."""
+    if read and write:
+        return f"{read}/{write} {unit}"
+    if read:
+        return f"{read} {unit} read"
+    if write:
+        return f"{write} {unit} write"
+    return None
+
+
+def _device_spec_tips(spec: DeviceSpec) -> list[str]:
+    """Raw manufacturer decimal MB/s and KIOPS lines for the hover tooltip."""
+    entries = (
+        (spec.seq_read_mb_s, "Seq read", "MB/s"),
+        (spec.seq_write_mb_s, "Seq write", "MB/s"),
+        (spec.rand_read_kiops, "4K rand read", "KIOPS"),
+        (spec.rand_write_kiops, "4K rand write", "KIOPS"),
+    )
+    return [
+        f"{label} {val:,} {unit}" for val, label, unit in entries if val is not None
+    ]
+
+
+def _device_spec_html(spec: DeviceSpec) -> str:
+    """Human-readable rated BW (GiB/s) and 4K IOPS with decimal spec on hover."""
+    seq = _spec_pair(
+        (
+            f"{_mb_s_to_gib_s(spec.seq_read_mb_s):.2f}"
+            if spec.seq_read_mb_s is not None
+            else None
+        ),
+        (
+            f"{_mb_s_to_gib_s(spec.seq_write_mb_s):.2f}"
+            if spec.seq_write_mb_s is not None
+            else None
+        ),
+        (
+            "GiB/s seq R/W"
+            if spec.seq_read_mb_s is not None and spec.seq_write_mb_s is not None
+            else "GiB/s seq"
+        ),
+    )
+    rand = _spec_pair(
+        (
+            _kiops_short(spec.rand_read_kiops)
+            if spec.rand_read_kiops is not None
+            else None
+        ),
+        (
+            _kiops_short(spec.rand_write_kiops)
+            if spec.rand_write_kiops is not None
+            else None
+        ),
+        "4K rand IOPS",
+    )
+    chunks = [c for c in (seq, rand) if c]
+    if not chunks:
+        return ""
+    tips = _device_spec_tips(spec)
+    text = escape(f"rated {', '.join(chunks)}")
+    title_attr = f' title="{escape(", ".join(tips))}"' if tips else ""
+    if spec.source_url:
+        href = escape(spec.source_url, quote=True)
+        return f'<a href="{href}" target="_blank" rel="noopener"{title_attr}>{text}</a>'
+    return f"<span{title_attr}>{text}</span>" if title_attr else text
+
+
 def _device_parts(device: Device) -> list[str]:
-    """Escaped model, firmware, transport and size of a device."""
-    parts = [escape(device.model)]
+    """Escaped model, product, firmware, transport, size and rated spec of a device."""
+    model_html = escape(device.model)
+    if device.product:
+        prod_html = escape(device.product)
+        if device.spec and device.spec.url:
+            url = escape(device.spec.url, quote=True)
+            prod_html = (
+                f'<a href="{url}" target="_blank" rel="noopener">{prod_html}</a>'
+            )
+        model_html = f"{model_html} ({prod_html})"
+    parts = [model_html]
     if device.firmware:
         parts.append(f"firmware {escape(device.firmware)}")
     if device.transport:
         parts.append(escape(device.transport))
     parts.append(bytes_text(device.size))
+    if device.spec and (spec_html := _device_spec_html(device.spec)):
+        parts.append(spec_html)
     return parts
 
 
