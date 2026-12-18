@@ -8355,39 +8355,57 @@ class PairedDiffs(unittest.TestCase):
         self.assertIn('data-monitor="buddyinfo"', html)
         self.assertIn(
             '<span class="mono">buddyinfo_free_blocks (B)</span>'
-            " 350 \N{RIGHTWARDS ARROW} 1287 (+937) in 4 buckets",
+            " 800.8 MiB \N{RIGHTWARDS ARROW} 37.2 MiB (-763.6 MiB)"
+            " \N{MIDDLE DOT} 350 \N{RIGHTWARDS ARROW} 1,287 (+937) in 4 buckets",
             html,
         )
         self.assertIn(
             '<th>Bucket</th><th class="num">Before</th>'
             '<th class="num">After</th><th class="num">Delta</th>'
-            '<th class="num">Size delta</th>',
+            '<th class="num">After share</th><th class="num"></th>',
             html,
         )
         self.assertIn(
             '<tr><td title="4096 B">4 KiB</td>'
-            '<td class="num">100</td><td class="num">1226</td>'
-            '<td class="num">+1126</td><td class="num">+4.4 MiB</td></tr>',
+            '<td class="num" title="100 blocks (409600 B)">400.0 KiB</td>'
+            '<td class="num" title="1,226 blocks (5021696 B)">4.8 MiB</td>'
+            '<td class="num" title="+1,126 blocks (+4612096 B)">+4.4 MiB</td>'
+            '<td class="num">12.9%</td>',
             html,
         )
         self.assertIn(
             '<tr><td title="8192 B">8 KiB</td>'
-            '<td class="num">50</td><td class="num">50</td>'
-            '<td class="num">0</td><td class="num">0 B</td></tr>',
+            '<td class="num" title="50 blocks (409600 B)">400.0 KiB</td>'
+            '<td class="num" title="50 blocks (409600 B)">400.0 KiB</td>'
+            '<td class="num" title="0 blocks (0 B)">0 B</td>'
+            '<td class="num">1.0%</td>',
             html,
         )
         self.assertIn(
             '<tr><td title="16384 B">16 KiB</td>'
-            '<td class="num">0</td><td class="num">3</td>'
-            '<td class="num">+3</td><td class="num">+48.0 KiB</td></tr>',
+            '<td class="num" title="0 blocks (0 B)">0 B</td>'
+            '<td class="num" title="3 blocks (49152 B)">48.0 KiB</td>'
+            '<td class="num" title="+3 blocks (+49152 B)">+48.0 KiB</td>'
+            '<td class="num">0.1%</td>',
             html,
         )
         self.assertIn(
             '<tr><td title="4194304 B">4 MiB</td>'
-            '<td class="num">200</td><td class="num">8</td>'
-            '<td class="num">-192</td><td class="num">-768.0 MiB</td></tr>',
+            '<td class="num" title="200 blocks (838860800 B)">800.0 MiB</td>'
+            '<td class="num" title="8 blocks (33554432 B)">32.0 MiB</td>'
+            '<td class="num" title="-192 blocks (-805306368 B)">-768.0 MiB</td>'
+            '<td class="num">86.0%</td>',
             html,
         )
+        self.assertIn(
+            "<tfoot><tr><th>Total</th>"
+            '<td class="num" title="350 blocks (839680000 B)">800.8 MiB</td>'
+            '<td class="num" title="1,287 blocks (39034880 B)">37.2 MiB</td>'
+            '<td class="num" title="+937 blocks (-800645120 B)">-763.6 MiB</td>'
+            '<td class="num">100.0%</td><td></td></tr></tfoot>',
+            html,
+        )
+        self.assertIn("RAM budget:", html)
 
     def test_paired_histogram_without_size_delta_and_unpaired(self) -> None:
         # Range buckets in B and non-byte units omit the Size delta column.

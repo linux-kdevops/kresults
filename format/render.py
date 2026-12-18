@@ -9474,7 +9474,7 @@ def category_histogram_html(
 
 def _signed_int(delta: int) -> str:
     """An integer delta with '+' for positive, '-' for negative, '0' for zero."""
-    return f"+{delta}" if delta > 0 else str(delta)
+    return f"+{delta:,}" if delta > 0 else f"{delta:,}"
 
 
 def _signed_bytes(delta: int) -> str:
@@ -9486,15 +9486,24 @@ def _signed_bytes(delta: int) -> str:
     return bytes_text(0)
 
 
+def _byte_share(part: int, total: int) -> str:
+    """Percentage share of total bytes, preserving '<0.1%' for small positive shares."""
+    if total <= 0 or part <= 0:
+        return "0.0%"
+    text = f"{100 * part / total:.1f}%"
+    return "&lt;0.1%" if text == "0.0%" else text
+
+
 def histogram_diff_html(
-    name: str,
-    unit: str,
+    spec: tuple[str, str],
     sides: tuple[Mapping[Bucket, int], Mapping[Bucket, int]],
     *,
     attrs: str = "",
     anchor: str = "",
+    budget_bytes: int = 0,
 ) -> str:
     """One paired before/after histogram diff, closed."""
+    name, unit = spec
     before, after = sides
     total_before, total_after = sum(before.values()), sum(after.values())
     total_delta = _signed_int(total_after - total_before)
@@ -9503,6 +9512,17 @@ def histogram_diff_html(
         key=lambda bucket: (bucket[0], bucket[1] or bucket[0]),
     )
     show_size = unit == "B" and bool(ordered) and all(end is None for _, end in ordered)
+    total_before_bytes = (
+        sum(before.get(bucket, 0) * bucket[0] for bucket in ordered) if show_size else 0
+    )
+    total_after_bytes = (
+        sum(after.get(bucket, 0) * bucket[0] for bucket in ordered) if show_size else 0
+    )
+    max_after_bytes = (
+        max((after.get(bucket, 0) * bucket[0] for bucket in ordered), default=0)
+        if show_size
+        else 0
+    )
     rows = ""
     for start, end in ordered:
         b_count = before.get((start, end), 0)
@@ -9510,21 +9530,68 @@ def histogram_diff_html(
         delta = a_count - b_count
         exact = f"{bucket_text(start, end, '')} {unit}"
         title = f' title="{exact}"' if unit in SCALED else ""
-        size_cell = (
-            f'<td class="num">{_signed_bytes(delta * start)}</td>' if show_size else ""
-        )
-        rows += (
-            f"<tr><td{title}>{bucket_text(start, end, unit)}</td>"
-            f'<td class="num">{b_count}</td>'
-            f'<td class="num">{a_count}</td>'
-            f'<td class="num">{_signed_int(delta)}</td>'
-            f"{size_cell}</tr>"
-        )
+        if show_size:
+            b_bytes = b_count * start
+            a_bytes = a_count * start
+            d_bytes = a_bytes - b_bytes
+            bar_val = BAR * a_bytes / max_after_bytes if max_after_bytes > 0 else 0.0
+            d_sign = "+" if d_bytes > 0 else ""
+            rows += (
+                f"<tr><td{title}>{bucket_text(start, end, unit)}</td>"
+                f'<td class="num" title="{b_count:,} blocks ({b_bytes} B)">'
+                f"{bytes_text(b_bytes)}</td>"
+                f'<td class="num" title="{a_count:,} blocks ({a_bytes} B)">'
+                f"{bytes_text(a_bytes)}</td>"
+                f'<td class="num" title="{_signed_int(delta)} blocks'
+                f' ({d_sign}{d_bytes} B)">{_signed_bytes(d_bytes)}</td>'
+                f'<td class="num">{_byte_share(a_bytes, total_after_bytes)}</td>'
+                f'<td class="bar"><progress class="bar s1" max="{BAR}"'
+                f' value="{num(bar_val)}" aria-hidden="true"></progress></td></tr>'
+            )
+        else:
+            rows += (
+                f"<tr><td{title}>{bucket_text(start, end, unit)}</td>"
+                f'<td class="num">{b_count:,}</td>'
+                f'<td class="num">{a_count:,}</td>'
+                f'<td class="num">{_signed_int(delta)}</td></tr>'
+            )
     label = f"{name} ({unit})" if unit else name
     cols = ["Bucket", "Before", "After", "Delta"]
     if show_size:
-        cols.append("Size delta")
+        cols.extend(["After share", ""])
     head = stats_cells("th", cols, 1)
+    foot = ""
+    if show_size:
+        total_delta_bytes = total_after_bytes - total_before_bytes
+        td_sign = "+" if total_delta_bytes > 0 else ""
+        total_share = "100.0%" if total_after_bytes > 0 else "0.0%"
+        foot = (
+            f"<tfoot><tr><th>Total</th>"
+            f'<td class="num" title="{total_before:,} blocks ({total_before_bytes} B)">'
+            f"{bytes_text(total_before_bytes)}</td>"
+            f'<td class="num" title="{total_after:,} blocks ({total_after_bytes} B)">'
+            f"{bytes_text(total_after_bytes)}</td>"
+            f'<td class="num" title="{total_delta} blocks'
+            f' ({td_sign}{total_delta_bytes} B)">'
+            f"{_signed_bytes(total_delta_bytes)}</td>"
+            f'<td class="num">{total_share}</td><td></td></tr></tfoot>'
+        )
+    budget_note = ""
+    if show_size and budget_bytes > 0:
+        b_pct = _byte_share(total_before_bytes, budget_bytes)
+        a_pct = _byte_share(total_after_bytes, budget_bytes)
+        budget_note = (
+            f'<p class="note text-muted-sm">RAM budget: {bytes_text(budget_bytes)}'
+            f" (free: {b_pct} \N{RIGHTWARDS ARROW} {a_pct}).</p>"
+        )
+    size_summary = (
+        f" {bytes_text(total_before_bytes)} \N{RIGHTWARDS ARROW}"
+        f" {bytes_text(total_after_bytes)}"
+        f" ({_signed_bytes(total_after_bytes - total_before_bytes)})"
+        " \N{MIDDLE DOT}"
+        if show_size
+        else ""
+    )
     id_attr = f' id="{escape(anchor)}"' if anchor else ""
     escaped_name = escape(name)
     link = (
@@ -9535,10 +9602,11 @@ def histogram_diff_html(
     )
     return (
         f'<details{id_attr}{attrs}><summary class="text-muted-sm">{mono(label)}'
-        f" {total_before} \N{RIGHTWARDS ARROW} {total_after} ({total_delta})"
+        f"{size_summary}"
+        f" {total_before:,} \N{RIGHTWARDS ARROW} {total_after:,} ({total_delta})"
         f" in {plural(len(ordered), 'bucket')}{link}</summary>"
         f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
-        f"<tbody>{rows}</tbody></table></div></details>"
+        f"<tbody>{rows}</tbody>{foot}</table></div>{budget_note}</details>"
     )
 
 
@@ -9643,13 +9711,21 @@ def histograms_html(entry: Record, *, anchor: str = "") -> str:
         )
         item_anchor = _unique_anchor(anchor, "h", name, used)
         if after is not None:
+            budget = (
+                entry.host.memory
+                if name == "buddyinfo_free_blocks"
+                and entry.host
+                and entry.host.memory > 0
+                and len(runs) == 1
+                else 0
+            )
             parts.append(
                 histogram_diff_html(
-                    name,
-                    unit,
+                    (name, unit),
                     (counts, after),
                     attrs=item_attrs,
                     anchor=item_anchor,
+                    budget_bytes=budget,
                 )
             )
         else:
