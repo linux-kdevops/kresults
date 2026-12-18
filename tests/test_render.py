@@ -4020,7 +4020,9 @@ class Machines(unittest.TestCase):
         )
         page = self.output.joinpath("linux", "s1", B, "index.html").read_text()
         self.assertIn(f"<dt>Machine</dt><dd>{RYZEN}</dd>", page)
-        self.assertIn(f'<span class="muted" title="on {RYZEN}">1200 s</span>', page)
+        self.assertIn(
+            f'<span class="muted" title="1200 s, on {RYZEN}">20m 00s</span>', page
+        )
         render.make_site(self.records, self.dir / "again")
         for name in ("stats.html", f"linux/s1/{B}/index.html"):
             with self.subTest(page=name):
@@ -6822,7 +6824,7 @@ class Metrics(unittest.TestCase):
         ]
         runs = render.parse_entry(found)
         # The head counts the runs and their time, and the line gives the latest's.
-        self.assertTrue(head(runs).endswith(" 3 runs, 90 s total "))
+        self.assertTrue(" ".join(head(runs).split()).endswith("3 runs, 1m 30s total"))
         sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         self.assertIn(
             f"{sep}latest of 3 runs{sep}started 2026-11-10T10:02:00Z{sep}30 s{sep}",
@@ -6834,12 +6836,14 @@ class Metrics(unittest.TestCase):
         found["invocations"] = [invocation(metrics=[metric], seconds=90)]
         comparison = render.compare_entry(slow, render.parse_entry(found))
         said = re.sub(r"<[^>]+>", " ", render.entry_head("fio/d/a", slow, comparison))
-        self.assertTrue(said.endswith(" 3 runs, 60 s total  30 s, base 90 s "))
+        self.assertTrue(
+            " ".join(said.split()).endswith("3 runs, 1m 00s total 30 s, base 1m 30s")
+        )
         # One run is its own time, and a test's runs are no samples.
-        self.assertTrue(head(render.parse_entry(found)).endswith(" pass  90 s "))
+        self.assertTrue(head(render.parse_entry(found)).endswith(" pass  1m 30s "))
         found["invocations"] = [invocation(seconds=90), invocation(seconds=90)]
         test = render.parse_entry(found)
-        self.assertTrue(head(test).endswith(" pass  90 s "))
+        self.assertTrue(head(test).endswith(" pass  1m 30s "))
         self.assertNotIn("latest of", render.invocation_html(test))
 
     def test_what_a_benchmark_took(self) -> None:
@@ -7215,16 +7219,16 @@ class RunTime(unittest.TestCase):
                 theirs = ran(took("pass", 81, **fields))
                 self.assertEqual(
                     self.shown(key, mine, theirs),
-                    ("141 s, base 81 s", [("none", "pass")]),
+                    ("2m 21s, base 1m 21s", [("none", "pass")]),
                 )
                 self.assertEqual(
-                    self.shown(key, mine, mine), ("141 s", [("none", "pass")])
+                    self.shown(key, mine, mine), ("2m 21s", [("none", "pass")])
                 )
                 self.assertEqual(self.rows(key, mine, mine), [])
                 # A base's page sets nothing against it.
                 now = render.representative(mine)
                 self.assertTrue(
-                    render.entry_head(key, now, None).endswith("141 s</span>")
+                    render.entry_head(key, now, None).endswith("2m 21s</span>")
                 )
 
     def test_medians(self) -> None:
@@ -7261,7 +7265,7 @@ class RunTime(unittest.TestCase):
                 # Ranges that overlap give nothing, however far the medians.
                 overlap = ran(took("pass", 10, 80, 81, **fields))
                 self.assertEqual(
-                    self.shown(key, overlap, fast), ("81 s", [("none", "pass")])
+                    self.shown(key, overlap, fast), ("1m 21s", [("none", "pass")])
                 )
                 self.assertEqual(self.rows(key, overlap, fast), [])
 
@@ -7296,7 +7300,11 @@ class RunTime(unittest.TestCase):
                 with self.subTest(key=key, now=now, then=then):
                     mine = ran(took("pass", now, **fields))
                     theirs = ran(took("pass", then, **fields))
-                    said = f"{now} s, base {then} s" if apart else f"{now} s"
+                    said = (
+                        f"{render.lasting(now)}, base {render.lasting(then)}"
+                        if apart
+                        else render.lasting(now)
+                    )
                     shown = self.shown(key, mine, theirs)
                     self.assertEqual(shown, (said, [("none", "pass")]))
                     self.assertEqual(self.rows(key, mine, theirs), [])
@@ -7315,8 +7323,8 @@ class RunTime(unittest.TestCase):
                     (141,),
                     (81,),
                     (
-                        f'<span class="slower" title="slower than the base, on {on}">'
-                        "141 s, base 81 s</span>"
+                        f'<span class="slower" title="slower than the base, 141 s,'
+                        f' on {on}">2m 21s, base 1m 21s</span>'
                     ),
                 ),
                 (
@@ -7324,10 +7332,14 @@ class RunTime(unittest.TestCase):
                     (369,),
                     (
                         f'<span class="faster" title="faster than the base, on {on}">'
-                        "1 s, base 369 s</span>"
+                        "1 s, base 6m 09s</span>"
                     ),
                 ),
-                ((141,), (141,), f'<span class="muted" title="on {on}">141 s</span>'),
+                (
+                    (141,),
+                    (141,),
+                    f'<span class="muted" title="141 s, on {on}">2m 21s</span>',
+                ),
                 (
                     (20, 22, 21),
                     (10, 12, 11),
@@ -9168,6 +9180,20 @@ class PairedDiffs(unittest.TestCase):
                 html.index("entry-report"),
                 html.index("Full command line"),
             )
+
+    def test_lasting_human_readable(self) -> None:
+        """Scale durations >= 60 s to m/h with raw seconds on hover."""
+        self.assertEqual(render.lasting(None), "")
+        self.assertEqual(render.lasting(12.345), "12.345 s")
+        self.assertEqual(render.lasting(59.9), "59.9 s")
+        self.assertEqual(render.lasting(60), "1m 00s")
+        self.assertEqual(render.lasting(300), "5m 00s")
+        self.assertEqual(render.lasting(7465.17), "2h 04m 25s")
+        self.assertEqual(render.lasting_html(12.345), "12.345 s")
+        self.assertEqual(
+            render.lasting_html(7465.17),
+            '<span title="7465.17 s">2h 04m 25s</span>',
+        )
 
 
 class SplitTargets(unittest.TestCase):

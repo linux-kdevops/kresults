@@ -7684,9 +7684,9 @@ def outputs_html(anchor: str, outputs: Sequence[tuple[str, str]], base: str) -> 
 
 
 def runs_text(entry: Record) -> str:
-    """How many runs an entry has and their total time: "10 runs, 300 s total"."""
+    """How many runs an entry has and their total time: "10 runs, 5m 00s total"."""
     said = plural(entry.runs, "run")
-    return said if entry.total is None else f"{said}, {lasting(entry.total)} total"
+    return said if entry.total is None else f"{said}, {lasting_html(entry.total)} total"
 
 
 def entry_head(
@@ -7715,12 +7715,14 @@ def entry_head(
     if isinstance(entry, Record):
         said = [f"on {entry.host.label}"] if entry.host else []
         kind, took = "muted", lasting(entry.seconds)
+        if entry.seconds is not None and entry.seconds >= MINUTE_SECONDS:
+            said.insert(0, f"{figure(round(entry.seconds, 3))} s")
         if entry.repeated:
             head.append(f'<span class="muted">{runs_text(entry)}</span>')
             took = ""
         if comparison is not None and (medians := comparison.medians):
-            ours, theirs = map(figure, medians)
-            kind, took = pace_of(medians), f"{ours} s, base {theirs} s"
+            ours, theirs = map(lasting, medians)
+            kind, took = pace_of(medians), f"{ours}, base {theirs}"
             said.insert(0, f"{kind} than the base")
         title = f' title="{escape(", ".join(said))}"' if said else ""
         if took or not entry.repeated:
@@ -7997,7 +7999,7 @@ def invocation_html(record: Record, job: str = "", *, anchor: str = "") -> str:
         run.append(f"latest of {record.runs} runs")
     run.append(f"started {escape(record.started)}")
     if record.seconds is not None:
-        run.append(lasting(record.seconds))
+        run.append(lasting_html(record.seconds))
     if record.test is None:
         run.append(f"exit {record.exit}")
     rows = [("Run", joined_parts(run)), *model_rows(job)]
@@ -8544,9 +8546,32 @@ def queue_html(comparison: Comparison | None) -> str:
     )
 
 
+MINUTE_SECONDS = 60
+HOUR_SECONDS = 3600
+
+
 def lasting(seconds: float | None) -> str:
     """How long a run took as a page shows it, and nothing where no one said."""
-    return "" if seconds is None else f"{figure(round(seconds, 3))} s"
+    if seconds is None:
+        return ""
+    if seconds < MINUTE_SECONDS:
+        return f"{figure(round(seconds, 3))} s"
+    whole = round(seconds)
+    if whole < HOUR_SECONDS:
+        mins, secs = divmod(whole, MINUTE_SECONDS)
+        return f"{mins}m {secs:02d}s"
+    hours, rem = divmod(whole, HOUR_SECONDS)
+    mins, secs = divmod(rem, MINUTE_SECONDS)
+    return f"{hours}h {mins:02d}m {secs:02d}s"
+
+
+def lasting_html(seconds: float | None) -> str:
+    """lasting() with the exact raw seconds in title when scaled to minutes/hours."""
+    shown = lasting(seconds)
+    if seconds is None or seconds < MINUTE_SECONDS:
+        return shown
+    exact = f"{figure(round(seconds, 3))} s"
+    return f'<span title="{exact}">{shown}</span>'
 
 
 def figure(value: float) -> str:
@@ -11814,8 +11839,8 @@ def _study_run_cards_html(
             else "fail" if status in ("fail", "error") else "skip"
         )
         badge = f'<span class="badge {kind}">{escape(status)}</span>' if status else ""
-        took = lasting(r.entry.seconds)
-        took_html = f'<span class="muted">{escape(took)}</span>' if took else ""
+        took = lasting_html(r.entry.seconds)
+        took_html = f'<span class="muted">{took}</span>' if took else ""
         href = escape(f"{root}{r.path}#{r.anchor}")
         page_label = escape(
             f"{r.page.tree.project}/{r.page.tree.commit}/{r.page.tree.named}"
