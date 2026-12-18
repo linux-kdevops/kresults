@@ -59,7 +59,6 @@ from urllib.parse import quote, unquote, urlsplit
 
 from pcie_overhead import (
     DEFAULT_MRRS,
-    IoType,
     LinkConfig,
     io_overhead_summary,
     link_gen_from_speed,
@@ -3181,6 +3180,35 @@ def _parse_memory_hw(machine: Mapping[str, object]) -> str | None:
     return " ".join(parts) if parts else None
 
 
+def _format_nvme_pcie(pcie: Mapping[str, object]) -> str:
+    """Format negotiated PCIe link and optional device max when downgraded."""
+    spd = pcie.get("current_link_speed")
+    wid = pcie.get("current_link_width")
+    if not isinstance(spd, str) or not isinstance(wid, str):
+        return ""
+    gen = link_gen_from_speed(spd)
+    cur = (
+        f"PCIe {gen.gen_label} x{wid}, {spd.removesuffix(' PCIe')}"
+        if gen is not None
+        else f"{spd} x{wid}"
+    )
+    max_spd = pcie.get("max_link_speed")
+    max_wid = pcie.get("max_link_width")
+    if (
+        isinstance(max_spd, str)
+        and isinstance(max_wid, str)
+        and (max_spd != spd or max_wid != wid)
+    ):
+        max_gen = link_gen_from_speed(max_spd)
+        cap = (
+            f"{max_gen.gen_label} x{max_wid}"
+            if max_gen is not None
+            else f"{max_spd.removesuffix(' PCIe')} x{max_wid}"
+        )
+        return f" ({cur}; device max {cap})"
+    return f" ({cur})"
+
+
 def _parse_nvme_devs(machine: Mapping[str, object]) -> tuple[str, ...]:
     """Summarize NVMe PCIe controllers from a machine object, if present."""
     raw = machine.get("nvme")
@@ -3197,11 +3225,7 @@ def _parse_nvme_devs(machine: Mapping[str, object]) -> tuple[str, ...]:
         desc = model
         raw_pcie = item.get("pcie")
         if isinstance(raw_pcie, dict):
-            pcie = cast("dict[str, object]", raw_pcie)
-            spd = pcie.get("current_link_speed")
-            wid = pcie.get("current_link_width")
-            if isinstance(spd, str) and isinstance(wid, str):
-                desc += f" ({spd} x{wid})"
+            desc += _format_nvme_pcie(cast("dict[str, object]", raw_pcie))
         found.append(desc)
     return tuple(found)
 
@@ -8302,8 +8326,35 @@ _IOPS_MILLION = 1e6
 _IOPS_THOUSAND = 1e3
 
 
+def _format_wire_iops(iops_bound: float) -> str:
+    """Format a wire IOPS bound as M/K/plain IOPS."""
+    if iops_bound >= _IOPS_MILLION:
+        return f"{iops_bound / _IOPS_MILLION:.2f}M IOPS"
+    if iops_bound >= _IOPS_THOUSAND:
+        return f"{iops_bound / _IOPS_THOUSAND:.1f}K IOPS"
+    return f"{iops_bound:.0f} IOPS"
+
+
+def _mdts_bytes_from_nvme(nvme_fields: Sequence[tuple[str, object]]) -> int | None:
+    """Return device MDTS in bytes (4096 << mdts) when nvme.mdts > 0."""
+    for key, val in nvme_fields:
+        if key == "mdts" and isinstance(val, int) and val > 0:
+            return 4096 << val
+    return None
+
+
+def _wire_size_tag(size: int) -> str:
+    """Short lowercase size tag (e.g. '512b', '4k', '512k', '8m')."""
+    if size % (1024 * 1024) == 0:
+        return f"{size // (1024 * 1024)}m"
+    if size % 1024 == 0:
+        return f"{size // 1024}k"
+    return f"{size}b"
+
+
 def _pcie_wire_ceiling_rows(
     pcie_dict: Mapping[str, int | str],
+    nvme_fields: Sequence[tuple[str, object]] = (),
 ) -> tuple[list[tuple[str, str]], set[str]]:
     """Return computed PCIe/NVMe wire ceiling rows for a device.pcie mapping."""
     speed = pcie_dict.get("current_link_speed")
@@ -8323,27 +8374,23 @@ def _pcie_wire_ceiling_rows(
     cfg = LinkConfig(speed, lanes, mps, mrrs)
     rows: list[tuple[str, str]] = []
     unlike: set[str] = set()
-    specs: tuple[tuple[str, int, IoType], ...] = (
-        ("wire_4k_read_ceiling", 4096, "read"),
-        ("wire_4k_write_ceiling", 4096, "write"),
-        ("wire_128k_read_ceiling", 131072, "read"),
-        ("wire_128k_write_ceiling", 131072, "write"),
-    )
-    for label, payload, io_type in specs:
-        res = io_overhead_summary(cfg, payload, io_type)
-        if res is None:
-            continue
-        iops_str = (
-            f"{res.iops_bound / _IOPS_MILLION:.2f}M IOPS"
-            if res.iops_bound >= _IOPS_MILLION
-            else f"{res.iops_bound / _IOPS_THOUSAND:.1f}K IOPS"
-        )
-        summary = (
-            f"{res.bw_bound_gbps:.2f} GB/s bound ({res.bw_gbps:.2f} GB/s est), "
-            f"{iops_str}, {res.oh_pct:.1f}% OH ({link.gen_label} x{lanes}, "
-            f"MPS {mps}B)"
-        )
-        rows.append((label, summary))
+    payloads = {512, 4096, 131072, 8 * 1024 * 1024}
+    mdts_bytes = _mdts_bytes_from_nvme(nvme_fields)
+    if mdts_bytes is not None:
+        payloads.add(mdts_bytes)
+    for payload in sorted(payloads):
+        tag = _wire_size_tag(payload)
+        for io_type in ("read", "write"):
+            res = io_overhead_summary(cfg, payload, io_type)
+            if res is None:
+                continue
+            iops_str = _format_wire_iops(res.iops_bound)
+            summary = (
+                f"{res.bw_bound_gbps:.2f} GB/s bound ({res.bw_gbps:.2f} GB/s est), "
+                f"{iops_str}, {res.oh_pct:.1f}% OH ({link.gen_label} x{lanes}, "
+                f"MPS {mps}B)"
+            )
+            rows.append((f"wire_{tag}_{io_type}_ceiling", summary))
     mps_max_raw = pcie_dict.get("mps_max")
     if isinstance(mps_max_raw, int) and mps_max_raw > mps:
         cur = io_overhead_summary(cfg, 131072, "read")
@@ -8408,7 +8455,7 @@ def device_html(
         unlike_pcie: set[str] = (
             {"link_downgraded"} if downgraded not in (None, "no") else set()
         )
-        ceiling_rows, ceiling_unlike = _pcie_wire_ceiling_rows(pcie_dict)
+        ceiling_rows, ceiling_unlike = _pcie_wire_ceiling_rows(pcie_dict, device.nvme)
         unlike_pcie |= ceiling_unlike
         pcie_rows = [*device.pcie, *ceiling_rows]
         pcie_table = pairs_table(

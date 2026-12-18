@@ -8945,14 +8945,19 @@ class PairedDiffs(unittest.TestCase):
                             "mps": 256,
                             "upstream_mps_max": 256,
                         },
+                        "nvme": {"mdts": 7},
                     },
                 },
             )
         ]
         parsed = render.parse_entry(found)
         dev_html = render.device_html(parsed, None, anchor="r-kv-1")
-        self.assertIn("PCIe link and DMA (11)", dev_html)
+        self.assertIn("PCIe link and DMA (17)", dev_html)
+        self.assertIn("wire_512b_read_ceiling", dev_html)
         self.assertIn("wire_4k_read_ceiling", dev_html)
+        self.assertIn("wire_128k_read_ceiling", dev_html)
+        self.assertIn("wire_512k_read_ceiling", dev_html)
+        self.assertIn("wire_8m_read_ceiling", dev_html)
         self.assertIn("Gen3 x4, MPS 256B", dev_html)
         self.assertIn('id="r-kv-1-pcie-mps"', dev_html)
         self.assertIn('class="unlike"', dev_html)
@@ -8963,6 +8968,49 @@ class PairedDiffs(unittest.TestCase):
             if host.device is not None:
                 self.assertIn(("mps", 256), host.device.pcie)
                 self.assertIn(("link_downgraded", "speed"), host.device.pcie)
+
+        # Machine NVMe summary decodes PCIe gen and shows device max when downgraded.
+        nvme_entry = entry(command="fio a.fio")
+        nvme_entry["invocations"] = [
+            invocation(
+                machine={
+                    "arch": "x86_64",
+                    "cpu": "Test CPU",
+                    "cpus": 4,
+                    "memory": 8 * 1024**3,
+                    "nvme": [
+                        {
+                            "model": "SSD-NATIVE",
+                            "pcie": {
+                                "current_link_speed": "32.0 GT/s PCIe",
+                                "max_link_speed": "32.0 GT/s PCIe",
+                                "current_link_width": "4",
+                                "max_link_width": "4",
+                            },
+                        },
+                        {
+                            "model": "SSD-GEN6-IN-GEN5",
+                            "pcie": {
+                                "current_link_speed": "32.0 GT/s PCIe",
+                                "max_link_speed": "64.0 GT/s PCIe",
+                                "current_link_width": "4",
+                                "max_link_width": "4",
+                            },
+                        },
+                    ],
+                }
+            )
+        ]
+        nvme_host = render.parse_entry(nvme_entry).host
+        self.assertIsNotNone(nvme_host)
+        if nvme_host is not None:
+            self.assertEqual(
+                nvme_host.nvme_devs,
+                (
+                    "SSD-NATIVE (PCIe Gen5 x4, 32.0 GT/s)",
+                    "SSD-GEN6-IN-GEN5 (PCIe Gen5 x4, 32.0 GT/s; device max Gen6 x4)",
+                ),
+            )
 
     def test_report_html_static_markdown(self) -> None:
         """Render report.md headings, lists, tables, code, and safe anchors."""
