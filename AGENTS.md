@@ -31,6 +31,7 @@ lasts goes to `designs/` before the work ends.
 - `format/README.md`: the format.
 - `designs/format.md`: the decisions on it, taken and open.
 - `designs/site.md`: the decisions on the site `format/render.py` writes.
+- `designs/reports.md`: how per-run, commit and comparison reports are written and linked.
 - `designs/writing.md`: how commits, docs and comments are written.
 - `docs/terms.rst`: the glossary. Use its terms, and none of the words it
   lists to avoid.
