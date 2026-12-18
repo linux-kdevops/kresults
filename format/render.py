@@ -397,6 +397,10 @@ summary:hover > .entry-link, .entry-link:focus { opacity: 1; }
 @media (hover: none) { .entry-link, .field-link { opacity: .6; } }
 .mon-bar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px;
   border-bottom: 1px solid var(--border-light); }
+.mon-chip { display: inline-flex; align-items: center; gap: 2px; }
+a.mon-doc { font-size: 0.78em; color: var(--text-dim); text-decoration: none;
+  padding: 0 2px; line-height: 1; }
+a.mon-doc:hover, a.mon-doc:focus { color: var(--link); }
 [data-mon-i="0"] { --mon-c: var(--mon-0); }
 [data-mon-i="1"] { --mon-c: var(--mon-1); }
 [data-mon-i="2"] { --mon-c: var(--mon-2); }
@@ -8490,14 +8494,17 @@ SPREAD = "median of the runs (lowest..highest, number of runs)"
 
 
 # Units that metric_text() scales or annotates, keeping the exact value in title.
-SCALED_METRICS = frozenset({"B", "ns", "K"})
+SCALED_METRICS = frozenset({"B", "B/s", "ns", "K"})
 
 
 def metric_text(value: float, unit: str) -> str:
-    """A metric value formatted for its unit: bytes, nanoseconds, Kelvin or plain."""
+    """A metric value formatted for its unit: bytes, bytes/s, ns, Kelvin or plain."""
     if unit == "B":
         sign = "-" if value < 0 else ""
         return f"{sign}{bytes_text(round(abs(value)))}"
+    if unit == "B/s":
+        sign = "-" if value < 0 else ""
+        return f"{sign}{bytes_text(round(abs(value)))}/s"
     if unit == "ns":
         time, named = value, "ns"
         for larger in TIME_UNITS:
@@ -8770,6 +8777,24 @@ MONITOR_SCOPES: dict[str, tuple[str, str]] = {
     ),
     "perf_stat": ("cgroup", "Hardware PMU counters of the {cgroup}."),
 }
+MONITOR_DOCS: dict[str, str] = {
+    "syscall_monitor": "https://github.com/SamsungDS/ebpf-syscall",
+    "mmap_readamp": "https://github.com/SamsungDS/ebpf-syscall",
+    "iouring_monitor": "https://github.com/SamsungDS/ebpf-syscall",
+    "nvme_tp_monitor": "https://github.com/SamsungDS/ebpf-syscall",
+    "nvme_smart_log": "https://man7.org/linux/man-pages/man1/nvme-smart-log.1.html",
+    "blockstat": "https://docs.kernel.org/block/stat.html",
+    "block_stat": "https://docs.kernel.org/block/stat.html",
+    "blktrace": "https://man7.org/linux/man-pages/man8/blktrace.8.html",
+    "nvidia-smi": "https://docs.nvidia.com/deploy/nvidia-smi/index.html",
+    "vmstat": "https://man7.org/linux/man-pages/man5/proc_vmstat.5.html",
+    "mthp_stats": "https://docs.kernel.org/admin-guide/mm/transhuge.html",
+    "buddyinfo": "https://docs.kernel.org/filesystems/proc.html",
+    "pagetypeinfo": "https://docs.kernel.org/filesystems/proc.html",
+    "procstat": "https://man7.org/linux/man-pages/man5/proc_stat.5.html",
+    "qemu-threads": "https://docs.kernel.org/scheduler/sched-stats.html",
+    "perf_stat": "https://man7.org/linux/man-pages/man1/perf-stat.1.html",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -8886,11 +8911,22 @@ def _monitor_bar_html(
         scope, desc = monitor_scope(mon, has_server=has_server, context=context)
         title = f' title="{escape(desc)}"' if desc else ""
         badge = f' <span class="mon-scope">{escape(scope)}</span>' if scope else ""
+        doc_url = MONITOR_DOCS.get(mon)
+        doc_link = (
+            f'<a class="mon-doc" href="{escape(doc_url)}" target="_blank"'
+            f' rel="noopener" title="Upstream documentation for {escape(mon)}"'
+            f' aria-label="Upstream documentation for {escape(mon)}">'
+            "\N{NORTH EAST ARROW}</a>"
+            if doc_url
+            else ""
+        )
         chips.append(
+            f'<span class="mon-chip">'
             f'<button type="button" class="chip mon-pick"'
             f' data-pick="{escape(mon)}" data-mon-i="{palette[mon]}"'
             f' aria-pressed="false"{title}>'
             f'{escape(mon)}{badge} <span class="muted">{count}</span></button>'
+            f"{doc_link}</span>"
         )
     ctx_line = _scope_context_html(counts, context)
     return f'<div class="mon-bar">{"".join(chips)}</div>{ctx_line}'

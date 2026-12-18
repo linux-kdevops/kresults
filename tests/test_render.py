@@ -8203,6 +8203,12 @@ class JobAndHead(unittest.TestCase):
                         "better": "lower",
                     },
                     {
+                        "name": "blockstat_active_write_bw",
+                        "value": 837954615.92,
+                        "unit": "B/s",
+                        "better": "higher",
+                    },
+                    {
                         "name": "perf_ipc",
                         "value": 1.25,
                         "unit": "",
@@ -8240,7 +8246,12 @@ class JobAndHead(unittest.TestCase):
         self.assertIn("Syscalls of the server cgroup.", m_html)
         self.assertIn('data-pick="procstat"', m_html)
         self.assertIn('data-pick="blockstat"', m_html)
+        self.assertIn("799.1 MiB/s", m_html)
+        self.assertIn('href="https://docs.kernel.org/block/stat.html"', m_html)
         self.assertIn('data-pick="perf_stat"', m_html)
+        self.assertIn(
+            'href="https://man7.org/linux/man-pages/man1/perf-stat.1.html"', m_html
+        )
         self.assertIn("Hardware PMU counters of the server cgroup.", m_html)
 
         h_html = render.histograms_html(parsed, anchor="r-kv-1")
