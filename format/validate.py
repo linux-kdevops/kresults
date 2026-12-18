@@ -672,7 +672,11 @@ def check_file(file: Path, place: Place | None) -> Iterator[str]:
         yield "lies under no commit or series"
     elif place.kept:
         yield from check_kept(file, place)
-    elif place.below == ("report.md",):
+    elif place.below == ("report.md",) or (
+        file.name.endswith(".md")
+        and len(place.below) > 1
+        and file.with_suffix(".json").is_file()
+    ):
         yield from check_report(file)
     elif file.name.endswith(".json"):
         if is_record(file, place):

@@ -9103,6 +9103,72 @@ class PairedDiffs(unittest.TestCase):
         tbl_html = render.report_html(tbl_md, keys=("syscall-replay/run",))
         self.assertIn('<div class="scroll"><table>', tbl_html)
 
+    def test_per_run_entry_report(self) -> None:
+        """Load sibling <record>.md and render it above Full command line."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            commit = root / "linux" / "v6.17" / "v6.17-test"
+            rec_path = commit / "kvcache-bench" / "swebench-burst.json"
+            rec_path.parent.mkdir(parents=True)
+            rec = entry(command="kvcache-bench --preset swebench-burst")
+            rec["invocations"] = [
+                invocation(
+                    line="/usr/bin/kvcache-bench --preset swebench-burst",
+                    metrics=[
+                        {
+                            "name": "ttft_p50",
+                            "value": 1.17,
+                            "unit": "s",
+                            "better": "lower",
+                        }
+                    ],
+                )
+            ]
+            rec_path.write_text(
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "subject": {"project": "linux", "commit": "a" * 40},
+                        "entries": [rec],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            md_path = rec_path.with_suffix(".md")
+            md_path.write_text(
+                "<!-- SPDX-License-Identifier: copyleft-next-0.3.1 -->\n\n"
+                "# Executive summary\n\n- Decode-bound at 97.3%.\n"
+                "  - [`ttft_p50` 1.17 s](#m-ttft_p50).\n",
+                encoding="utf-8",
+            )
+            trees = render.load(root, {})
+            self.assertEqual(len(trees), 1)
+            key = "kvcache-bench/swebench-burst"
+            self.assertIn(key, trees[0].reports)
+            page = render.Page(trees[0], base=None, series=None, comparisons={})
+            html = render.entry_html(
+                page,
+                key,
+                anchor="r-kvcache-bench-swebench-burst",
+                base_ids={},
+                tools=False,
+            )
+            self.assertIn(
+                '<details class="sub entry-report"'
+                ' id="r-kvcache-bench-swebench-burst-report" open>',
+                html,
+            )
+            self.assertIn(
+                "<li>Decode-bound at 97.3%.<ul><li>"
+                '<a href="#r-kvcache-bench-swebench-burst-m-ttft_p50">'
+                "<code>ttft_p50</code> 1.17 s</a>.</li></ul></li>",
+                html,
+            )
+            self.assertLess(
+                html.index("entry-report"),
+                html.index("Full command line"),
+            )
+
 
 class SplitTargets(unittest.TestCase):
     """Preserve distinct target configs inside a single measured entry."""

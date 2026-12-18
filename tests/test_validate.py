@@ -1514,6 +1514,21 @@ class Validate(unittest.TestCase):
                 files[report_path] = text
                 self.assert_problem(files, report_path, expected)
 
+    def test_per_run_report(self) -> None:
+        sibling_md = MAKE.removesuffix(".json") + ".md"
+        files = good()
+        files[sibling_md] = "# Run summary\n\n- Decode-bound.\n"
+        self.assertEqual(problems(files), [])
+
+        leaked = good()
+        leaked[sibling_md] = "See /home/alice/log\n"
+        self.assert_problem(leaked, sibling_md, "home directory")
+
+        orphan = good()
+        orphan_md = "linux/v1.2/v1.2/make/orphan.md"
+        orphan[orphan_md] = "# Orphan\n"
+        self.assert_problem(orphan, orphan_md, "not a file the format names")
+
     def test_comparison_studies(self) -> None:
         run0: Json = {
             "label": "mdts=5",

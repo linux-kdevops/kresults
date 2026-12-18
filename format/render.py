@@ -461,21 +461,30 @@ section.report { margin: 12px 0 18px; padding: 12px 16px;
 section.report[hidden] { display: none; }
 section.report h2 { margin-top: 0; }
 section.report h3, section.report h4,
-.cmp-report-body h3, .cmp-report-body h4 { margin: 12px 0 6px; font-size: 1em; }
-.cmp-report-body h3:first-child { margin-top: 2px; }
-section.report p, .cmp-report-body p { margin: 6px 0; line-height: 1.5; }
-section.report ul, .cmp-report-body ul { margin: 6px 0 6px 20px; padding: 0; }
-section.report li, .cmp-report-body li { margin: 3px 0; line-height: 1.5; }
-section.report pre, .cmp-report-body pre { padding: 8px 10px;
+.cmp-report-body h3, .cmp-report-body h4,
+.entry-report-body h3, .entry-report-body h4 { margin: 12px 0 6px; font-size: 1em; }
+.cmp-report-body h3:first-child,
+.entry-report-body h3:first-child { margin-top: 2px; }
+section.report p, .cmp-report-body p,
+.entry-report-body p { margin: 6px 0; line-height: 1.5; }
+section.report ul, .cmp-report-body ul,
+.entry-report-body ul { margin: 6px 0 6px 20px; padding: 0; }
+section.report li, .cmp-report-body li,
+.entry-report-body li { margin: 3px 0; line-height: 1.5; }
+section.report pre, .cmp-report-body pre,
+.entry-report-body pre { padding: 8px 10px;
   background: var(--code-bg);
   border-radius: 4px; overflow-x: auto; font-size: 0.9em; }
-section.report table, .cmp-report-body table { margin: 8px 0; width: 100%;
+section.report table, .cmp-report-body table,
+.entry-report-body table { margin: 8px 0; width: 100%;
   border-collapse: collapse; }
 section.report th, section.report td,
-.cmp-report-body th, .cmp-report-body td { padding: 4px 8px;
+.cmp-report-body th, .cmp-report-body td,
+.entry-report-body th, .entry-report-body td { padding: 4px 8px;
   border-bottom: 1px solid var(--border-light); text-align: left; }
-section.report th, .cmp-report-body th { font-weight: 600; }
-.cmp-report-body { padding: 8px 12px;
+section.report th, .cmp-report-body th,
+.entry-report-body th { font-weight: 600; }
+.cmp-report-body, .entry-report-body { padding: 8px 12px;
   border-top: 1px solid var(--border-light); font-size: .92em; }
 .step { padding: 6px 8px; background: var(--code-bg);
   border-top: 1px solid var(--border-light);
@@ -2789,6 +2798,8 @@ class Tree:
     cover: Cover | Unreadable | None = None
     b4_log: str | Unreadable | None = None
     report: str = ""
+    # Optional per-record reports (<record>.md beside <record>.json), by key.
+    reports: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
     # Every entry of each record that could be read, its representative
     # among them.
     runs: Mapping[str, tuple[Record, ...]] = dataclasses.field(
@@ -3809,6 +3820,12 @@ def load_tree(
     if report_file.is_file():
         report_text = report_file.read_text("utf-8", errors="replace")
         files.append("report.md")
+    entry_reports: dict[str, str] = {}
+    for name in found:
+        md = inside(directory, f"{name}.md")
+        if md is not None and regular(md):
+            entry_reports[name] = md.read_text("utf-8", errors="replace")
+            files.append(f"{name}.md")
     tree = Tree(
         project,
         commit,
@@ -3820,6 +3837,7 @@ def load_tree(
         cover=came.cover,
         b4_log=came.b4_log,
         report=report_text,
+        reports=entry_reports,
         runs=runs,
         kmsg=logs,
         jobs=jobs,
@@ -10369,6 +10387,8 @@ def entry_html(  # noqa: PLR0913
         body = compare_payload_html(
             page, key, entry, anchor, model, root=root, studies=studies
         )
+        if entry_report := page.tree.reports.get(key, ""):
+            body += entry_report_html(entry_report, anchor=anchor)
         body += command_html(entry, job) + (tools_html(entry) if tools else "")
         body += invocation_html(entry, job, anchor=anchor)
         body += resources_html(entry, comparison, anchor=anchor)
@@ -10410,6 +10430,7 @@ def entry_html(  # noqa: PLR0913
 
 
 MD_INLINE = re.compile(r"`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*")
+MD_CODE = re.compile(r"`([^`]+)`")
 MD_TABLE_SEP = re.compile(r"^\|?[\s:-]+(?:\|[\s:-]+)+\|?$")
 
 
@@ -10425,7 +10446,8 @@ def _md_inline(text: str) -> str:
         elif label is not None and href is not None:
             safe = href.startswith(("#", "https://", "http://", "/", "./", "../"))
             if safe:
-                out.append(f'<a href="{escape(href)}">{escape(label)}</a>')
+                rendered = MD_CODE.sub(r"<code>\1</code>", escape(label))
+                out.append(f'<a href="{escape(href)}">{rendered}</a>')
             else:
                 out.append(escape(match.group(0)))
         elif bold is not None:
@@ -10452,21 +10474,33 @@ def _md_table(lines: Sequence[str]) -> str:
     )
 
 
-def _md_list(lines: Sequence[str], idx: int) -> tuple[str, int]:
-    """Parse a Markdown unordered list starting at lines[idx]."""
+def _md_list(lines: Sequence[str], idx: int, indent: int = -1) -> tuple[str, int]:
+    """Parse a Markdown unordered list (with nested sub-lists) from lines[idx]."""
+    base = len(lines[idx]) - len(lines[idx].lstrip(" ")) if indent < 0 else indent
     items: list[str] = []
     end = idx
     while end < len(lines) and lines[end].strip().startswith(("- ", "* ")):
+        cur_indent = len(lines[end]) - len(lines[end].lstrip(" "))
+        if cur_indent != base:
+            break
         item = lines[end].strip()[2:]
         end += 1
         while (
             end < len(lines)
-            and lines[end].startswith("  ")
+            and lines[end].strip()
+            and len(lines[end]) - len(lines[end].lstrip(" ")) > base
             and not lines[end].strip().startswith(("- ", "* "))
         ):
             item += " " + lines[end].strip()
             end += 1
-        items.append(f"<li>{_md_inline(item)}</li>")
+        nested = ""
+        if (
+            end < len(lines)
+            and lines[end].strip().startswith(("- ", "* "))
+            and len(lines[end]) - len(lines[end].lstrip(" ")) > base
+        ):
+            nested, end = _md_list(lines, end)
+        items.append(f"<li>{_md_inline(item)}{nested}</li>")
     return f"<ul>{''.join(items)}</ul>", end
 
 
@@ -10552,6 +10586,43 @@ def report_matches(scopes: Sequence[str], key: str) -> bool:
     return any(key == p or key.startswith(f"{p}/") for p in scopes)
 
 
+def _md_blocks_html(text: str) -> str:
+    """Render cleaned markdown body lines to HTML blocks."""
+    lines = text.splitlines()
+    blocks: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        if not lines[idx].strip():
+            idx += 1
+            continue
+        html, idx = _md_block(lines, idx)
+        blocks.append(html)
+    return "".join(blocks)
+
+
+ENTRY_ANCHOR_LINK = re.compile(
+    r'href="#((?:m-|h-|pcie-|nvme-|queue-|meta-|'
+    r'cmdline\b|server\b|resources\b|device\b)[^"]*)"'
+)
+
+
+def entry_report_html(text: str, *, anchor: str = "") -> str:
+    """Render an optional per-record <record>.md report at the top of an entry."""
+    _, cleaned = parse_report(text)
+    if not cleaned:
+        return ""
+    body = _md_blocks_html(cleaned)
+    if anchor:
+        prefix = escape(anchor)
+        body = ENTRY_ANCHOR_LINK.sub(rf'href="#{prefix}-\1"', body)
+    id_attr, link = _section_anchor(anchor, "report", "Report")
+    return (
+        f'<details class="sub entry-report"{id_attr} open>'
+        f'<summary class="text-muted-sm">Report{link}</summary>'
+        f'<div class="entry-report-body">{body}</div></details>'
+    )
+
+
 def report_html(
     text: str,
     keys: Sequence[str] | None = None,
@@ -10569,16 +10640,7 @@ def report_html(
         and not any(report_matches(scopes, k) for k in keys)
     ):
         return ""
-    lines = cleaned.splitlines()
-    blocks: list[str] = []
-    idx = 0
-    while idx < len(lines):
-        if not lines[idx].strip():
-            idx += 1
-            continue
-        html, idx = _md_block(lines, idx)
-        blocks.append(html)
-    body = "".join(blocks)
+    body = _md_blocks_html(cleaned)
     attrs = (
         f' data-report-scope="{escape(",".join(scopes))}" hidden'
         if scoped and scopes
