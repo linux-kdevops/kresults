@@ -2796,8 +2796,10 @@ class SeriesPage(unittest.TestCase):
         self.assertIn('<pre><span class="same">w</span>\n<span class="added">new', page)
         self.assertIn("fails on base and series, +1 \u22120", page)
         self.assertIn(
-            '<p class="step mono"><span class="prompt">$</span>'
-            " ARCH=x86_64 LLVM=1 make -s</p>",
+            '<p class="step mono" id="r-make-all-command">'
+            '<span class="prompt">$</span> ARCH=x86_64 LLVM=1 make -s'
+            '<a class="entry-link" href="#r-make-all-command"'
+            ' title="Link to Command" aria-label="Link to Command"></a></p>',
             page,
         )
         self.assertFalse(
@@ -7657,7 +7659,10 @@ class Format(unittest.TestCase):
         sep = '<span class="sep">\N{MIDDLE DOT}</span>'
         self.assertIn("<h2>make</h2><div><details", build)
         self.assertIn(
-            '<p class="step mono"><span class="prompt">$</span> make</p>'
+            '<p class="step mono" id="r-make-all-command">'
+            '<span class="prompt">$</span> make'
+            '<a class="entry-link" href="#r-make-all-command"'
+            ' title="Link to Command" aria-label="Link to Command"></a></p>'
             '<dl class="meta"><dt>Tools</dt><dd>tool 1.0'
             ' <span class="muted">(v1.0)</span></dd></dl>'
             '<dl class="meta"><div class="meta-row" id="r-make-all-meta-run">'
@@ -7711,7 +7716,11 @@ class Format(unittest.TestCase):
             build,
         )
         self.assertIn(
-            '<p class="step mono"><span class="prompt">$</span> make</p>', build
+            '<p class="step mono" id="r-make-all-command">'
+            '<span class="prompt">$</span> make'
+            '<a class="entry-link" href="#r-make-all-command"'
+            ' title="Link to Command" aria-label="Link to Command"></a></p>',
+            build,
         )
         self.assertIn('<a href="./config.txt">.config</a>', build)
         config = self.output.joinpath("linux", self.DIRTY, self.HOST, "config.txt")

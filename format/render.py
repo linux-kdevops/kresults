@@ -7795,15 +7795,16 @@ def model_rows(job: str) -> list[tuple[str, str]]:
     return [("Model", joined_parts(parts))]
 
 
-def command_html(record: Record, job: str = "") -> str:
+def command_html(record: Record, job: str = "", *, anchor: str = "") -> str:
     """A record's command as a developer types it, then the line that ran.
 
     The second is the service manager's own, where an invocation kept it:
     the command with every flag and variable its producer gave it.
     """
+    id_attr, link = _section_anchor(anchor, "command", "Command")
     shown = (
-        '<p class="step mono"><span class="prompt">$</span> '
-        f"{escape(record.command_line)}</p>"
+        f'<p class="step mono"{id_attr}><span class="prompt">$</span> '
+        f"{escape(record.command_line)}{link}</p>"
     )
     if record.job_url:
         url, name = escape(record.job_url), escape(record.job_url.rpartition("/")[2])
@@ -10414,7 +10415,9 @@ def entry_html(  # noqa: PLR0913
         )
         if entry_report := page.tree.reports.get(key, ""):
             body += entry_report_html(entry_report, anchor=anchor)
-        body += command_html(entry, job) + (tools_html(entry) if tools else "")
+        body += command_html(entry, job, anchor=anchor) + (
+            tools_html(entry) if tools else ""
+        )
         body += invocation_html(entry, job, anchor=anchor)
         body += resources_html(entry, comparison, anchor=anchor)
         body += resources_html(entry, comparison, "server", anchor=anchor)
@@ -10627,7 +10630,7 @@ def _md_blocks_html(text: str) -> str:
 
 ENTRY_ANCHOR_LINK = re.compile(
     r'href="#((?:m-|h-|pcie-|nvme-|queue-|meta-|'
-    r'cmdline\b|server\b|resources\b|device\b)[^"]*)"'
+    r'cmdline\b|command\b|server\b|resources\b|device\b)[^"]*)"'
 )
 
 
