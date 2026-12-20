@@ -119,7 +119,7 @@ WHOLE = re.compile(r"-?\d+")
 # What a device's file may hold. Nothing that names one device apart from
 # another of its model is among them, as a serial number is: a record is
 # published (README.md).
-TEXTS = ("model", "firmware", "transport")
+TEXTS = ("model", "product", "firmware", "transport")
 # sysfs prints text, an Identify field is a number or text, and a field of
 # the SMART log a number.
 MAPS: dict[str, tuple[type, ...]] = {
@@ -129,7 +129,12 @@ MAPS: dict[str, tuple[type, ...]] = {
     "smart": (int,),
 }
 MOUNTED = frozenset({"type", "options"})
-DEVICE = frozenset({*TEXTS, "size", *MAPS, "filesystem"})
+SPEC_INTS = frozenset(
+    {"seq_read_mb_s", "seq_write_mb_s", "rand_read_kiops", "rand_write_kiops"}
+)
+SPEC_URLS = frozenset({"url", "source_url"})
+SPEC_KEYS = SPEC_INTS | SPEC_URLS
+DEVICE = frozenset({*TEXTS, "size", *MAPS, "filesystem", "spec"})
 NAME = re.compile(r"[a-z0-9_]+")
 
 
@@ -219,6 +224,25 @@ def need_filesystem(file: Path, held: object) -> None:
         need(fits, f"{file}: {option!r} of filesystem is no mount option")
 
 
+def need_spec(file: Path, held: object) -> None:
+    """Raise why a device's spec does not match record.schema.json."""
+    need(isinstance(held, dict), f"{file}: spec is no JSON object")
+    spec = cast("Json", held)
+    other = ", ".join(sorted(spec.keys() - SPEC_KEYS))
+    why = f"{file}: spec has {other}, which a record holds of no device spec"
+    need(not other, why)
+    for key in SPEC_INTS:
+        if key in spec:
+            val = spec[key]
+            ok = isinstance(val, int) and not isinstance(val, bool) and val >= 1
+            need(ok, f"{file}: {key} of spec is {val!r}")
+    for key in SPEC_URLS:
+        if key in spec:
+            val = spec[key]
+            ok = isinstance(val, str) and val.startswith(("http://", "https://"))
+            need(ok, f"{file}: {key} of spec is {val!r}")
+
+
 def device_in(file: Path) -> Json:
     """Return the device a file holds, as an invocation's machine names it."""
     need(file.is_file(), f"{file} does not exist")
@@ -248,6 +272,8 @@ def device_in(file: Path) -> Json:
             need(fits, f"{file}: {key} of {name} is {value!r}")
     if "filesystem" in device:
         need_filesystem(file, device["filesystem"])
+    if "spec" in device:
+        need_spec(file, device["spec"])
     return device
 
 

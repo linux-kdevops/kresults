@@ -625,6 +625,22 @@ class SampleTest(unittest.TestCase):
         (entry,) = self.read()["entries"]
         held = entry["invocations"][1]["machine"]["device"]
         self.assertEqual(held, {"model": "QEMU NVMe Ctrl", "size": 1})
+        # Optional product and spec fields are accepted.
+        with_spec = DEVICE | {
+            "product": "PM9E1",
+            "spec": {
+                "seq_read_mb_s": 14500,
+                "seq_write_mb_s": 12600,
+                "rand_read_kiops": 2000,
+                "rand_write_kiops": 2640,
+                "url": "https://semiconductor.samsung.com/ssd/pc-ssd/pm9e1/",
+                "source_url": "https://semiconductor.samsung.com/news-events/tech-blog/samsung-pm9e1-inside-the-leading-ai-optimized-pcie-gen5-ssd/",
+            },
+        }
+        file.write_text(json.dumps(with_spec))
+        self.file(f"--device={file}", started="2026-11-18T12:10:00Z")
+        (entry,) = self.read()["entries"]
+        self.assertEqual(entry["invocations"][2]["machine"]["device"], with_spec)
 
     def test_a_record_is_named_for_the_model_of_its_device(self) -> None:
         for model, slug in (
