@@ -130,10 +130,22 @@ MAPS: dict[str, tuple[type, ...]] = {
 }
 MOUNTED = frozenset({"type", "options"})
 SPEC_INTS = frozenset(
-    {"seq_read_mb_s", "seq_write_mb_s", "rand_read_kiops", "rand_write_kiops"}
+    {
+        "seq_read_b_s",
+        "seq_write_b_s",
+        "rand_read_iops",
+        "rand_write_iops",
+        "seq_io_size",
+        "seq_qd",
+        "rand_io_size",
+        "rand_read_qd",
+        "rand_write_qd",
+        "lba_size",
+    }
 )
 SPEC_URLS = frozenset({"url", "source_url"})
-SPEC_KEYS = SPEC_INTS | SPEC_URLS
+SPEC_SEGMENTS = frozenset({"consumer", "oem", "datacenter", "enterprise", "automotive"})
+SPEC_KEYS = SPEC_INTS | SPEC_URLS | frozenset({"steady_state", "segment", "dwpd"})
 DEVICE = frozenset({*TEXTS, "size", *MAPS, "filesystem", "spec"})
 NAME = re.compile(r"[a-z0-9_]+")
 
@@ -241,6 +253,22 @@ def need_spec(file: Path, held: object) -> None:
             val = spec[key]
             ok = isinstance(val, str) and val.startswith(("http://", "https://"))
             need(ok, f"{file}: {key} of spec is {val!r}")
+    if "steady_state" in spec:
+        val = spec["steady_state"]
+        need(isinstance(val, bool), f"{file}: steady_state of spec is {val!r}")
+    if "segment" in spec:
+        val = spec["segment"]
+        ok = isinstance(val, str) and val in SPEC_SEGMENTS
+        need(ok, f"{file}: segment of spec is {val!r}")
+    if "dwpd" in spec:
+        val = spec["dwpd"]
+        ok = (
+            isinstance(val, (int, float))
+            and not isinstance(val, bool)
+            and math.isfinite(val)
+            and val > 0
+        )
+        need(ok, f"{file}: dwpd of spec is {val!r}")
 
 
 def device_in(file: Path) -> Json:

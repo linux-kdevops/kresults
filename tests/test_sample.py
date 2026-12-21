@@ -629,10 +629,11 @@ class SampleTest(unittest.TestCase):
         with_spec = DEVICE | {
             "product": "PM9E1",
             "spec": {
-                "seq_read_mb_s": 14500,
-                "seq_write_mb_s": 12600,
-                "rand_read_kiops": 2000,
-                "rand_write_kiops": 2640,
+                "segment": "oem",
+                "seq_read_b_s": 14500000000,
+                "seq_write_b_s": 12600000000,
+                "rand_read_iops": 2000000,
+                "rand_write_iops": 2640000,
                 "url": "https://semiconductor.samsung.com/ssd/pc-ssd/pm9e1/",
                 "source_url": "https://semiconductor.samsung.com/news-events/tech-blog/samsung-pm9e1-inside-the-leading-ai-optimized-pcie-gen5-ssd/",
             },

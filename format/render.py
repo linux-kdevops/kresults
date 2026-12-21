@@ -2267,12 +2267,21 @@ class RenderError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class DeviceSpec:
-    """Manufacturer-rated peak figures and product/spec URLs for a device."""
+    """Manufacturer-rated performance figures, test conditions, and URLs."""
 
-    seq_read_mb_s: int | None = None
-    seq_write_mb_s: int | None = None
-    rand_read_kiops: int | None = None
-    rand_write_kiops: int | None = None
+    seq_read_b_s: int | None = None
+    seq_write_b_s: int | None = None
+    rand_read_iops: int | None = None
+    rand_write_iops: int | None = None
+    seq_io_size: int | None = None
+    seq_qd: int | None = None
+    rand_io_size: int | None = None
+    rand_read_qd: int | None = None
+    rand_write_qd: int | None = None
+    lba_size: int | None = None
+    steady_state: bool | None = None
+    segment: str | None = None
+    dwpd: float | None = None
     url: str | None = None
     source_url: str | None = None
 
@@ -3105,11 +3114,28 @@ def parse_device(data: object) -> Device:
     spec = None
     if "spec" in fields:
         raw_spec = json_object(fields["spec"], "spec is not a JSON object")
+        raw_dwpd = raw_spec.get("dwpd")
+        dwpd = (
+            float(raw_dwpd)
+            if isinstance(raw_dwpd, (int, float)) and not isinstance(raw_dwpd, bool)
+            else None
+        )
+        raw_steady = raw_spec.get("steady_state")
+        steady = raw_steady if isinstance(raw_steady, bool) else None
         spec = DeviceSpec(
-            seq_read_mb_s=optional(raw_spec, "seq_read_mb_s", int, "an integer"),
-            seq_write_mb_s=optional(raw_spec, "seq_write_mb_s", int, "an integer"),
-            rand_read_kiops=optional(raw_spec, "rand_read_kiops", int, "an integer"),
-            rand_write_kiops=optional(raw_spec, "rand_write_kiops", int, "an integer"),
+            seq_read_b_s=optional(raw_spec, "seq_read_b_s", int, "an integer"),
+            seq_write_b_s=optional(raw_spec, "seq_write_b_s", int, "an integer"),
+            rand_read_iops=optional(raw_spec, "rand_read_iops", int, "an integer"),
+            rand_write_iops=optional(raw_spec, "rand_write_iops", int, "an integer"),
+            seq_io_size=optional(raw_spec, "seq_io_size", int, "an integer"),
+            seq_qd=optional(raw_spec, "seq_qd", int, "an integer"),
+            rand_io_size=optional(raw_spec, "rand_io_size", int, "an integer"),
+            rand_read_qd=optional(raw_spec, "rand_read_qd", int, "an integer"),
+            rand_write_qd=optional(raw_spec, "rand_write_qd", int, "an integer"),
+            lba_size=optional(raw_spec, "lba_size", int, "an integer"),
+            steady_state=steady,
+            segment=optional(raw_spec, "segment", str, "a string"),
+            dwpd=dwpd,
             url=optional(raw_spec, "url", str, "a string"),
             source_url=optional(raw_spec, "source_url", str, "a string"),
         )
@@ -7856,23 +7882,26 @@ def joined_parts(parts: Sequence[str]) -> str:
     return '<span class="sep">\N{MIDDLE DOT}</span>'.join(parts)
 
 
-KIOPS_PER_MIOPS = 1000
+IOPS_K = 1_000
+IOPS_M = 1_000_000
 
 
-def _mb_s_to_gib_s(mb_s: int) -> float:
-    """Convert decimal MB/s (10^6 B/s) to binary GiB/s (2^30 B/s)."""
-    return mb_s * 1_000_000 / 2**30
+def _b_s_to_gib_s(b_s: int) -> float:
+    """Convert bytes/second to binary GiB/s (2^30 B/s)."""
+    return b_s / 2**30
 
 
-def _kiops_short(kiops: int) -> str:
-    """Format thousands of IOPS concisely: 2000 -> '2.00M', 620 -> '620K'."""
-    if kiops >= KIOPS_PER_MIOPS:
-        return f"{kiops / KIOPS_PER_MIOPS:.2f}M"
-    return f"{kiops:,}K"
+def _iops_short(iops: int) -> str:
+    """Format raw IOPS concisely: 2_000_000 -> '2.00M', 620_000 -> '620K'."""
+    if iops >= IOPS_M:
+        return f"{iops / IOPS_M:.2f}M"
+    if iops >= IOPS_K:
+        return f"{iops / IOPS_K:.0f}K"
+    return f"{iops:,}"
 
 
 def _spec_pair(read: str | None, write: str | None, unit: str) -> str | None:
-    """Format a read/write pair as 'R/W <unit> R/W', or a single direction."""
+    """Format a read/write pair as 'R/W <unit>', or a single direction."""
     if read and write:
         return f"{read}/{write} {unit}"
     if read:
@@ -7882,50 +7911,73 @@ def _spec_pair(read: str | None, write: str | None, unit: str) -> str | None:
     return None
 
 
+def _spec_cond(io_size: int | None, qd: int | None) -> str:
+    """Format optional transfer size and queue depth qualifier for tooltips."""
+    parts: list[str] = []
+    if io_size is not None:
+        parts.append(bytes_text(io_size))
+    if qd is not None:
+        parts.append(f"QD{qd}")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def _device_spec_tips(spec: DeviceSpec) -> list[str]:
-    """Raw manufacturer decimal MB/s and KIOPS lines for the hover tooltip."""
-    entries = (
-        (spec.seq_read_mb_s, "Seq read", "MB/s"),
-        (spec.seq_write_mb_s, "Seq write", "MB/s"),
-        (spec.rand_read_kiops, "4K rand read", "KIOPS"),
-        (spec.rand_write_kiops, "4K rand write", "KIOPS"),
-    )
-    return [
-        f"{label} {val:,} {unit}" for val, label, unit in entries if val is not None
-    ]
+    """Raw manufacturer B/s (with decimal MB/s), IOPS, and test conditions."""
+    seq_cond = _spec_cond(spec.seq_io_size, spec.seq_qd)
+    rand_r_cond = _spec_cond(spec.rand_io_size, spec.rand_read_qd)
+    rand_w_cond = _spec_cond(spec.rand_io_size, spec.rand_write_qd)
+    tips: list[str] = []
+    if spec.seq_read_b_s is not None:
+        tips.append(
+            f"Seq read {spec.seq_read_b_s / 1_000_000:,.0f} MB/s"
+            f" ({spec.seq_read_b_s:,} B/s){seq_cond}"
+        )
+    if spec.seq_write_b_s is not None:
+        tips.append(
+            f"Seq write {spec.seq_write_b_s / 1_000_000:,.0f} MB/s"
+            f" ({spec.seq_write_b_s:,} B/s){seq_cond}"
+        )
+    if spec.rand_read_iops is not None:
+        tips.append(f"Rand read {spec.rand_read_iops:,} IOPS{rand_r_cond}")
+    if spec.rand_write_iops is not None:
+        tips.append(f"Rand write {spec.rand_write_iops:,} IOPS{rand_w_cond}")
+    if spec.lba_size is not None:
+        tips.append(f"LBA {bytes_text(spec.lba_size)}")
+    if spec.steady_state is not None:
+        tips.append("steady state" if spec.steady_state else "peak")
+    if spec.dwpd is not None:
+        tips.append(f"{spec.dwpd:g} DWPD")
+    return tips
 
 
 def _device_spec_html(spec: DeviceSpec) -> str:
-    """Human-readable rated BW (GiB/s) and 4K IOPS with decimal spec on hover."""
+    """Human-readable rated BW (GiB/s) and rand IOPS with raw spec on hover."""
     seq = _spec_pair(
         (
-            f"{_mb_s_to_gib_s(spec.seq_read_mb_s):.2f}"
-            if spec.seq_read_mb_s is not None
+            f"{_b_s_to_gib_s(spec.seq_read_b_s):.2f}"
+            if spec.seq_read_b_s is not None
             else None
         ),
         (
-            f"{_mb_s_to_gib_s(spec.seq_write_mb_s):.2f}"
-            if spec.seq_write_mb_s is not None
+            f"{_b_s_to_gib_s(spec.seq_write_b_s):.2f}"
+            if spec.seq_write_b_s is not None
             else None
         ),
         (
             "GiB/s seq R/W"
-            if spec.seq_read_mb_s is not None and spec.seq_write_mb_s is not None
+            if spec.seq_read_b_s is not None and spec.seq_write_b_s is not None
             else "GiB/s seq"
         ),
     )
+    rand_prefix = f"{bytes_text(spec.rand_io_size)} " if spec.rand_io_size else ""
     rand = _spec_pair(
+        (_iops_short(spec.rand_read_iops) if spec.rand_read_iops is not None else None),
         (
-            _kiops_short(spec.rand_read_kiops)
-            if spec.rand_read_kiops is not None
+            _iops_short(spec.rand_write_iops)
+            if spec.rand_write_iops is not None
             else None
         ),
-        (
-            _kiops_short(spec.rand_write_kiops)
-            if spec.rand_write_kiops is not None
-            else None
-        ),
-        "4K rand IOPS",
+        f"{rand_prefix}rand IOPS",
     )
     chunks = [c for c in (seq, rand) if c]
     if not chunks:

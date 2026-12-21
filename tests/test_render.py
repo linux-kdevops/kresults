@@ -9870,10 +9870,11 @@ class ComparisonStudies(unittest.TestCase):
                         "firmware": "NXHB202Q",
                         "transport": "pcie",
                         "spec": {
-                            "seq_read_mb_s": 14500,
-                            "seq_write_mb_s": 12600,
-                            "rand_read_kiops": 2000,
-                            "rand_write_kiops": 2640,
+                            "segment": "oem",
+                            "seq_read_b_s": 14500000000,
+                            "seq_write_b_s": 12600000000,
+                            "rand_read_iops": 2000000,
+                            "rand_write_iops": 2640000,
                             "url": "https://semiconductor.samsung.com/ssd/pc-ssd/pm9e1/",
                             "source_url": "https://semiconductor.samsung.com/news-events/tech-blog/samsung-pm9e1-inside-the-leading-ai-optimized-pcie-gen5-ssd/",
                         },
@@ -9899,15 +9900,15 @@ class ComparisonStudies(unittest.TestCase):
             rows["Device"],
         )
         self.assertIn(
-            "rated 13.50/11.73 GiB/s seq R/W, 2.00M/2.64M 4K rand IOPS",
+            "rated 13.50/11.73 GiB/s seq R/W, 2.00M/2.64M rand IOPS",
             rows["Device"],
         )
         self.assertIn(
             "samsung-pm9e1-inside-the-leading-ai-optimized-pcie-gen5-ssd/",
             rows["Device"],
         )
-        self.assertIn("Seq write 12,600 MB/s", rows["Device"])
-        self.assertIn("4K rand write 2,640 KIOPS", rows["Device"])
+        self.assertIn("Seq write 12,600 MB/s (12,600,000,000 B/s)", rows["Device"])
+        self.assertIn("Rand write 2,640,000 IOPS", rows["Device"])
         self.assertIn("SAMSUNG MZALC4T0HBL1-00B07 (PM9E1) (PCIe Gen5 x4", rows["NVMe"])
 
 

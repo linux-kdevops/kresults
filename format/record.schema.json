@@ -980,25 +980,75 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "seq_read_mb_s": {
-              "description": "Rated peak sequential read throughput in MB/s",
+            "seq_read_b_s": {
+              "description": "Rated sequential read throughput in bytes per second",
               "type": "integer",
               "minimum": 1
             },
-            "seq_write_mb_s": {
-              "description": "Rated peak sequential write throughput in MB/s",
+            "seq_write_b_s": {
+              "description": "Rated sequential write throughput in bytes per second",
               "type": "integer",
               "minimum": 1
             },
-            "rand_read_kiops": {
-              "description": "Rated peak 4 KiB random read IOPS in thousands",
+            "rand_read_iops": {
+              "description": "Rated random read throughput in IOPS",
               "type": "integer",
               "minimum": 1
             },
-            "rand_write_kiops": {
-              "description": "Rated peak 4 KiB random write IOPS in thousands",
+            "rand_write_iops": {
+              "description": "Rated random write throughput in IOPS",
               "type": "integer",
               "minimum": 1
+            },
+            "seq_io_size": {
+              "description": "Sequential transfer size in bytes used for the rated sequential figures (for example 131072 for 128 KiB or 65536 for 64 KiB)",
+              "type": "integer",
+              "minimum": 512
+            },
+            "seq_qd": {
+              "description": "Queue depth used for the rated sequential figures",
+              "type": "integer",
+              "minimum": 1
+            },
+            "rand_io_size": {
+              "description": "Random transfer size in bytes used for the rated random IOPS figures (for example 4096 for 4 KiB or 16384 for 16 KiB)",
+              "type": "integer",
+              "minimum": 512
+            },
+            "rand_read_qd": {
+              "description": "Queue depth used for the rated random read IOPS figure",
+              "type": "integer",
+              "minimum": 1
+            },
+            "rand_write_qd": {
+              "description": "Queue depth used for the rated random write IOPS figure",
+              "type": "integer",
+              "minimum": 1
+            },
+            "lba_size": {
+              "description": "Formatted LBA sector size in bytes used for the rated figures (for example 512 or 4096)",
+              "type": "integer",
+              "minimum": 512
+            },
+            "steady_state": {
+              "description": "Whether the rated figures are sustained steady-state (true) or peak/SLC-cache (false)",
+              "type": "boolean"
+            },
+            "segment": {
+              "description": "Drive market segment as classified by the manufacturer",
+              "type": "string",
+              "enum": [
+                "consumer",
+                "oem",
+                "datacenter",
+                "enterprise",
+                "automotive"
+              ]
+            },
+            "dwpd": {
+              "description": "Rated endurance in drive writes per day",
+              "type": "number",
+              "exclusiveMinimum": 0
             },
             "url": {
               "description": "Manufacturer product page URL",
