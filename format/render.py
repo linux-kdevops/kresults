@@ -9333,6 +9333,16 @@ def metric_rows(
     return suite_rows, monitor_rows
 
 
+METRIC_HINTS: dict[str, str] = {
+    "perf_ipc": (
+        "Instructions per cycle (instructions / cycles). Rough guide on "
+        "out-of-order CPUs: <0.5 stall-heavy, 0.5-1.0 mixed, 1.0-2.0 healthy, "
+        ">2.0 compute-bound. Ceilings depend on core width and instruction "
+        "mix; read with LLC, TLB, and branch misses."
+    ),
+}
+
+
 def _metric_row_html(
     name: str,
     row: Sequence[str],
@@ -9343,6 +9353,11 @@ def _metric_row_html(
 ) -> str:
     """One metric <tr>, with an anchor id and permalink when anchor is given."""
     cells = list(row)
+    row_title = ""
+    if hint := METRIC_HINTS.get(name):
+        esc_hint = escape(hint)
+        cells[0] = f'<abbr title="{esc_hint}">{cells[0]}</abbr>'
+        row_title = f' title="{esc_hint}"'
     row_id = ""
     if fid := _unique_anchor(anchor, "m", name, taken):
         href = escape(fid)
@@ -9352,7 +9367,7 @@ def _metric_row_html(
             f'{cells[0]}<a class="field-link" href="#{href}"'
             f' title="Link to {label}" aria-label="Link to {label}"></a>'
         )
-    return f"<tr{row_id}{attrs}>{stats_cells('td', cells, 1)}</tr>"
+    return f"<tr{row_id}{attrs}{row_title}>{stats_cells('td', cells, 1)}</tr>"
 
 
 def metric_tables_html(
