@@ -8071,10 +8071,108 @@ def memory_rows(host: Host) -> list[tuple[str, str]]:
     return [("Memory", joined_parts(memory))] if memory else []
 
 
+@functools.cache
+def _cpu_specs() -> dict[str, dict[str, object]]:
+    """Static CPU positioning and reference benchmark table keyed by lscpu model."""
+    path = Path(__file__).with_name("cpus.json")
+    if not path.is_file():
+        return {}
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, object]] = {}
+    for k, v in cast("dict[object, object]", raw).items():
+        if isinstance(k, str) and isinstance(v, dict):
+            out[k] = cast("dict[str, object]", v)
+    return out
+
+
+def _is_int(val: object) -> TypeIs[int]:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _is_num(val: object) -> TypeIs[int | float]:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
+def _linked_badge(text: str, tip: str, url: object) -> str:
+    """Format an escaped badge with optional tooltip and external link."""
+    esc_text = escape(text)
+    title_attr = f' title="{escape(tip)}"' if tip else ""
+    if isinstance(url, str):
+        href = escape(url, quote=True)
+        return (
+            f'<a href="{href}" target="_blank" rel="noopener"{title_attr}>'
+            f"{esc_text}</a>"
+        )
+    return f"<span{title_attr}>{esc_text}</span>" if title_attr else esc_text
+
+
+def _cpu_static_html(spec: Mapping[str, object]) -> str:
+    """Static microarchitecture, launch year, TDP and DRAM bandwidth badge."""
+    bits: list[str] = []
+    if isinstance(arch := spec.get("microarch"), str):
+        bits.append(arch)
+    if _is_int(year := spec.get("launch_year")):
+        bits.append(str(year))
+    if _is_int(tdp := spec.get("tdp_w")):
+        bits.append(f"{tdp} W TDP")
+    if _is_num(bw := spec.get("memory_bw_gb_s")):
+        bits.append(f"{bw:g} GB/s DRAM")
+    if not bits:
+        return ""
+    tips: list[str] = []
+    if isinstance(prod := spec.get("product"), str):
+        tips.append(prod)
+    cores, threads = spec.get("cores"), spec.get("threads")
+    if _is_int(cores) and _is_int(threads):
+        tips.append(f"{cores}c/{threads}t")
+    base, boost = spec.get("base_ghz"), spec.get("boost_ghz")
+    if _is_num(base) and _is_num(boost):
+        tips.append(f"{base:g}-{boost:g} GHz")
+    return _linked_badge(", ".join(bits), ", ".join(tips), spec.get("url"))
+
+
+def _cpu_bench_parts(spec: Mapping[str, object]) -> list[str]:
+    """Linked industry reference benchmark badges (SPECrate2017, Geekbench 6)."""
+    parts: list[str] = []
+    if _is_num(sr_int := spec.get("specrate2017_int_base")):
+        parts.append(
+            _linked_badge(
+                f"SPECrate2017_int {sr_int:g}",
+                f"Published SPECrate2017_int_base reference: {sr_int:g}",
+                spec.get("specrate2017_url"),
+            )
+        )
+    gb_st, gb_mt = spec.get("geekbench6_st"), spec.get("geekbench6_mt")
+    if _is_int(gb_st) and _is_int(gb_mt):
+        parts.append(
+            _linked_badge(
+                f"GB6 {gb_st:,}/{gb_mt:,}",
+                f"Geekbench 6 reference: {gb_st:,} ST / {gb_mt:,} MT",
+                spec.get("geekbench6_url"),
+            )
+        )
+    return parts
+
+
+def _cpu_spec_parts(cpu: str) -> list[str]:
+    """Optional static hardware summary and linked reference scores for a CPU model."""
+    spec = _cpu_specs().get(cpu)
+    if not spec:
+        return []
+    parts: list[str] = []
+    if static := _cpu_static_html(spec):
+        parts.append(static)
+    parts.extend(_cpu_bench_parts(spec))
+    return parts
+
+
 def _machine_summary_parts(host: Host) -> list[str]:
     """Headline CPU, memory, OS and platform tokens for a machine row."""
     parts = [
         escape(host.cpu),
+        *_cpu_spec_parts(host.cpu),
         plural(host.cpus, "CPU"),
         f"{round(host.memory / 2**30)} GiB",
     ]

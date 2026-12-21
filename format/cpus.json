@@ -1,0 +1,43 @@
+{
+  "AMD Ryzen 7 PRO 8700GE w/ Radeon 780M Graphics": {
+    "product": "Ryzen 7 PRO 8700GE",
+    "microarch": "Zen 4",
+    "launch_year": 2024,
+    "cores": 8,
+    "threads": 16,
+    "base_ghz": 3.6,
+    "boost_ghz": 5.1,
+    "tdp_w": 35,
+    "memory_bw_gb_s": 83.2,
+    "url": "https://www.amd.com/en/products/processors/desktops/ryzen/8000-series/amd-ryzen-7-pro-8700ge.html",
+    "geekbench6_st": 2685,
+    "geekbench6_mt": 12350,
+    "geekbench6_url": "https://browser.geekbench.com/processors/amd-ryzen-7-pro-8700ge"
+  },
+  "AMD EPYC 9454P 48-Core Processor": {
+    "product": "EPYC 9454P",
+    "microarch": "Zen 4",
+    "launch_year": 2022,
+    "cores": 48,
+    "threads": 96,
+    "base_ghz": 2.75,
+    "boost_ghz": 3.8,
+    "tdp_w": 290,
+    "memory_bw_gb_s": 460.8,
+    "url": "https://www.amd.com/en/products/processors/server/epyc/4th-generation-9004-and-8004-series/amd-epyc-9454p.html",
+    "specrate2017_int_base": 525,
+    "specrate2017_url": "https://www.spec.org/cpu2017/results/rint2017.html"
+  },
+  "Cortex-X925, Cortex-A725": {
+    "product": "NVIDIA GB10",
+    "microarch": "ARMv9.2 (10x X925 + 10x A725)",
+    "launch_year": 2025,
+    "cores": 20,
+    "threads": 20,
+    "memory_bw_gb_s": 273.0,
+    "url": "https://www.nvidia.com/en-us/products/workstations/dgx-spark/",
+    "geekbench6_st": 3100,
+    "geekbench6_mt": 19000,
+    "geekbench6_url": "https://browser.geekbench.com/search?q=GB10"
+  }
+}
