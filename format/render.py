@@ -8169,7 +8169,7 @@ def _machine_summary_parts(host: Host) -> list[str]:
     """Headline CPU, memory, OS and platform tokens for a machine row."""
     parts = [
         escape(host.cpu),
-        *_cpu_spec_parts(host.cpu),
+        *([] if host.virtual else _cpu_spec_parts(host.cpu)),
         plural(host.cpus, "CPU"),
         f"{round(host.memory / 2**30)} GiB",
     ]
