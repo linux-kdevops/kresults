@@ -8131,11 +8131,20 @@ def _cpu_static_parts(spec: Mapping[str, object]) -> list[str]:
         gib_s = bw * 1e9 / (2**30)
         tip = escape(f"{bw:g} GB/s theoretical DRAM bandwidth")
         parts.append(f'<span title="{tip}">{gib_s:.1f} GiB/s DRAM</span>')
+    if _is_num(triad := spec.get("stream_triad_gb_s")):
+        gib_s = triad * 1e9 / (2**30)
+        parts.append(
+            _linked_badge(
+                f"STREAM {gib_s:.1f} GiB/s",
+                f"STREAM Triad sustained memory bandwidth: {triad:g} GB/s",
+                spec.get("stream_url"),
+            )
+        )
     return parts
 
 
 def _cpu_bench_parts(spec: Mapping[str, object]) -> list[str]:
-    """Linked industry reference benchmark badges (SPECrate2017, Geekbench 6)."""
+    """Linked industry reference benchmark badges (SPECrate2017, GB6, PassMark)."""
     parts: list[str] = []
     if _is_num(sr_int := spec.get("specrate2017_int_base")):
         parts.append(
@@ -8152,6 +8161,15 @@ def _cpu_bench_parts(spec: Mapping[str, object]) -> list[str]:
                 f"GB6 {gb_st}/{gb_mt}",
                 f"Geekbench 6 reference: {gb_st} ST / {gb_mt} MT",
                 spec.get("geekbench6_url"),
+            )
+        )
+    pm_st, pm_mt = spec.get("passmark_st"), spec.get("passmark_mt")
+    if _is_int(pm_st) and _is_int(pm_mt):
+        parts.append(
+            _linked_badge(
+                f"PassMark {pm_st}/{pm_mt}",
+                f"PassMark CPU Mark reference: {pm_st} ST / {pm_mt} MT",
+                spec.get("passmark_url"),
             )
         )
     return parts
