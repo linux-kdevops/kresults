@@ -9900,14 +9900,14 @@ class ComparisonStudies(unittest.TestCase):
             rows["Device"],
         )
         self.assertIn(
-            "rated 13.50/11.73 GiB/s seq R/W, 2.00M/2.64M rand IOPS",
+            "rated 13.50/11.73 GiB/s seq R/W, 2.00M/2.64M rand R/W IOPS",
             rows["Device"],
         )
         self.assertIn(
             "samsung-pm9e1-inside-the-leading-ai-optimized-pcie-gen5-ssd/",
             rows["Device"],
         )
-        self.assertIn("Seq write 12,600 MB/s (12,600,000,000 B/s)", rows["Device"])
+        self.assertIn("Seq write 11.73 GiB/s (12,600 MB/s)", rows["Device"])
         self.assertIn("Rand write 2,640,000 IOPS", rows["Device"])
         self.assertIn("SAMSUNG MZALC4T0HBL1-00B07 (PM9E1) (PCIe Gen5 x4", rows["NVMe"])
 

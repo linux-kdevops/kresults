@@ -7922,25 +7922,45 @@ def _spec_cond(io_size: int | None, qd: int | None) -> str:
 
 
 def _device_spec_tips(spec: DeviceSpec) -> list[str]:
-    """Raw manufacturer B/s (with decimal MB/s), IOPS, and test conditions."""
+    """Raw manufacturer B/s, IOPS, paired derived units, and test conditions."""
     seq_cond = _spec_cond(spec.seq_io_size, spec.seq_qd)
     rand_r_cond = _spec_cond(spec.rand_io_size, spec.rand_read_qd)
     rand_w_cond = _spec_cond(spec.rand_io_size, spec.rand_write_qd)
     tips: list[str] = []
     if spec.seq_read_b_s is not None:
+        iops = (
+            f", {_iops_short(round(spec.seq_read_b_s / spec.seq_io_size))} IOPS"
+            if spec.seq_io_size
+            else ""
+        )
         tips.append(
-            f"Seq read {spec.seq_read_b_s / 1_000_000:,.0f} MB/s"
-            f" ({spec.seq_read_b_s:,} B/s){seq_cond}"
+            f"Seq read {_b_s_to_gib_s(spec.seq_read_b_s):.2f} GiB/s"
+            f" ({spec.seq_read_b_s / 1_000_000:,.0f} MB/s{iops}){seq_cond}"
         )
     if spec.seq_write_b_s is not None:
+        iops = (
+            f", {_iops_short(round(spec.seq_write_b_s / spec.seq_io_size))} IOPS"
+            if spec.seq_io_size
+            else ""
+        )
         tips.append(
-            f"Seq write {spec.seq_write_b_s / 1_000_000:,.0f} MB/s"
-            f" ({spec.seq_write_b_s:,} B/s){seq_cond}"
+            f"Seq write {_b_s_to_gib_s(spec.seq_write_b_s):.2f} GiB/s"
+            f" ({spec.seq_write_b_s / 1_000_000:,.0f} MB/s{iops}){seq_cond}"
         )
     if spec.rand_read_iops is not None:
-        tips.append(f"Rand read {spec.rand_read_iops:,} IOPS{rand_r_cond}")
+        bw = (
+            f", {_b_s_to_gib_s(spec.rand_read_iops * spec.rand_io_size):.2f} GiB/s"
+            if spec.rand_io_size
+            else ""
+        )
+        tips.append(f"Rand read {spec.rand_read_iops:,} IOPS{bw}{rand_r_cond}")
     if spec.rand_write_iops is not None:
-        tips.append(f"Rand write {spec.rand_write_iops:,} IOPS{rand_w_cond}")
+        bw = (
+            f", {_b_s_to_gib_s(spec.rand_write_iops * spec.rand_io_size):.2f} GiB/s"
+            if spec.rand_io_size
+            else ""
+        )
+        tips.append(f"Rand write {spec.rand_write_iops:,} IOPS{bw}{rand_w_cond}")
     if spec.lba_size is not None:
         tips.append(f"LBA {bytes_text(spec.lba_size)}")
     if spec.steady_state is not None:
@@ -7970,6 +7990,11 @@ def _device_spec_html(spec: DeviceSpec) -> str:
         ),
     )
     rand_prefix = f"{bytes_text(spec.rand_io_size)} " if spec.rand_io_size else ""
+    rand_unit = (
+        f"{rand_prefix}rand R/W IOPS"
+        if spec.rand_read_iops is not None and spec.rand_write_iops is not None
+        else f"{rand_prefix}rand IOPS"
+    )
     rand = _spec_pair(
         (_iops_short(spec.rand_read_iops) if spec.rand_read_iops is not None else None),
         (
@@ -7977,7 +8002,7 @@ def _device_spec_html(spec: DeviceSpec) -> str:
             if spec.rand_write_iops is not None
             else None
         ),
-        f"{rand_prefix}rand IOPS",
+        rand_unit,
     )
     chunks = [c for c in (seq, rand) if c]
     if not chunks:
