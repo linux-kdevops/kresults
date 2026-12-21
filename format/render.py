@@ -8074,7 +8074,7 @@ def memory_rows(host: Host) -> list[tuple[str, str]]:
 @functools.cache
 def _cpu_specs() -> dict[str, dict[str, object]]:
     """Static CPU positioning and reference benchmark table keyed by lscpu model."""
-    path = Path(__file__).with_name("cpus.json")
+    path = Path(__file__).resolve().with_name("cpus.json")
     if not path.is_file():
         return {}
     raw: object = json.loads(path.read_text(encoding="utf-8"))
@@ -8108,29 +8108,30 @@ def _linked_badge(text: str, tip: str, url: object) -> str:
     return f"<span{title_attr}>{esc_text}</span>" if title_attr else esc_text
 
 
-def _cpu_static_html(spec: Mapping[str, object]) -> str:
-    """Static microarchitecture, launch year, TDP and DRAM bandwidth badge."""
-    bits: list[str] = []
-    if isinstance(arch := spec.get("microarch"), str):
-        bits.append(arch)
-    if _is_int(year := spec.get("launch_year")):
-        bits.append(str(year))
+def _cpu_static_parts(spec: Mapping[str, object]) -> list[str]:
+    """Static microarchitecture, launch year, TDP and DRAM bandwidth tokens."""
+    parts: list[str] = []
+    arch = spec.get("microarch")
+    year = spec.get("launch_year")
+    if isinstance(arch, str):
+        label = f"{arch} ({year})" if _is_int(year) else arch
+        tips: list[str] = []
+        if isinstance(prod := spec.get("product"), str):
+            tips.append(prod)
+        cores, threads = spec.get("cores"), spec.get("threads")
+        if _is_int(cores) and _is_int(threads):
+            tips.append(f"{cores}c/{threads}t")
+        base, boost = spec.get("base_ghz"), spec.get("boost_ghz")
+        if _is_num(base) and _is_num(boost):
+            tips.append(f"{base:g}-{boost:g} GHz")
+        parts.append(_linked_badge(label, " · ".join(tips), spec.get("url")))
     if _is_int(tdp := spec.get("tdp_w")):
-        bits.append(f"{tdp} W TDP")
+        parts.append(escape(f"{tdp} W TDP"))
     if _is_num(bw := spec.get("memory_bw_gb_s")):
-        bits.append(f"{bw:g} GB/s DRAM")
-    if not bits:
-        return ""
-    tips: list[str] = []
-    if isinstance(prod := spec.get("product"), str):
-        tips.append(prod)
-    cores, threads = spec.get("cores"), spec.get("threads")
-    if _is_int(cores) and _is_int(threads):
-        tips.append(f"{cores}c/{threads}t")
-    base, boost = spec.get("base_ghz"), spec.get("boost_ghz")
-    if _is_num(base) and _is_num(boost):
-        tips.append(f"{base:g}-{boost:g} GHz")
-    return _linked_badge(", ".join(bits), ", ".join(tips), spec.get("url"))
+        gib_s = bw * 1e9 / (2**30)
+        tip = escape(f"{bw:g} GB/s theoretical DRAM bandwidth")
+        parts.append(f'<span title="{tip}">{gib_s:.1f} GiB/s DRAM</span>')
+    return parts
 
 
 def _cpu_bench_parts(spec: Mapping[str, object]) -> list[str]:
@@ -8148,8 +8149,8 @@ def _cpu_bench_parts(spec: Mapping[str, object]) -> list[str]:
     if _is_int(gb_st) and _is_int(gb_mt):
         parts.append(
             _linked_badge(
-                f"GB6 {gb_st:,}/{gb_mt:,}",
-                f"Geekbench 6 reference: {gb_st:,} ST / {gb_mt:,} MT",
+                f"GB6 {gb_st}/{gb_mt}",
+                f"Geekbench 6 reference: {gb_st} ST / {gb_mt} MT",
                 spec.get("geekbench6_url"),
             )
         )
@@ -8161,11 +8162,7 @@ def _cpu_spec_parts(cpu: str) -> list[str]:
     spec = _cpu_specs().get(cpu)
     if not spec:
         return []
-    parts: list[str] = []
-    if static := _cpu_static_html(spec):
-        parts.append(static)
-    parts.extend(_cpu_bench_parts(spec))
-    return parts
+    return [*_cpu_static_parts(spec), *_cpu_bench_parts(spec)]
 
 
 def _machine_summary_parts(host: Host) -> list[str]:
@@ -8775,21 +8772,39 @@ def device_html(
         unlike_pcie: set[str] = (
             {"link_downgraded"} if downgraded not in (None, "no") else set()
         )
-        ceiling_rows, ceiling_unlike = _pcie_wire_ceiling_rows(pcie_dict, device.nvme)
-        unlike_pcie |= ceiling_unlike
-        pcie_rows = [*device.pcie, *ceiling_rows]
         pcie_table = pairs_table(
             ["Field", "Value"],
-            pcie_rows,
+            device.pcie,
             unlike_pcie,
             anchor=anchor,
             section="pcie",
         )
         tables += (
             f'<details{id_attr}><summary class="text-muted-sm">'
-            f"PCIe link and DMA ({len(pcie_rows)}){link}</summary>"
+            f"PCIe link and DMA ({len(device.pcie)}){link}</summary>"
             f"{dev_note}{pcie_table}</details>"
         )
+        emulated = bool(record.host.virtual) and device.model.startswith("QEMU ")
+        if not emulated:
+            ceiling_rows, ceiling_unlike = _pcie_wire_ceiling_rows(
+                pcie_dict, device.nvme
+            )
+            if ceiling_rows:
+                w_id, w_link = _section_anchor(
+                    anchor, "wire", "PCIe and NVMe wire ceilings"
+                )
+                wire_table = pairs_table(
+                    ["Field", "Value"],
+                    ceiling_rows,
+                    ceiling_unlike,
+                    anchor=anchor,
+                    section="pcie",
+                )
+                tables += (
+                    f'<details{w_id}><summary class="text-muted-sm">'
+                    f"PCIe and NVMe wire ceilings ({len(ceiling_rows)}){w_link}"
+                    f"</summary>{dev_note}{wire_table}</details>"
+                )
     if device.nvme:
         id_attr, link = _section_anchor(anchor, "nvme", "NVMe Identify fields")
         nvme_table = pairs_table(
@@ -8887,14 +8902,31 @@ SPREAD = "median of the runs (lowest..highest, number of runs)"
 SCALED_METRICS = frozenset({"B", "B/s", "ns", "K"})
 
 
+RATE_THOUSAND = 1_000
+RATE_MILLION = 1_000_000
+
+
+def _rate_text(value: float) -> str:
+    """Format a per-second rate (e.g. IOPS) with K/M suffix."""
+    sign = "-" if value < 0 else ""
+    mag = abs(value)
+    if mag >= RATE_MILLION:
+        return f"{sign}{mag / RATE_MILLION:.2f}M/s"
+    if mag >= RATE_THOUSAND:
+        return f"{sign}{mag / RATE_THOUSAND:.1f}K/s"
+    return figure(value)
+
+
 def metric_text(value: float, unit: str) -> str:
-    """A metric value formatted for its unit: bytes, bytes/s, ns, Kelvin or plain."""
+    """Format a metric value for its unit (B, B/s, 1/s, ns, K or plain)."""
     if unit == "B":
         sign = "-" if value < 0 else ""
         return f"{sign}{bytes_text(round(abs(value)))}"
     if unit == "B/s":
         sign = "-" if value < 0 else ""
         return f"{sign}{bytes_text(round(abs(value)))}/s"
+    if unit == "1/s":
+        return _rate_text(value)
     if unit == "ns":
         time, named = value, "ns"
         for larger in TIME_UNITS:
@@ -8934,7 +8966,9 @@ def paired_spread(
         f" {metric_text(after_mid, unit)}"
         f" ({_signed_metric_text(delta, unit)}) ({count})"
     )
-    if unit in SCALED_METRICS:
+    if unit in SCALED_METRICS or (
+        unit == "1/s" and max(abs(before_mid), abs(after_mid)) >= RATE_THOUSAND
+    ):
         delta_val = delta + 0.0
         sign = "+" if delta_val > 0 else ""
         exact = (
@@ -8955,7 +8989,9 @@ def spread(values: Sequence[float], unit: str = "") -> str:
     else:
         low, high = metric_text(min(values), unit), metric_text(max(values), unit)
         shown = f"{mid} ({low}..{high}, {len(values)})"
-    if unit in SCALED_METRICS:
+    if unit in SCALED_METRICS or (
+        unit == "1/s" and max(abs(v) for v in values) >= RATE_THOUSAND
+    ):
         exact = figure(median(values))
         if len(values) > 1:
             exact += f" ({figure(min(values))}..{figure(max(values))}, {len(values)})"

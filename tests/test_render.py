@@ -8991,7 +8991,8 @@ class PairedDiffs(unittest.TestCase):
         ]
         parsed = render.parse_entry(found)
         dev_html = render.device_html(parsed, None, anchor="r-kv-1")
-        self.assertIn("PCIe link and DMA (17)", dev_html)
+        self.assertIn("PCIe link and DMA (7)", dev_html)
+        self.assertIn("PCIe and NVMe wire ceilings (10)", dev_html)
         self.assertIn("wire_512b_read_ceiling", dev_html)
         self.assertIn("wire_4k_read_ceiling", dev_html)
         self.assertIn("wire_128k_read_ceiling", dev_html)
