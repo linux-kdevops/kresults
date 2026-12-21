@@ -9504,6 +9504,111 @@ def _metric_row_html(
     return f"<tr{row_id}{attrs}{row_title}>{stats_cells('td', cells, 1)}</tr>"
 
 
+_METRIC_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "iops",
+        (
+            ("iops_mean", "mean"),
+            ("iops_p50", "p50"),
+            ("iops_p10", "p10"),
+            ("iops_min", "min"),
+            ("iops_max", "max"),
+        ),
+    ),
+    (
+        "bw",
+        (
+            ("bw_mean", "mean"),
+            ("bw_p50", "p50"),
+            ("bw_p10", "p10"),
+            ("bw_min", "min"),
+            ("bw_max", "max"),
+        ),
+    ),
+    (
+        "lat",
+        (
+            ("lat_p50", "p50"),
+            ("lat_p90", "p90"),
+            ("lat_p95", "p95"),
+            ("lat_p99", "p99"),
+            ("lat_p99_9", "p99.9"),
+            ("lat_p99_99", "p99.99"),
+        ),
+    ),
+)
+
+_METRIC_HEAD_RE = re.compile(
+    r"^(?:<span[^>]*>)?([^<(]+?)(?:\s*\(([^)]*)\))?(?:</span>)?$"
+)
+SINGLE_SIDE_COLS = 2
+MIN_GROUP_MEMBERS = 2
+
+
+def _row_unit_label(cell0: str, group: str) -> str:
+    """Extract '(unit)' suffix from a metric label cell when present."""
+    match = _METRIC_HEAD_RE.match(cell0.strip())
+    if match and match.group(2):
+        return f"{group} ({match.group(2)})"
+    return group
+
+
+def _compact_suite_rows(
+    suite_rows: Sequence[tuple[str, Sequence[str]]],
+    *,
+    anchor: str,
+    taken: set[str],
+) -> list[tuple[str, Sequence[str]]]:
+    """Collapse sibling iops_*, bw_* and lat_* single-side rows into compact rows."""
+    by_name = dict(suite_rows)
+    grouped: dict[str, tuple[str, list[tuple[str, str, Sequence[str]]]]] = {}
+    member_of: dict[str, str] = {}
+    for group, members in _METRIC_GROUPS:
+        present = [
+            (m_name, label, by_name[m_name])
+            for m_name, label in members
+            if m_name in by_name and len(by_name[m_name]) == SINGLE_SIDE_COLS
+        ]
+        if len(present) >= MIN_GROUP_MEMBERS:
+            grouped[group] = (
+                _row_unit_label(present[0][2][0], group),
+                present,
+            )
+            for m_name, _, _ in present:
+                member_of[m_name] = group
+    if not grouped:
+        return list(suite_rows)
+    out: list[tuple[str, Sequence[str]]] = []
+    emitted: set[str] = set()
+    for name, row in suite_rows:
+        group = member_of.get(name)
+        if group is None:
+            out.append((name, row))
+            continue
+        if group in emitted:
+            continue
+        emitted.add(group)
+        label_cell, members = grouped[group]
+        bits: list[str] = []
+        for m_name, short, m_row in members:
+            val_html = m_row[1]
+            # Strip trailing '(low..high, n)' from display text when a title holds it,
+            # or show compact headline value with full spread in tooltip.
+            plain_val = re.sub(r"<[^>]+>", "", val_html)
+            headline = plain_val.split(" (", 1)[0]
+            mid_attr = ""
+            if fid := _unique_anchor(anchor, "m", m_name, taken):
+                mid_attr = f' id="{escape(fid)}"'
+            tip = escape(f"{m_name}: {plain_val}")
+            bits.append(
+                f'<span{mid_attr} title="{tip}">'
+                f'<span class="text-muted-sm">{escape(short)}</span> '
+                f"{escape(headline)}</span>"
+            )
+        out.append((group, (label_cell, joined_parts(bits))))
+    return out
+
+
 def metric_tables_html(
     head: Sequence[str],
     suite_rows: Sequence[tuple[str, Sequence[str]]],
@@ -9516,9 +9621,14 @@ def metric_tables_html(
     parts: list[str] = []
     taken: set[str] = set()
     if suite_rows:
+        rendered_suite = (
+            _compact_suite_rows(suite_rows, anchor=anchor, taken=taken)
+            if len(head) == SINGLE_SIDE_COLS
+            else suite_rows
+        )
         body = "".join(
             _metric_row_html(name, row, anchor=anchor, taken=taken)
-            for name, row in suite_rows
+            for name, row in rendered_suite
         )
         parts.append(
             f'<div class="scroll"><table class="metrics"><thead><tr>'
