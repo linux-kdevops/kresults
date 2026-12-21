@@ -8109,7 +8109,7 @@ def _linked_badge(text: str, tip: str, url: object) -> str:
 
 
 def _cpu_static_parts(spec: Mapping[str, object]) -> list[str]:
-    """Static microarchitecture, launch year, TDP and DRAM bandwidth tokens."""
+    """Static microarchitecture, launch year and TDP tokens for a CPU."""
     parts: list[str] = []
     arch = spec.get("microarch")
     year = spec.get("launch_year")
@@ -8127,15 +8127,26 @@ def _cpu_static_parts(spec: Mapping[str, object]) -> list[str]:
         parts.append(_linked_badge(label, " · ".join(tips), spec.get("url")))
     if _is_int(tdp := spec.get("tdp_w")):
         parts.append(escape(f"{tdp} W TDP"))
-    if _is_num(bw := spec.get("memory_bw_gb_s")):
+    return parts
+
+
+def _cpu_mem_parts(cpu: str) -> list[str]:
+    """Theoretical DRAM and STREAM Triad bandwidth tokens placed beside memory facts."""
+    spec = _cpu_specs().get(cpu)
+    if not spec:
+        return []
+    parts: list[str] = []
+    bw = spec.get("memory_bw_gb_s")
+    if _is_num(bw):
         gib_s = bw * 1e9 / (2**30)
         tip = escape(f"{bw:g} GB/s theoretical DRAM bandwidth")
-        parts.append(f'<span title="{tip}">{gib_s:.1f} GiB/s DRAM</span>')
+        parts.append(f'<span title="{tip}">{gib_s:.1f} GiB/s peak DRAM</span>')
     if _is_num(triad := spec.get("stream_triad_gb_s")):
         gib_s = triad * 1e9 / (2**30)
+        pct = f" ({round(100 * triad / bw)}%)" if _is_num(bw) and bw > 0 else ""
         parts.append(
             _linked_badge(
-                f"STREAM {gib_s:.1f} GiB/s",
+                f"STREAM {gib_s:.1f} GiB/s{pct}",
                 f"STREAM Triad sustained memory bandwidth: {triad:g} GB/s",
                 spec.get("stream_url"),
             )
@@ -8144,7 +8155,7 @@ def _cpu_static_parts(spec: Mapping[str, object]) -> list[str]:
 
 
 def _cpu_bench_parts(spec: Mapping[str, object]) -> list[str]:
-    """Linked industry reference benchmark badges (SPECrate2017, GB6, PassMark)."""
+    """Linked industry reference benchmark badges (SPECrate2017, GB6, PassMark, OB)."""
     parts: list[str] = []
     if _is_num(sr_int := spec.get("specrate2017_int_base")):
         parts.append(
@@ -8172,11 +8183,19 @@ def _cpu_bench_parts(spec: Mapping[str, object]) -> list[str]:
                 spec.get("passmark_url"),
             )
         )
+    if isinstance(ob_url := spec.get("openbenchmarking_url"), str):
+        parts.append(
+            _linked_badge(
+                "OpenBenchmarking",
+                "OpenBenchmarking.org (Phoronix Test Suite) Linux results",
+                ob_url,
+            )
+        )
     return parts
 
 
 def _cpu_spec_parts(cpu: str) -> list[str]:
-    """Optional static hardware summary and linked reference scores for a CPU model."""
+    """Optional static CPU summary and linked reference scores for a CPU model."""
     spec = _cpu_specs().get(cpu)
     if not spec:
         return []
@@ -8201,6 +8220,8 @@ def _machine_summary_parts(host: Host) -> list[str]:
         parts.append(f"max {host.cpu_max_mhz / 1000:.2f} GHz")
     if host.memory_hw is not None:
         parts.append(escape(host.memory_hw))
+    if not host.virtual:
+        parts.extend(_cpu_mem_parts(host.cpu))
     if host.os is not None:
         parts.append(escape(" ".join(filter(None, host.os))))
     if not host.device and host.virtual is not None:

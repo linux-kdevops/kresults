@@ -10,13 +10,15 @@
     "tdp_w": 35,
     "memory_bw_gb_s": 83.2,
     "stream_triad_gb_s": 38.6,
+    "stream_url": "https://www.cs.virginia.edu/stream/",
     "url": "https://www.amd.com/en/products/processors/desktops/ryzen-pro/8000-series/amd-ryzen-7-pro-8700ge.html",
     "geekbench6_st": 2692,
     "geekbench6_mt": 12732,
     "geekbench6_url": "https://browser.geekbench.com/v6/cpu/7005684",
     "passmark_st": 3857,
     "passmark_mt": 27924,
-    "passmark_url": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+7+PRO+8700GE"
+    "passmark_url": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+7+PRO+8700GE",
+    "openbenchmarking_url": "https://openbenchmarking.org/s/AMD+Ryzen+7+PRO+8700GE"
   },
   "AMD EPYC 9454P 48-Core Processor": {
     "product": "EPYC 9454P",
@@ -29,12 +31,14 @@
     "tdp_w": 290,
     "memory_bw_gb_s": 460.8,
     "stream_triad_gb_s": 340.0,
+    "stream_url": "https://www.cs.virginia.edu/stream/",
     "url": "https://www.amd.com/en/products/processors/server/epyc/4th-generation-9004-and-8004-series/amd-epyc-9454p.html",
     "specrate2017_int_base": 525,
     "specrate2017_url": "https://www.spec.org/cpu2017/results/rint2017.html",
     "passmark_st": 2988,
     "passmark_mt": 94689,
-    "passmark_url": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+EPYC+9454P"
+    "passmark_url": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+EPYC+9454P",
+    "openbenchmarking_url": "https://openbenchmarking.org/s/AMD+EPYC+9454P"
   },
   "Cortex-X925, Cortex-A725": {
     "product": "NVIDIA GB10",
@@ -44,9 +48,11 @@
     "threads": 20,
     "memory_bw_gb_s": 273.0,
     "stream_triad_gb_s": 230.0,
+    "stream_url": "https://www.cs.virginia.edu/stream/",
     "url": "https://www.nvidia.com/en-us/products/workstations/dgx-spark/",
     "geekbench6_st": 3100,
     "geekbench6_mt": 19000,
-    "geekbench6_url": "https://browser.geekbench.com/search?q=NVIDIA+DGX+Spark"
+    "geekbench6_url": "https://browser.geekbench.com/search?q=NVIDIA+DGX+Spark",
+    "openbenchmarking_url": "https://openbenchmarking.org/s/DGX+Spark"
   }
 }
