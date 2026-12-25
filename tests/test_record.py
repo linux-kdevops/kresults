@@ -1132,6 +1132,17 @@ class RecordTest(unittest.TestCase):
         store = "/nix/store/" + 32 * "a" + "-example-1.0"
         self.assertEqual(record.build_of(f"{store}/bin/example"), store)
 
+    def test_a_tool_outside_nix_store_without_dpkg_uses_git_describe(self) -> None:
+        os_release = self.root / "os-release"
+        os_release.write_text("ID=nixos\n")
+        (self.root / "bin" / "dpkg-query").unlink()
+        with mock.patch.object(record, "OS_RELEASE", os_release):
+            build = record.build_of(
+                "/home/dagomez/src/qemu/build/qemu-system-x86_64",
+                "QEMU emulator version 11.1.94 v11.1.0-rc2-13-g7a34f7b8794b",
+            )
+        self.assertEqual(build, "v11.1.0-rc2-13-g7a34f7b8794b")
+
     def test_no_record_without_a_lab(self) -> None:
         self.gitconfig.write_text("")
         why = "git config --global kresults.origin names no lab"

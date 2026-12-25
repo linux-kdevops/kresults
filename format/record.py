@@ -841,13 +841,15 @@ def build_of(path: str, version: str = "") -> str:
         return "/".join(path.split("/")[:4])
     release = OS_RELEASE.read_text("utf-8") if OS_RELEASE.is_file() else ""
     distribution = find(r'^ID="?([^"\n]*)', release)
-    if distribution == "fedora":
+    if distribution == "fedora" and shutil.which("rpm"):
         form = "%{NAME} %{VERSION}-%{RELEASE}"
         package = run("rpm", "--query", "--file", path, "--queryformat", form)
-    else:
+    elif shutil.which("dpkg-query"):
         owner = run("dpkg-query", "--search", path).partition(":")[0]
         form = "--showformat=${Package} ${Version}"
         package = owner and run("dpkg-query", "--show", form, owner)
+    else:
+        package = ""
     if package:
         return f"{distribution}:{package}"
     described = DESCRIBE.search(version)
