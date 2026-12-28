@@ -137,6 +137,46 @@ class TestLspciCapsOf(unittest.TestCase):
         )
         self.assertEqual(lspci_caps_of(""), {})
 
+    def test_devctl_stops_before_other_headers_and_handles_access_denied(self) -> None:
+        sample = """\
+01:00.0 Non-Volatile memory controller: Example NVMe
+\tCapabilities: [70] Express (v2) Endpoint
+\t\tDevCap:\tMaxPayload 512 bytes
+\t\tDevCtl:\tCorrErr+
+\t\tDevCtl2:\tMaxPayload 128 bytes, MaxReadReq 128 bytes
+"""
+        self.assertEqual(lspci_caps_of(sample), {"mps_max": 512})
+        self.assertEqual(
+            lspci_caps_of("\tCapabilities: <access denied>\n"),
+            {},
+        )
+
+    def test_machine_of_rejects_traversal_bdf_and_preserves_legacy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = Path(tmp)
+            (facts / "arch").write_text("x86_64\n", encoding="utf-8")
+            (facts / "cpuinfo").write_text(
+                "processor\t: 0\nmodel name\t: Test CPU\n", encoding="utf-8"
+            )
+            (facts / "meminfo").write_text(
+                "MemTotal:       16384000 kB\n", encoding="utf-8"
+            )
+            (facts / "nvme.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "name": "nvme0",
+                            "pcie": {"bdf": "../etc/passwd", "mps": 256},
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            machine = machine_of(facts)
+            self.assertEqual(
+                machine["nvme"][0]["pcie"], {"bdf": "../etc/passwd", "mps": 256}
+            )
+
     def test_machine_of_merges_lspci_caps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             facts = Path(tmp)

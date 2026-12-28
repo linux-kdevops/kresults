@@ -1334,22 +1334,39 @@ def dmidecode_memory_of(text: str) -> Json:
     return {"memory_hardware": hw}
 
 
+_PCI_BDF_RE = re.compile(r"^[0-9a-fA-F]{4,8}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$")
+_LSPCI_HEADER_RE = re.compile(r"^\s+[A-Za-z][A-Za-z0-9 ]*:")
+_LSPCI_DEVCAP_RE = re.compile(r"(?:^|\s)DevCap:")
+_LSPCI_DEVCTL_RE = re.compile(r"(?:^|\s)DevCtl:")
+
+
 def lspci_caps_of(text: str) -> dict[str, int]:
     """Return PCIe MPS/MRRS capabilities parsed from lspci -vv output."""
     caps: dict[str, int] = {}
     in_devctl = False
     for line in text.splitlines():
-        if "DevCap:" in line and (m := re.search(r"MaxPayload (\d+) bytes", line)):
-            caps["mps_max"] = int(m.group(1))
-        if "DevCtl:" in line:
+        if _LSPCI_DEVCAP_RE.search(line):
+            in_devctl = False
+            if "mps_max" not in caps and (
+                m := re.search(r"\bMaxPayload (\d+) bytes\b", line)
+            ):
+                caps["mps_max"] = int(m.group(1))
+            continue
+        if _LSPCI_DEVCTL_RE.search(line):
             in_devctl = True
+        elif in_devctl and (
+            not line.startswith((" ", "\t")) or _LSPCI_HEADER_RE.match(line)
+        ):
+            in_devctl = False
         if in_devctl:
-            if m := re.search(r"MaxPayload (\d+) bytes", line):
+            if "mps" not in caps and (
+                m := re.search(r"\bMaxPayload (\d+) bytes\b", line)
+            ):
                 caps["mps"] = int(m.group(1))
-            if m := re.search(r"MaxReadReq (\d+) bytes", line):
+            if "mrrs" not in caps and (
+                m := re.search(r"\bMaxReadReq (\d+) bytes\b", line)
+            ):
                 caps["mrrs"] = int(m.group(1))
-            if any(tok in line for tok in ("DevSta:", "LnkCap:", "Capabilities:")):
-                in_devctl = False
     return caps
 
 
@@ -1381,13 +1398,17 @@ def machine_of(facts: Path) -> Json:
     ):
         found["cpu_max_mhz"] = round(int(max_khz) / 1000.0, 2)
     if nvme_text := said("nvme.json").strip():
-        nvme_list = json.loads(nvme_text)
+        try:
+            nvme_list = json.loads(nvme_text)
+        except json.JSONDecodeError:
+            nvme_list = None
         if isinstance(nvme_list, list) and nvme_list:
             for item in nvme_list:
                 if (
                     isinstance(item, dict)
                     and isinstance(pcie := item.get("pcie"), dict)
                     and isinstance(bdf := pcie.get("bdf"), str)
+                    and _PCI_BDF_RE.match(bdf)
                     and (raw_lspci := said(f"lspci-{bdf}"))
                 ):
                     pcie.update(lspci_caps_of(raw_lspci))
