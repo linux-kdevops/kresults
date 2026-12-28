@@ -1334,6 +1334,25 @@ def dmidecode_memory_of(text: str) -> Json:
     return {"memory_hardware": hw}
 
 
+def lspci_caps_of(text: str) -> dict[str, int]:
+    """Return PCIe MPS/MRRS capabilities parsed from lspci -vv output."""
+    caps: dict[str, int] = {}
+    in_devctl = False
+    for line in text.splitlines():
+        if "DevCap:" in line and (m := re.search(r"MaxPayload (\d+) bytes", line)):
+            caps["mps_max"] = int(m.group(1))
+        if "DevCtl:" in line:
+            in_devctl = True
+        if in_devctl:
+            if m := re.search(r"MaxPayload (\d+) bytes", line):
+                caps["mps"] = int(m.group(1))
+            if m := re.search(r"MaxReadReq (\d+) bytes", line):
+                caps["mrrs"] = int(m.group(1))
+            if any(tok in line for tok in ("DevSta:", "LnkCap:", "Capabilities:")):
+                in_devctl = False
+    return caps
+
+
 def machine_of(facts: Path) -> Json:
     """Return the machine under test, as an invocation names one."""
     for fact in ("arch", "cpuinfo", "meminfo"):
@@ -1364,6 +1383,14 @@ def machine_of(facts: Path) -> Json:
     if nvme_text := said("nvme.json").strip():
         nvme_list = json.loads(nvme_text)
         if isinstance(nvme_list, list) and nvme_list:
+            for item in nvme_list:
+                if (
+                    isinstance(item, dict)
+                    and isinstance(pcie := item.get("pcie"), dict)
+                    and isinstance(bdf := pcie.get("bdf"), str)
+                    and (raw_lspci := said(f"lspci-{bdf}"))
+                ):
+                    pcie.update(lspci_caps_of(raw_lspci))
             found["nvme"] = nvme_list
     found |= swap_of(facts / "meminfo") | memory_config_of(said("memory"))
     found |= dmidecode_memory_of(said("dmidecode-memory"))

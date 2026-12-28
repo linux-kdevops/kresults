@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -18,7 +20,7 @@ from pcie_overhead import (
     read_wire_bytes,
     write_wire_bytes,
 )
-from record import dmidecode_memory_of
+from record import dmidecode_memory_of, lspci_caps_of, machine_of
 
 
 class TestPcieOverhead(unittest.TestCase):
@@ -115,6 +117,70 @@ Memory Device
             },
         )
         self.assertEqual(dmidecode_memory_of(""), {})
+
+
+class TestLspciCapsOf(unittest.TestCase):
+    """Verify lspci -vv PCIe capability parsing and machine_of enrichment."""
+
+    def test_devcap_and_devctl_multiline(self) -> None:
+        sample = """\
+01:00.0 Non-Volatile memory controller: Samsung Electronics Co Ltd NVMe
+\tCapabilities: [70] Express (v2) Endpoint, IntMsgNum 00
+\t\tDevCap:\tMaxPayload 512 bytes, PhantFunc 0, Latency L0s unlimited
+\t\tDevCtl:\tCorrErr+ NonFatalErr+ FatalErr+ UnsupReq+
+\t\t\tMaxPayload 256 bytes, MaxReadReq 512 bytes
+\t\tDevSta:\tCorrErr- NonFatalErr- FatalErr- UnsupReq-
+"""
+        self.assertEqual(
+            lspci_caps_of(sample),
+            {"mps_max": 512, "mps": 256, "mrrs": 512},
+        )
+        self.assertEqual(lspci_caps_of(""), {})
+
+    def test_machine_of_merges_lspci_caps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = Path(tmp)
+            (facts / "arch").write_text("x86_64\n", encoding="utf-8")
+            (facts / "cpuinfo").write_text(
+                "processor\t: 0\nmodel name\t: Test CPU\n", encoding="utf-8"
+            )
+            (facts / "meminfo").write_text(
+                "MemTotal:       16384000 kB\n", encoding="utf-8"
+            )
+            (facts / "nvme.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "name": "nvme0",
+                            "model": "Test NVMe",
+                            "pcie": {
+                                "bdf": "0000:01:00.0",
+                                "current_link_speed": "16.0 GT/s PCIe",
+                            },
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (facts / "lspci-0000:01:00.0").write_text(
+                "\t\tDevCap:\tMaxPayload 512 bytes\n"
+                "\t\tDevCtl:\tMaxPayload 256 bytes, MaxReadReq 4096 bytes\n"
+                "\t\tDevSta:\tCorrErr-\n",
+                encoding="utf-8",
+            )
+            machine = machine_of(facts)
+            nvme = machine["nvme"]
+            self.assertIsInstance(nvme, list)
+            self.assertEqual(
+                nvme[0]["pcie"],
+                {
+                    "bdf": "0000:01:00.0",
+                    "current_link_speed": "16.0 GT/s PCIe",
+                    "mps_max": 512,
+                    "mps": 256,
+                    "mrrs": 4096,
+                },
+            )
 
 
 if __name__ == "__main__":
