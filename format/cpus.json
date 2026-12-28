@@ -54,5 +54,26 @@
     "geekbench6_mt": 19000,
     "geekbench6_url": "https://browser.geekbench.com/search?q=NVIDIA+DGX+Spark",
     "openbenchmarking_url": "https://openbenchmarking.org/s/DGX+Spark"
+  },
+  "Intel(R) Xeon(R) Gold 6342 CPU @ 2.80GHz": {
+    "product": "Xeon Gold 6342",
+    "microarch": "Ice Lake-SP",
+    "launch_year": 2021,
+    "cores": 24,
+    "threads": 48,
+    "base_ghz": 2.8,
+    "boost_ghz": 3.5,
+    "tdp_w": 230,
+    "memory_bw_gb_s": 204.8,
+    "stream_triad_gb_s": 140.0,
+    "stream_url": "https://www.cs.virginia.edu/stream/",
+    "url": "https://www.intel.com/content/www/us/en/products/sku/215276/intel-xeon-gold-6342-processor-36m-cache-2-80-ghz/specifications.html",
+    "geekbench6_st": 1340,
+    "geekbench6_mt": 19692,
+    "geekbench6_url": "https://browser.geekbench.com/search?q=Intel+Xeon+Gold+6342",
+    "passmark_st": 2372,
+    "passmark_mt": 45990,
+    "passmark_url": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Xeon+Gold+6342+%40+2.80GHz",
+    "openbenchmarking_url": "https://openbenchmarking.org/s/Intel+Xeon+Gold+6342"
   }
 }
