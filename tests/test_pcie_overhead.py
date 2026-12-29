@@ -177,6 +177,39 @@ class TestLspciCapsOf(unittest.TestCase):
                 machine["nvme"][0]["pcie"], {"bdf": "../etc/passwd", "mps": 256}
             )
 
+    def test_machine_of_merges_multi_device_lspci_nvme(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = Path(tmp)
+            (facts / "arch").write_text("x86_64\n", encoding="utf-8")
+            (facts / "cpuinfo").write_text(
+                "processor\t: 0\nmodel name\t: Test CPU\n", encoding="utf-8"
+            )
+            (facts / "meminfo").write_text(
+                "MemTotal:       16384000 kB\n", encoding="utf-8"
+            )
+            (facts / "nvme.json").write_text(
+                json.dumps(
+                    [
+                        {"name": "nvme0", "pcie": {"bdf": "0000:01:00.0"}},
+                        {"name": "nvme1", "pcie": {"bdf": "0000:02:00.0"}},
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (facts / "lspci-nvme").write_text(
+                "0000:01:00.0 Non-Volatile memory controller: Dev 0\n"
+                "\t\tDevCap:\tMaxPayload 256 bytes\n"
+                "\t\tDevCtl:\tMaxPayload 256 bytes, MaxReadReq 512 bytes\n"
+                "0000:02:00.0 Non-Volatile memory controller: Dev 1\n"
+                "\t\tDevCap:\tMaxPayload 512 bytes\n"
+                "\t\tDevCtl:\tMaxPayload 512 bytes, MaxReadReq 4096 bytes\n",
+                encoding="utf-8",
+            )
+            machine = machine_of(facts)
+            self.assertEqual(machine["nvme"][0]["pcie"]["mps"], 256)
+            self.assertEqual(machine["nvme"][1]["pcie"]["mps"], 512)
+            self.assertEqual(machine["nvme"][1]["pcie"]["mrrs"], 4096)
+
     def test_machine_of_merges_lspci_caps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             facts = Path(tmp)

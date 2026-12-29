@@ -1335,9 +1335,25 @@ def dmidecode_memory_of(text: str) -> Json:
 
 
 _PCI_BDF_RE = re.compile(r"^[0-9a-fA-F]{4,8}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$")
+_LSPCI_DEV_HDR_RE = re.compile(
+    r"^([0-9a-fA-F]{4,8}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7])\s+"
+)
 _LSPCI_HEADER_RE = re.compile(r"^\s+[A-Za-z][A-Za-z0-9 ]*:")
 _LSPCI_DEVCAP_RE = re.compile(r"(?:^|\s)DevCap:")
 _LSPCI_DEVCTL_RE = re.compile(r"(?:^|\s)DevCtl:")
+
+
+def lspci_sections_of(text: str) -> dict[str, str]:
+    """Split multi-device lspci -D -vv output into {bdf: section_text}."""
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        if m := _LSPCI_DEV_HDR_RE.match(line):
+            current = m.group(1).lower()
+            sections.setdefault(current, []).append(line)
+        elif current is not None:
+            sections[current].append(line)
+    return {bdf: "\n".join(lines) for bdf, lines in sections.items()}
 
 
 def lspci_caps_of(text: str) -> dict[str, int]:
@@ -1403,15 +1419,17 @@ def machine_of(facts: Path) -> Json:
         except json.JSONDecodeError:
             nvme_list = None
         if isinstance(nvme_list, list) and nvme_list:
+            lspci_all = lspci_sections_of(said("lspci-nvme"))
             for item in nvme_list:
                 if (
                     isinstance(item, dict)
                     and isinstance(pcie := item.get("pcie"), dict)
                     and isinstance(bdf := pcie.get("bdf"), str)
                     and _PCI_BDF_RE.match(bdf)
-                    and (raw_lspci := said(f"lspci-{bdf}"))
                 ):
-                    pcie.update(lspci_caps_of(raw_lspci))
+                    raw_lspci = lspci_all.get(bdf.lower()) or said(f"lspci-{bdf}")
+                    if raw_lspci:
+                        pcie.update(lspci_caps_of(raw_lspci))
             found["nvme"] = nvme_list
     found |= swap_of(facts / "meminfo") | memory_config_of(said("memory"))
     found |= dmidecode_memory_of(said("dmidecode-memory"))
