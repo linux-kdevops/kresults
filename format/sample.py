@@ -71,6 +71,7 @@ from pathlib import Path
 from typing import cast
 
 from blktests import shape_of
+from monitors import device_from_dir, monitors_in
 from record import (
     CAPTURED,
     FiledAlreadyError,
@@ -204,14 +205,39 @@ def histograms_in(file: Path) -> list[Json]:
 
 
 def counted_in(args: argparse.Namespace) -> Json:
-    """Return the metrics and the histograms of the files the options name."""
-    files = (
-        ("metrics", args.metrics, metrics_in),
-        ("histograms", args.histograms, histograms_in),
-    )
-    return {
-        field: found for field, file, read in files if file and (found := read(file))
-    }
+    """Return the metrics and the histograms of the files and monitors directory."""
+    metrics: list[Json] = metrics_in(args.metrics) if args.metrics else []
+    histograms: list[Json] = histograms_in(args.histograms) if args.histograms else []
+    if args.monitors:
+        controller: str | None = None
+        if args.controller and args.controller.is_file():
+            controller = (
+                args.controller.read_text("utf-8", errors="replace").strip() or None
+            )
+        mon_metrics, mon_hists = monitors_in(
+            args.monitors, seconds=args.seconds, controller=controller
+        )
+        seen = {str(m["name"]) for m in metrics}
+        for m in mon_metrics:
+            name = str(m["name"])
+            need(name not in seen, f"{args.monitors} names {name} again")
+            seen.add(name)
+            metrics.append(m)
+        seen_hists = {str(h["name"]) for h in histograms}
+        for h in mon_hists:
+            hname = str(h["name"])
+            need(
+                hname not in seen_hists,
+                f"{args.monitors} names histogram {hname} again",
+            )
+            seen_hists.add(hname)
+            histograms.append(h)
+    out: Json = {}
+    if metrics:
+        out["metrics"] = metrics
+    if histograms:
+        out["histograms"] = histograms
+    return out
 
 
 def device_slug(model: str) -> str:
@@ -271,6 +297,33 @@ def need_spec(file: Path, held: object) -> None:
         need(ok, f"{file}: dwpd of spec is {val!r}")
 
 
+def validate_device(source: Path, device: Json) -> Json:
+    """Validate a device dict against the record schema."""
+    other = ", ".join(sorted(device.keys() - DEVICE))
+    need(not other, f"{source} has {other}, which a record holds of no device")
+    for name in ("model", "size"):
+        need(name in device, f"{source} has no {name}")
+    for name in TEXTS:
+        text = device.get(name, "-")
+        need(isinstance(text, str) and text, f"{source}: {name} is no text")
+    size = device["size"]
+    whole = isinstance(size, int) and not isinstance(size, bool)
+    need(whole and size >= 1, f"{source}: size is no number of bytes")
+    need(device_slug(device["model"]), f"{source}: model names no directory")
+    for name, kinds in MAPS.items():
+        held = device.get(name, {})
+        need(isinstance(held, dict), f"{source}: {name} is no JSON object")
+        for key, value in held.items():
+            need(NAME.fullmatch(key), f"{source}: {name} names {key!r}")
+            fits = isinstance(value, kinds) and not isinstance(value, bool)
+            need(fits, f"{source}: {key} of {name} is {value!r}")
+    if "filesystem" in device:
+        need_filesystem(source, device["filesystem"])
+    if "spec" in device:
+        need_spec(source, device["spec"])
+    return device
+
+
 def device_in(file: Path) -> Json:
     """Return the device a file holds, as an invocation's machine names it."""
     need(file.is_file(), f"{file} does not exist")
@@ -280,29 +333,7 @@ def device_in(file: Path) -> Json:
         why = f"{file} is not JSON"
         raise NoRecordError(why) from None
     need(isinstance(device, dict), f"{file} is no JSON object")
-    other = ", ".join(sorted(device.keys() - DEVICE))
-    need(not other, f"{file} has {other}, which a record holds of no device")
-    for name in ("model", "size"):
-        need(name in device, f"{file} has no {name}")
-    for name in TEXTS:
-        text = device.get(name, "-")
-        need(isinstance(text, str) and text, f"{file}: {name} is no text")
-    size = device["size"]
-    whole = isinstance(size, int) and not isinstance(size, bool)
-    need(whole and size >= 1, f"{file}: size is no number of bytes")
-    need(device_slug(device["model"]), f"{file}: model names no directory")
-    for name, kinds in MAPS.items():
-        held = device.get(name, {})
-        need(isinstance(held, dict), f"{file}: {name} is no JSON object")
-        for key, value in held.items():
-            need(NAME.fullmatch(key), f"{file}: {name} names {key!r}")
-            fits = isinstance(value, kinds) and not isinstance(value, bool)
-            need(fits, f"{file}: {key} of {name} is {value!r}")
-    if "filesystem" in device:
-        need_filesystem(file, device["filesystem"])
-    if "spec" in device:
-        need_spec(file, device["spec"])
-    return device
+    return validate_device(file, device)
 
 
 def tools_for(args: argparse.Namespace, first: str) -> list[Json]:
@@ -358,12 +389,34 @@ def file_sample(args: argparse.Namespace) -> None:
     if any(printed):
         entry["output"] = output_of(printed, top)
     counted = counted_in(args)
+    output_rel = args.output
     machine = machine_of(args.machine) | {"virtual": args.qemu is not None}
+    device_obj: Json | None = None
     if args.device:
-        machine["device"] = device = device_in(args.device)
-        named, slug = Path(args.output).parent.name, device_slug(device["model"])
-        why = f"--output {args.output} lies under {named}, and the device is {slug}"
+        device_obj = device_in(args.device)
+    elif args.device_dir:
+        need(args.device_dir.is_dir(), f"{args.device_dir} does not exist")
+        smart_before: Path | None = None
+        if args.monitors and (args.monitors / "smart-log.before.json").is_file():
+            smart_before = args.monitors / "smart-log.before.json"
+        device_obj = validate_device(
+            args.device_dir,
+            device_from_dir(
+                args.device_dir,
+                smart_before=smart_before,
+                specs_file=args.device_specs,
+            ),
+        )
+    if device_obj is not None:
+        machine["device"] = device_obj
+        slug = device_slug(device_obj["model"])
+        if "{device}" in output_rel:
+            output_rel = output_rel.replace("{device}", slug)
+        named = Path(output_rel).parent.name
+        why = f"--output {output_rel} lies under {named}, and the device is {slug}"
         need(named == slug, why)
+    elif "{device}" in output_rel:
+        output_rel = output_rel.replace("{device}", "file")
     invocation = {**who, "started": args.started, "seconds": args.seconds}
     if args.line and args.line.is_file() and (line := line_of(args.line.read_text())):
         invocation["line"] = line
@@ -373,7 +426,7 @@ def file_sample(args: argparse.Namespace) -> None:
         {"host": machine_of(args.host) | {"virtual": False}} if args.host else {}
     )
     entry["invocations"] = [invocation | {"machine": machine}]
-    filed = directory / args.output
+    filed = directory / output_rel
     need(
         not recorded(filed, subject, entry),
         f"{filed} holds the run already",
@@ -408,10 +461,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--line", type=Path, metavar="FILE")
     parser.add_argument("--metrics", type=Path, metavar="FILE")
     parser.add_argument("--histograms", type=Path, metavar="FILE")
+    parser.add_argument("--monitors", type=Path, metavar="DIR")
+    parser.add_argument("--controller", type=Path, metavar="FILE")
     parser.add_argument("--job", type=Path, metavar="FILE")
     parser.add_argument("--job-url", metavar="URL")
     parser.add_argument("--shape", metavar="HEX")
-    parser.add_argument("--device", type=Path, metavar="FILE")
+    dev_group = parser.add_mutually_exclusive_group()
+    dev_group.add_argument("--device", type=Path, metavar="FILE")
+    dev_group.add_argument("--device-dir", type=Path, metavar="DIR")
+    parser.add_argument("--device-specs", type=Path, metavar="FILE")
     parser.add_argument("--resources", type=Path, metavar="DIR")
     parser.add_argument("--server", type=Path, metavar="DIR")
     args = parser.parse_args(argv)
