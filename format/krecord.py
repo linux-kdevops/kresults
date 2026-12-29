@@ -29,6 +29,7 @@ SUBCOMMANDS = {
     "fstests": "fstests",
     "lore": "lore",
     "sample": "sample",
+    "capture": "capture",
     "message": "message",
     "find": "find",
     "query": "query",
