@@ -143,10 +143,12 @@ from record import (
     write,
     write_base,
 )
+from workloads import resolve_suite_machine, update_crashed_file
 
 # A result file is named by its test's number alone: 001.full, 001.out.bad,
 # 001.dmesg and 001.kmemleak lie beside it.
 RESULT = re.compile(r"[0-9]+")
+
 # The files a failed test leaves beside its result, in the output's order.
 FAILURES = ("out.bad", "dmesg", "kmemleak")
 # The exit status check gives a test it stopped at its time limit.
@@ -763,8 +765,33 @@ def given(config: Path, results: Path) -> None:
         need(fact.is_file(), f"{fact} does not exist: the run copies it")
 
 
+def _apply_machine(args: argparse.Namespace) -> bool:
+    if not args.machine:
+        return True
+    resolved = resolve_suite_machine("blktests", args.machine, args.config, "*.stdout")
+    if resolved is None:
+        return False
+    args.results, qemu, state = resolved
+    args.qemu = args.qemu or qemu
+    if args.console is None and (console := state / "console.log").is_file():
+        args.console = console
+    return True
+
+
+def _finish_machine(
+    args: argparse.Namespace, results: Path, crashed: list[str]
+) -> None:
+    if not args.machine:
+        return
+    if args.group:
+        update_crashed_file(results, args.group, crashed, prefix=CRASHED)
+    sys.stdout.write("filed=yes\n")
+
+
 def file_results(args: argparse.Namespace) -> None:
     """File each result under --results, or raise why they leave no record."""
+    if not _apply_machine(args):
+        return
     results: Path = args.results
     config: Path = args.config
     lab, top, commit = filed_from()
@@ -807,6 +834,7 @@ def file_results(args: argparse.Namespace) -> None:
     sys.stdout.writelines(turns)
     if expected is not None:
         sys.stdout.write(listed(read.skips, read.skips.keys() - expected))
+    _finish_machine(args, results, crashed)
 
 
 def base_under(project: Path, directory: Path) -> Path | None:
@@ -1196,7 +1224,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     filing = "--list-skips" not in words and not finding and not turning
     parser = parser_of(__doc__, "blktests")
     asking = finding or turning
-    parser.add_argument("--results", type=Path, required=not asking, metavar="DIR")
+    source = parser.add_mutually_exclusive_group(required=not asking)
+    source.add_argument("--results", type=Path, metavar="DIR")
+    source.add_argument("--machine", metavar="NAME")
     listing = parser.add_mutually_exclusive_group()
     listing.add_argument("--expected", type=Path, metavar="FILE")
     listing.add_argument("--list-skips", action="store_true")
@@ -1206,6 +1236,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     add_producer(parser, required=filing)
     # A test names the build of the kernel it ran on.
     add_build(parser, required=filing)
+    parser.add_argument("--group", metavar="GROUP")
     parser.add_argument("--qemu", type=Path, metavar="FILE")
     parser.add_argument("--console", type=Path, metavar="FILE")
     parser.add_argument("--shape", required=finding, metavar="HEX")
@@ -1217,4 +1248,4 @@ def main(argv: Sequence[str] | None = None) -> int:
         return exit_of(lambda: find_group(args), "search", fails=True)
     if turning:
         return exit_of(lambda: turned_in(args), "search", fails=True)
-    return exit_of(lambda: file_results(args), fails=False)
+    return exit_of(lambda: file_results(args), fails=bool(args.machine))

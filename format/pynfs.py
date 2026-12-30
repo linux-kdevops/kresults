@@ -102,6 +102,7 @@ from record import (
     write_base,
 )
 from suite import say_found, say_turned
+from workloads import resolve_suite_machine
 
 DONE = ".done"
 # The word testserver.py prints of a test, and the verdict it is.
@@ -227,8 +228,21 @@ def runs_in(results: Path, ran: Json) -> tuple[list[tuple[str, Json]], dict[str,
     return runs, left
 
 
+def _apply_machine(args: argparse.Namespace) -> bool:
+    if not args.machine:
+        return True
+    resolved = resolve_suite_machine("pynfs", args.machine, args.config, "*.done")
+    if resolved is None:
+        return False
+    args.results, qemu, _state = resolved
+    args.qemu = args.qemu or qemu
+    return True
+
+
 def file_results(args: argparse.Namespace) -> None:
     """File each test under --results, or raise why they leave no record."""
+    if not _apply_machine(args):
+        return
     results: Path = args.results
     config: Path = args.config
     lab, _, commit = filed_from()
@@ -270,6 +284,8 @@ def file_results(args: argparse.Namespace) -> None:
     if new:
         write_base(directory, subject["commit"], name)
         touch(args.records)
+    if args.machine:
+        sys.stdout.write("filed=yes\n")
 
 
 def find_run(args: argparse.Namespace) -> None:
@@ -298,7 +314,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # A search reads no results, and names no run of its own.
     asking = any(word.partition("=")[0] in ("--find", "--turned") for word in words)
     parser = parser_of(__doc__, "pynfs")
-    parser.add_argument("--results", type=Path, required=not asking, metavar="DIR")
+    source = parser.add_mutually_exclusive_group(required=not asking)
+    source.add_argument("--results", type=Path, metavar="DIR")
+    source.add_argument("--machine", metavar="NAME")
     search = parser.add_mutually_exclusive_group()
     search.add_argument("--find", metavar="nfsVERSION")
     search.add_argument("--turned", metavar="nfsVERSION")
@@ -313,7 +331,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return exit_of(lambda: find_run(args), "search", fails=True)
     if args.turned:
         return exit_of(lambda: turned_in(args), "search", fails=True)
-    return exit_of(lambda: file_results(args), fails=False)
+    return exit_of(lambda: file_results(args), fails=bool(args.machine))
 
 
 if __name__ == "__main__":

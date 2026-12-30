@@ -62,15 +62,19 @@ exits 0.
 """
 
 import argparse
+import contextlib
 import json
 import math
+import os
 import re
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Generator, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import cast
 
 from blktests import shape_of
+from capture import capture_machine
 from monitors import device_from_dir, monitors_in
 from record import (
     CAPTURED,
@@ -107,6 +111,14 @@ from record import (
     touch,
     write,
     write_base,
+)
+from workloads import (
+    WORKLOADS,
+    UnitRun,
+    parse_workload,
+    read_environment_file,
+    resolve_qemu_exe,
+    unpack_unit,
 )
 
 STARTED = "%Y-%m-%dT%H:%M:%SZ"
@@ -204,9 +216,16 @@ def histograms_in(file: Path) -> list[Json]:
     return histograms
 
 
-def counted_in(args: argparse.Namespace) -> Json:
+def counted_in(args: argparse.Namespace, extra_metrics: Sequence[Json] = ()) -> Json:
     """Return the metrics and the histograms of the files and monitors directory."""
-    metrics: list[Json] = metrics_in(args.metrics) if args.metrics else []
+    metrics: list[Json] = list(extra_metrics)
+    if args.metrics:
+        seen_file = {str(m["name"]) for m in metrics}
+        for m in metrics_in(args.metrics):
+            name = str(m["name"])
+            need(name not in seen_file, f"{args.metrics} names {name} again")
+            seen_file.add(name)
+            metrics.append(m)
     histograms: list[Json] = histograms_in(args.histograms) if args.histograms else []
     if args.monitors:
         controller: str | None = None
@@ -356,41 +375,123 @@ def keep_files(directory: Path, settings: bytes, job: Path | None) -> None:
         keep_job(directory, job.read_bytes())
 
 
-def file_sample(args: argparse.Namespace) -> None:
-    """File the run the options name, or raise why it leaves no record."""
-    lab, top, commit = filed_from()
-    config: Path = args.config
-    job: Path | None = args.job
-    need(config.is_file(), f"{config} does not exist")
-    need(job is None or job.is_file(), f"{job} does not exist")
-    need(min(args.exit, args.seconds) >= 0, "--exit and --seconds are not negative")
+@contextlib.contextmanager
+def with_env(extra: dict[str, str]) -> Generator[None]:
+    if not extra:
+        yield
+        return
+    saved = {k: os.environ.get(k) for k in extra}
+    os.environ.update(extra)
     try:
-        datetime.strptime(args.started, STARTED)  # noqa: DTZ007
-    except ValueError:
-        why = f"--started {args.started} is no time in UTC, as 2026-11-18T12:00:00Z"
-        raise NoRecordError(why) from None
-    who = made_by(args, lab)
-    settings = config.read_bytes()
-    subject, name = placed(None, commit, args.project)
-    directory = commit_under(args.records / args.project, name)
-    # A tool in the tree is named without its directory (README.md, "Tools").
-    first = Path(args.command.partition(" ")[0]).name
-    need(first, "the command is empty")
-    tools = tools_for(args, first)
-    tools += [qemu_of(args.qemu)] if args.qemu else []
-    entry: Json = {"tools": tools, "command": args.command}
-    entry |= {"env": env_of(args, first)}
-    entry |= {"build": built(config, settings, str(configuration_of(args)))}
-    entry |= {"config": digest_of(settings)}
-    entry |= {"job": digest_of(job.read_bytes())} if job else {}
-    entry |= {"shape": shape_of(args.shape)} if args.shape else {}
-    entry |= {"status": "fail" if args.exit else "pass", "exit": args.exit}
-    printed = printed_in(args.output_file)
-    if any(printed):
-        entry["output"] = output_of(printed, top)
-    counted = counted_in(args)
-    output_rel = args.output
-    machine = machine_of(args.machine) | {"virtual": args.qemu is not None}
+        yield
+    finally:
+        for k, prev in saved.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+
+
+def _resolve_machine_name(args: argparse.Namespace, tmp_path: Path) -> None:
+    if args.machine_name is None:
+        return
+    if args.machine_name == ".host":
+        need(not args.shape, "a run on this host has no shape: give --shape ''")
+        return
+    if args.qemu is None:
+        args.qemu = resolve_qemu_exe(args.machine_name)
+    if args.host is None and args.workload != "kvcache":
+        host_dir = tmp_path / "host"
+        capture_machine(host_dir)
+        args.host = host_dir
+
+
+def _discover_unit_paths(
+    args: argparse.Namespace, unit_dir: Path, unit_run: UnitRun, tmp_path: Path
+) -> None:
+    cgroup_dir = tmp_path / "cgroup"
+    cgroup_dir.mkdir(parents=True, exist_ok=True)
+    for name, content in unit_run.cgroup.items():
+        (cgroup_dir / name).write_text(content, encoding="utf-8")
+    unit_line = tmp_path / "unit"
+    unit_line.write_text(
+        f"{unit_run.exec_start}\n" if unit_run.exec_start else "", encoding="utf-8"
+    )
+    stderr_file = tmp_path / "stderr"
+    stderr_file.write_text(unit_run.stderr, encoding="utf-8")
+
+    args.resources = args.resources or cgroup_dir
+    args.line = args.line or unit_line
+    args.output_file = args.output_file or [stderr_file]
+    args.machine = args.machine or (unit_dir / "machine")
+    if (
+        args.device is None
+        and args.device_dir is None
+        and (unit_dir / "device").is_dir()
+    ):
+        args.device_dir = unit_dir / "device"
+    ctrl = unit_dir / "device/controller"
+    if args.controller is None and ctrl.is_file() and ctrl.stat().st_size > 0:
+        args.controller = ctrl
+    if args.monitors is None and (unit_dir / "monitors").is_dir():
+        args.monitors = unit_dir / "monitors"
+    if args.server is None and (unit_dir / "server").is_dir():
+        args.server = unit_dir / "server"
+
+
+def _apply_workload(args: argparse.Namespace, unit_dir: Path) -> list[Json]:
+    if args.workload is None:
+        return []
+    wdata = parse_workload(
+        args.workload, unit_dir, label=args.label or "", job=args.job
+    )
+    if not args.command and wdata.command:
+        args.command = wdata.command
+    if args.started is None and wdata.started:
+        args.started = wdata.started
+    if args.seconds is None and wdata.seconds is not None:
+        args.seconds = wdata.seconds
+    if wdata.job_override is not None:
+        args.job = wdata.job_override
+    return wdata.metrics
+
+
+def _prepare_unit(
+    args: argparse.Namespace, tmp_path: Path
+) -> tuple[list[Json], dict[str, str]]:
+    """Populate args from --unit, --workload, and --machine-name."""
+    _resolve_machine_name(args, tmp_path)
+    if args.unit is None:
+        return [], {}
+    unit_dir: Path = args.unit
+    need(unit_dir.is_dir(), f"{unit_dir} does not exist")
+    unit_env = read_environment_file(unit_dir / "environment")
+    filename = unit_env.get("FILENAME", "") if args.workload == "fio" else ""
+    unit_run = unpack_unit(unit_dir, filename=filename)
+
+    release_file = args.config.parent / "include/config/kernel.release"
+    if release_file.is_file():
+        release = release_file.read_text("utf-8", errors="replace").strip()
+        need(
+            unit_run.kernel == release,
+            f"the run in {unit_dir} was on the kernel "
+            f"{unit_run.kernel or 'of no unit'}, not {release}",
+        )
+    need(unit_run.exit_status is not None, f"the command did not run in {unit_dir}")
+    if args.exit is None and unit_run.exit_status is not None:
+        args.exit = unit_run.exit_status
+
+    _discover_unit_paths(args, unit_dir, unit_run, tmp_path)
+    extra_metrics = _apply_workload(args, unit_dir)
+    if args.started is None:
+        args.started = unit_run.started
+    if args.seconds is None:
+        args.seconds = unit_run.seconds
+    return extra_metrics, unit_env
+
+
+def _resolve_device_output(args: argparse.Namespace, machine: Json) -> str:
+    output_rel: str = args.output
     device_obj: Json | None = None
     if args.device:
         device_obj = device_in(args.device)
@@ -410,14 +511,84 @@ def file_sample(args: argparse.Namespace) -> None:
     if device_obj is not None:
         machine["device"] = device_obj
         slug = device_slug(device_obj["model"])
-        if "{device}" in output_rel:
+        if "{/device}" in output_rel:
+            output_rel = output_rel.replace("{/device}", f"/{slug}")
+        elif "{device}" in output_rel:
             output_rel = output_rel.replace("{device}", slug)
         named = Path(output_rel).parent.name
         why = f"--output {output_rel} lies under {named}, and the device is {slug}"
         need(named == slug, why)
+    elif "{/device}" in output_rel:
+        output_rel = output_rel.replace("{/device}", "")
     elif "{device}" in output_rel:
         output_rel = output_rel.replace("{device}", "file")
-    invocation = {**who, "started": args.started, "seconds": args.seconds}
+    return output_rel
+
+
+def file_sample(args: argparse.Namespace) -> None:
+    """File the run the options name, or raise why it leaves no record."""
+    with tempfile.TemporaryDirectory(prefix="krecord-sample-") as tmp:
+        extra_metrics, unit_env = _prepare_unit(args, Path(tmp))
+        with with_env(unit_env):
+            _file_sample_resolved(args, extra_metrics)
+
+
+def _file_sample_resolved(
+    args: argparse.Namespace, extra_metrics: Sequence[Json]
+) -> None:
+    """File a fully resolved sample invocation."""
+    lab, top, commit = filed_from()
+    config: Path = args.config
+    job: Path | None = args.job
+    need(config.is_file(), f"{config} does not exist")
+    need(job is None or job.is_file(), f"{job} does not exist")
+    need(
+        args.command and args.machine is not None,
+        "--command and --machine are required",
+    )
+    need(
+        args.exit is not None and args.started is not None and args.seconds is not None,
+        "--exit, --started, and --seconds are required",
+    )
+    exit_code = cast("int", args.exit)
+    seconds = cast("float", args.seconds)
+    started = cast("str", args.started)
+    machine_dir = cast("Path", args.machine)
+    need(
+        exit_code >= 0 and math.isfinite(seconds) and seconds >= 0,
+        "--exit and --seconds are not negative",
+    )
+    try:
+        datetime.strptime(started, STARTED)  # noqa: DTZ007
+    except ValueError:
+        why = f"--started {started} is no time in UTC, as 2026-11-18T12:00:00Z"
+        raise NoRecordError(why) from None
+    who = made_by(args, lab)
+    settings = config.read_bytes()
+    subject, name = placed(None, commit, args.project)
+    directory = commit_under(args.records / args.project, name)
+    first = Path(args.command.partition(" ")[0]).name
+    need(first, "the command is empty")
+    tools = tools_for(args, first)
+    tools += [qemu_of(args.qemu)] if args.qemu else []
+    entry: Json = {
+        "tools": tools,
+        "command": args.command,
+        "env": env_of(args, first),
+        "build": built(config, settings, str(configuration_of(args))),
+        "config": digest_of(settings),
+        "status": "fail" if exit_code else "pass",
+        "exit": exit_code,
+    }
+    entry |= {"job": digest_of(job.read_bytes())} if job else {}
+    entry |= {"shape": shape_of(args.shape)} if args.shape else {}
+    printed = printed_in(args.output_file)
+    if any(printed):
+        entry["output"] = output_of(printed, top)
+    counted = counted_in(args, extra_metrics=extra_metrics)
+    machine = machine_of(machine_dir) | {"virtual": args.qemu is not None}
+    output_rel = _resolve_device_output(args, machine)
+    invocation = {**who, "started": started, "seconds": seconds}
     if args.line and args.line.is_file() and (line := line_of(args.line.read_text())):
         invocation["line"] = line
     invocation |= {"job_url": args.job_url} if args.job_url else {}
@@ -441,16 +612,22 @@ def file_sample(args: argparse.Namespace) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = parser_of(__doc__, "sample")
     add_tree(parser)
-    parser.add_argument("--command", required=True)
+    parser.add_argument("--command")
     parser.add_argument("--output", required=True, metavar="NAME")
     add_producer(parser)
     # A run names the build of the kernel it ran on.
     add_build(parser, required=True)
+    # Unit-based ingestion: unpack tasks/systemd/run output and parse workload metrics.
+    parser.add_argument("--unit", type=Path, metavar="DIR")
+    parser.add_argument("--workload", choices=WORKLOADS, metavar="NAME")
+    parser.add_argument("--label", metavar="NAME")
+    parser.add_argument("--machine-name", metavar="NAME")
+    parser.add_argument("--propagate-exit", action="store_true")
     # What krecord run reads of its unit, and of the host it runs on.
-    parser.add_argument("--exit", type=int, required=True, metavar="STATUS")
-    parser.add_argument("--started", required=True, metavar="TIME")
-    parser.add_argument("--seconds", type=float, required=True, metavar="SECONDS")
-    parser.add_argument("--machine", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--exit", type=int, metavar="STATUS")
+    parser.add_argument("--started", metavar="TIME")
+    parser.add_argument("--seconds", type=float, metavar="SECONDS")
+    parser.add_argument("--machine", type=Path, metavar="DIR")
     parser.add_argument("--host", type=Path, metavar="DIR")
     parser.add_argument("--install", type=Path, metavar="DIR")
     parser.add_argument("--qemu", type=Path, metavar="FILE")
@@ -473,6 +650,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--resources", type=Path, metavar="DIR")
     parser.add_argument("--server", type=Path, metavar="DIR")
     args = parser.parse_args(argv)
-    if not args.install and not (args.machine / CAPTURED).is_file():
-        parser.error(f"--install is required: --machine holds no {CAPTURED}")
-    return exit_of(lambda: file_sample(args), fails=True)
+    if args.workload and not args.unit:
+        parser.error("--workload requires --unit")
+    if not args.unit:
+        for flag in ("command", "exit", "started", "seconds", "machine"):
+            if getattr(args, flag) is None:
+                parser.error(f"--{flag} is required without --unit")
+        if not args.install and not (args.machine / CAPTURED).is_file():
+            parser.error(f"--install is required: --machine holds no {CAPTURED}")
+    rc = exit_of(lambda: file_sample(args), fails=True)
+    if rc == 0 and args.propagate_exit and args.exit:
+        return int(args.exit)
+    return rc
