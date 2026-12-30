@@ -115,6 +115,7 @@ class TestCaptureDevice(unittest.TestCase):
                 self.assertEqual(capture.capture_device(out, "nvme0n1"), 0)
 
             self.assertEqual((out / "name").read_text("utf-8"), "nvme0n1\n")
+            self.assertFalse((out / "controller").exists())
             self.assertEqual((out / "size").read_text("utf-8"), "2048\n")
             self.assertEqual((out / "transport").read_text("utf-8"), "pcie\n")
             self.assertEqual(
@@ -194,6 +195,28 @@ class TestCaptureDevice(unittest.TestCase):
                 self.assertEqual(
                     capture._resolve_block_name("/dev/ng0n1", sys_block), "nvme0n1"
                 )
+
+    def test_controller_multipath_and_broken_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sys_block = root / "block"
+            ctrl_target = root / "sys/devices/nvme0"
+            ctrl_target.mkdir(parents=True)
+            (sys_block / "nvme0n1/multipath/nvme0c0n1").mkdir(parents=True)
+            (sys_block / "nvme0c0n1").mkdir(parents=True)
+            (sys_block / "nvme0c0n1/device").symlink_to(ctrl_target)
+
+            out = root / "out"
+            with mock.patch.dict(os.environ, {"SYS_BLOCK_DIR": str(sys_block)}):
+                self.assertEqual(capture.capture_device(out, "nvme0n1"), 0)
+            self.assertEqual((out / "controller").read_text("utf-8"), "nvme0\n")
+
+            (sys_block / "nvme1n1").mkdir(parents=True)
+            (sys_block / "nvme1n1/device").symlink_to(root / "nonexistent")
+            out2 = root / "out2"
+            with mock.patch.dict(os.environ, {"SYS_BLOCK_DIR": str(sys_block)}):
+                self.assertEqual(capture.capture_device(out2, "nvme1n1"), 0)
+            self.assertFalse((out2 / "controller").exists())
 
 
 class TestCaptureTools(unittest.TestCase):

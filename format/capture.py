@@ -348,6 +348,25 @@ def _resolve_block_name(target: str, sys_block: Path) -> str | None:
     return name
 
 
+def _resolve_controller(sys_block: Path, name: str) -> str:
+    counters = name
+    mp_dir = sys_block / name / "multipath"
+    if mp_dir.is_dir():
+        try:
+            mp_paths = sorted(mp_dir.iterdir())
+        except OSError:
+            mp_paths = []
+        if len(mp_paths) == 1:
+            counters = mp_paths[0].name
+    dev_link = sys_block / counters / "device"
+    if not dev_link.is_symlink():
+        return ""
+    try:
+        return dev_link.resolve(strict=True).name
+    except OSError:
+        return ""
+
+
 def capture_device(output_dir: Path, target: str) -> int:
     """Snapshot sysfs, NVMe Identify, and mount facts for the block device backing target."""
     sys_block = Path(os.environ.get("SYS_BLOCK_DIR") or "/sys/class/block")
@@ -363,6 +382,9 @@ def capture_device(output_dir: Path, target: str) -> int:
 
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "name").write_text(f"{name}\n", encoding="utf-8")
+
+    if ctrl := _resolve_controller(sys_block, name):
+        (output_dir / "controller").write_text(f"{ctrl}\n", encoding="utf-8")
 
     if (size_val := _read_first_line(bdir / "size")) is not None:
         (output_dir / "size").write_text(f"{size_val}\n", encoding="utf-8")
