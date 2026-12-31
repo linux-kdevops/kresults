@@ -9,6 +9,8 @@ krecord capture tools --output FILE --list FILE
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -207,11 +209,70 @@ def _collect_nvme_facts(sys_dir: Path) -> list[dict[str, Any]]:
     return devices
 
 
-def capture_machine(output_dir: Path) -> int:
-    """Snapshot machine /proc, /sys, MM config, lscpu, dmidecode, lspci, nvidia-smi."""
+def _capture_devices(dev_dir: Path, output_dir: Path) -> None:
+    """List /dev/disk/by-id/* and /dev/mapper/* entries (matching bash nullglob)."""
+    lines: list[str] = []
+    for sub, prefix in (("disk/by-id", "/dev/disk/by-id"), ("mapper", "/dev/mapper")):
+        sub_dir = dev_dir / sub
+        if not sub_dir.is_dir():
+            continue
+        try:
+            names = sorted(
+                entry.name
+                for entry in sub_dir.iterdir()
+                if not entry.name.startswith(".")
+            )
+        except OSError:
+            continue
+        lines.extend(f"{prefix}/{name}\n" for name in names)
+    (output_dir / "devices").write_text("".join(lines), encoding="utf-8")
+
+
+def _capture_kernel(proc_dir: Path, output_dir: Path) -> None:
+    """Record <release>-<sha256[:12]> when /proc/config.gz is readable."""
+    cfg_gz = proc_dir / "config.gz"
+    if not cfg_gz.is_file():
+        return
+    digest = hashlib.sha256()
+    try:
+        with gzip.open(cfg_gz, "rb") as handle:
+            while chunk := handle.read(65536):
+                digest.update(chunk)
+    except (OSError, gzip.BadGzipFile, EOFError) as exc:
+        sys.stderr.write(f"krecord capture machine: failed to read {cfg_gz}: {exc}\n")
+        return
+    release = os.environ.get("MACHINE_KERNEL_RELEASE") or os.uname().release
+    (output_dir / "kernel").write_text(
+        f"{release}-{digest.hexdigest()[:12]}\n", encoding="utf-8"
+    )
+
+
+def _copy_suite_provenance(suite: Path, output_dir: Path) -> int:
+    """Copy suite version and url provenance files into output_dir."""
+    for name in ("version", "url"):
+        src = suite / name
+        if not src.is_file():
+            sys.stderr.write(f"krecord capture machine: {src} does not exist\n")
+            return 1
+        try:
+            (output_dir / name).write_bytes(src.read_bytes())
+        except OSError as exc:
+            sys.stderr.write(f"krecord capture machine: failed to copy {src}: {exc}\n")
+            return 1
+    return 0
+
+
+def capture_machine(
+    output_dir: Path,
+    *,
+    suite: Path | None = None,
+    tools_list: Path | None = None,
+) -> int:
+    """Snapshot machine /proc, /sys, /dev, kernel config, MM config, and suite/tools."""
     proc_dir = Path(os.environ.get("MACHINE_PROC_DIR") or "/proc")
     etc_dir = Path(os.environ.get("MACHINE_ETC_DIR") or "/etc")
     sys_dir = Path(os.environ.get("MACHINE_SYS_DIR") or "/sys")
+    dev_dir = Path(os.environ.get("MACHINE_DEV_DIR") or "/dev")
     mem_root = Path(os.environ.get("MEMORY_ROOT") or "/")
 
     _reset_dir(output_dir)
@@ -288,6 +349,19 @@ def capture_machine(output_dir: Path) -> int:
     ):
         if res.returncode == 0 and res.stdout.strip():
             (output_dir / "nvidia-smi").write_text(res.stdout, encoding="utf-8")
+
+    _capture_devices(dev_dir, output_dir)
+    _capture_kernel(proc_dir, output_dir)
+
+    if suite is not None:
+        rc = _copy_suite_provenance(suite, output_dir)
+        if rc != 0:
+            return rc
+
+    if tools_list is not None:
+        rc = capture_tools(output_dir / "tools", tools_list)
+        if rc != 0:
+            return rc
 
     return 0
 
@@ -562,6 +636,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p_mach = sub.add_parser("machine", help="Snapshot machine facts into DIR.")
     p_mach.add_argument("--output", type=Path, required=True, metavar="DIR")
+    p_mach.add_argument(
+        "--suite",
+        type=Path,
+        metavar="DIR",
+        help="Copy suite version and url files into DIR.",
+    )
+    p_mach.add_argument(
+        "--tools-list",
+        type=Path,
+        metavar="FILE",
+        help="Snapshot tool builds from FILE into DIR/tools.",
+    )
 
     p_dev = sub.add_parser("device", help="Snapshot block device facts into DIR.")
     p_dev.add_argument("--output", type=Path, required=True, metavar="DIR")
@@ -573,7 +659,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.kind == "machine":
-        return capture_machine(args.output)
+        return capture_machine(
+            args.output, suite=args.suite, tools_list=args.tools_list
+        )
     if args.kind == "device":
         return capture_device(args.output, args.device)
     return capture_tools(args.output, args.list)

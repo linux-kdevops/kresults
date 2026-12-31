@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import os
 import sys
@@ -65,6 +67,7 @@ class TestCaptureMachine(unittest.TestCase):
                     "MACHINE_PROC_DIR": str(proc),
                     "MACHINE_SYS_DIR": str(sysfs),
                     "MACHINE_ETC_DIR": str(etc),
+                    "MACHINE_DEV_DIR": str(root / "dev"),
                     "MEMORY_ROOT": str(root),
                 },
             ):
@@ -80,6 +83,111 @@ class TestCaptureMachine(unittest.TestCase):
             )
             nvme = json.loads((out / "nvme.json").read_text("utf-8"))
             self.assertEqual(nvme[0]["pcie"]["bdf"], "0000:01:00.0")
+            self.assertEqual((out / "devices").read_text("utf-8"), "")
+            self.assertFalse((out / "kernel").exists())
+
+    def test_machine_devices_kernel_suite_and_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / "proc"
+            sysfs = root / "sys"
+            etc = root / "etc"
+            dev = root / "dev"
+            for d in (proc, sysfs, etc, dev / "disk/by-id", dev / "mapper"):
+                d.mkdir(parents=True)
+
+            # Include a valid symlink, a broken symlink, and a hidden dotfile.
+            (dev / "disk/by-id/nvme-test_1").symlink_to("/nonexistent-target")
+            (dev / "disk/by-id/.hidden").write_text("", encoding="utf-8")
+            (dev / "mapper/control").write_text("", encoding="utf-8")
+
+            cfg_bytes = b"CONFIG_XFS_FS=y\nCONFIG_BLK_DEV_NVME=y\n"
+            expected_hash = hashlib.sha256(cfg_bytes).hexdigest()[:12]
+            (proc / "config.gz").write_bytes(gzip.compress(cfg_bytes))
+
+            suite = root / "suite"
+            suite.mkdir()
+            (suite / "version").write_text("v2026.12.25\n", encoding="utf-8")
+            (suite / "url").write_text(
+                "https://github.com/linux-kdevops/fstests\n", encoding="utf-8"
+            )
+
+            bindir = root / "install/bin"
+            bindir.mkdir(parents=True)
+            (root / "install/version").write_text("1.0\n", encoding="utf-8")
+            _make_script(bindir / "mytool", "echo 'mytool 1.0'")
+            tools_list = root / "tools.list"
+            tools_list.write_text("mytool\n", encoding="utf-8")
+
+            out = root / "out"
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "MACHINE_PROC_DIR": str(proc),
+                    "MACHINE_SYS_DIR": str(sysfs),
+                    "MACHINE_ETC_DIR": str(etc),
+                    "MACHINE_DEV_DIR": str(dev),
+                    "MACHINE_KERNEL_RELEASE": "6.19.0-test",
+                    "MEMORY_ROOT": str(root),
+                    "PATH": f"{bindir}:{os.environ.get('PATH', '')}",
+                },
+            ):
+                rc = krecord.main(
+                    [
+                        "capture",
+                        "machine",
+                        "--output",
+                        str(out),
+                        "--suite",
+                        str(suite),
+                        "--tools-list",
+                        str(tools_list),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(
+                (out / "devices").read_text("utf-8"),
+                "/dev/disk/by-id/nvme-test_1\n/dev/mapper/control\n",
+            )
+            self.assertEqual(
+                (out / "kernel").read_text("utf-8"),
+                f"6.19.0-test-{expected_hash}\n",
+            )
+            self.assertEqual((out / "version").read_text("utf-8"), "v2026.12.25\n")
+            self.assertEqual(
+                (out / "url").read_text("utf-8"),
+                "https://github.com/linux-kdevops/fstests\n",
+            )
+            self.assertEqual(
+                (out / "tools").read_text("utf-8"), "mytool\t1.0\t\tmytool 1.0\n"
+            )
+
+    def test_machine_missing_suite_file_fails_and_corrupt_config_skips(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / "proc"
+            sysfs = root / "sys"
+            etc = root / "etc"
+            dev = root / "dev"
+            suite = root / "suite"
+            for d in (proc, sysfs, etc, dev, suite):
+                d.mkdir()
+            (proc / "config.gz").write_bytes(b"not-valid-gzip")
+            (suite / "version").write_text("1.0\n", encoding="utf-8")
+            # Intentionally omit suite/url.
+            out = root / "out"
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "MACHINE_PROC_DIR": str(proc),
+                    "MACHINE_SYS_DIR": str(sysfs),
+                    "MACHINE_ETC_DIR": str(etc),
+                    "MACHINE_DEV_DIR": str(dev),
+                    "MEMORY_ROOT": str(root),
+                },
+            ):
+                self.assertEqual(capture.capture_machine(out, suite=suite), 1)
+            self.assertFalse((out / "kernel").exists())
 
 
 class TestCaptureDevice(unittest.TestCase):
